@@ -139,33 +139,42 @@
   }
 
   // ----------------------------------------------------------- шапка, баннер
-  var STANDALONE = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
-  var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
+  // Без постоянных плашок: состояние — в шапке (иконка «нет связи», дата
+  // данных; старше недели — жёлтая), сообщения после «Обновить» — на
+  // несколько секунд. Установка на экран «Домой» — подсказкой на сайте
+  // (_install_app.html), не здесь.
+  var FALLBACK = location.pathname.replace(/\/+$/, "") !== "/offline";  // подставлена вместо страницы сайта
+  var noteTimer = null;
   function renderBanner(note) {
-    var html = "";
-    if (location.pathname.replace(/\/+$/, "") !== "/offline") {
-      html += '<div class="alert alert-warning py-2">Сайт сейчас недоступен — показаны сохранённые данные. ' +
-              '<a href="" class="alert-link" onclick="location.reload();return false;">Повторить</a></div>';
-    }
-    if (rec && !coopOffline.isExpired(rec)) {
-      var ageDays = (Date.now() - rec.fetchedAt) / 86400000;
-      if (ageDays > 7) {
-        html += '<div class="alert alert-warning py-2">Данным больше недели. Обновите их, когда будет интернет.</div>';
-      }
-    }
-    if (!STANDALONE) {
-      html += IOS
-        ? '<div class="alert alert-info py-2 small">Чтобы данные открывались без сети, добавьте сайт на экран «Домой» в Safari: ' +
-          '<i class="bi bi-box-arrow-up"></i> «Поделиться» → «На экран „Домой“». Открывайте сайт с этого ярлыка: у него свои данные, отдельные от Safari.</div>'
-        : '<div class="alert alert-info py-2 small">Чтобы данные открывались без сети, установите сайт как приложение: меню браузера → «Установить приложение» или «Добавить на главный экран».</div>';
-    }
-    if (note) html += note;
-    banner.innerHTML = html;
+    banner.innerHTML = note || "";
+    clearTimeout(noteTimer);
+    if (note) noteTimer = setTimeout(function () { banner.innerHTML = ""; }, 8000);
   }
 
   function renderStamp() {
-    stamp.textContent = rec ? "данные на " + stampText(rec.fetchedAt) : "нет данных";
+    var old = rec && (Date.now() - rec.fetchedAt) / 86400000 > 7;
+    stamp.className = "text-nowrap small " + (old ? "text-warning" : "text-white-50");
+    stamp.innerHTML = (FALLBACK || navigator.onLine === false ? '<i class="bi bi-cloud-slash me-1" title="Нет связи с сайтом"></i>' : "") +
+      (rec ? stampText(rec.fetchedAt) : "нет данных");
+    stamp.title = rec ? "Данные на " + stampText(rec.fetchedAt) + (old ? " — обновите, когда будет интернет" : "") : "";
+  }
+
+  window.addEventListener("online", renderStamp);
+  window.addEventListener("offline", renderStamp);
+
+  // Подставлены вместо страницы сайта — как только сайт снова отвечает,
+  // возвращаемся на неё сами.
+  if (FALLBACK) {
+    setInterval(function () {
+      if (navigator.onLine === false || document.visibilityState !== "visible") return;
+      var ctrl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 4000);
+      fetch("/offline/ping", { cache: "no-store", signal: ctrl && ctrl.signal })
+        .then(function (r) { if (r.ok && !document.querySelector("#olForm")) location.reload(); })
+        .catch(function () {})
+        .finally(function () { clearTimeout(timer); });
+    }, 15000);
   }
 
   function doRefresh() {
@@ -581,11 +590,14 @@
   function loadQueue() {
     return coopOffline.queueList().then(function (list) {
       queue = list;
+      // Кнопка очереди — только когда есть неотправленное или то, что
+      // сайт не внёс (ждёт подтверждения или разбора).
       var n = localEntries().length;
-      queueCount.textContent = n;
-      queueBtn.classList.toggle("d-none", !queue.length);
-      queueBtn.classList.toggle("btn-warning", n > 0);
-      queueBtn.classList.toggle("btn-light", n === 0);
+      var problems = queue.filter(function (e) {
+        return e.state === "sent" && e.result && ["review", "pending", "rejected"].indexOf(e.result.status) !== -1;
+      }).length;
+      queueCount.textContent = n || problems;
+      queueBtn.classList.toggle("d-none", !n && !problems);
     });
   }
   function personName(id) { return idx.person[id] ? idx.person[id].name : "?"; }
@@ -1155,14 +1167,6 @@
       renderStamp();
       renderBanner(note);
       if (!rec) { renderEmpty(); return loadQueue(); }
-      coopOffline.mediaStatus().then(function (st) {
-        if (st.saved >= st.total) return;
-        var div = document.createElement("div");
-        div.className = "alert alert-secondary py-2 small";
-        div.textContent = "Фото и картинки сохранены не все: " + st.saved + " из " + st.total +
-          ". Остальные докачаются, когда сайт будет открыт с интернетом.";
-        banner.appendChild(div);
-      });
       tabs.classList.remove("d-none");
       return loadQueue().then(route);
     });

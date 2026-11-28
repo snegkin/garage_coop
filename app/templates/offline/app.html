@@ -94,15 +94,15 @@
   </style>
 </head>
 <body class="bg-body-tertiary">
-  <nav class="navbar bg-primary sticky-top" data-bs-theme="dark">
+  <nav class="navbar navbar-dark bg-dark sticky-top" data-bs-theme="dark">
     <div class="container d-flex flex-nowrap gap-2">
-      <a class="navbar-brand text-truncate me-0" href="#">{{ coop_name }}</a>
+      <a class="navbar-brand text-truncate me-0" href="#"><img src="{{ url_for('static', filename='favicon-32x32.png') }}" alt="" style="width:24px;height:24px;vertical-align:middle;margin-right:8px">{{ coop_name }}</a>
       <div class="d-flex align-items-center gap-2 flex-shrink-0">
-        <small id="olStamp" class="text-white-50"></small>
-        <a id="olQueueBtn" href="#queue" class="btn btn-sm btn-light d-none" title="Записи без сети" aria-label="Записи без сети">
+        <small id="olStamp" class="text-white-50 text-nowrap"></small>
+        <a id="olQueueBtn" href="#queue" class="btn btn-sm btn-warning d-none" title="Записи без сети" aria-label="Записи без сети">
           <i class="bi bi-cloud-upload" aria-hidden="true"></i> <span id="olQueueCount">0</span>
         </a>
-        <button id="olRefresh" type="button" class="btn btn-sm btn-light" title="Обновить данные с сайта" aria-label="Обновить данные с сайта">
+        <button id="olRefresh" type="button" class="btn btn-sm btn-outline-light" title="Обновить данные с сайта" aria-label="Обновить данные с сайта">
           <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
         </button>
       </div>

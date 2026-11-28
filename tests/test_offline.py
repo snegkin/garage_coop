@@ -252,4 +252,4 @@ def test_board_pages_have_unreachable_banner(client, db):
     db.commit()
     login(client, "board", "pw")
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
-    assert 'id="offlineBanner"' in html and "Данные без сети" in html
+    assert 'id="offlineBanner"' in html and "Сайт недоступен — данные без сети" in html

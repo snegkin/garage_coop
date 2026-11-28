@@ -99,6 +99,12 @@
       <img src="{{ app_icon_url('favicon-32x32.png') }}" alt="" style="width:24px;height:24px;vertical-align:middle;margin-right:8px">
       {{ coop_name }}
     </a>
+    {% if current_user and is_board() %}
+    {# Связь с сайтом пропала (скрипт внизу страницы) — тихая иконка рядом с
+       названием, ведёт на данные без сети. #}
+    <a id="offlineBanner" class="btn btn-sm btn-warning d-none me-auto" href="{{ url_for('offline.app_shell') }}"
+       title="{{ _('Сайт недоступен — данные без сети') }}" aria-label="{{ _('Сайт недоступен — данные без сети') }}"><i class="bi bi-cloud-slash" aria-hidden="true"></i></a>
+    {% endif %}
     {# Колокольчик «Требует внимания» — ВНЕ выдвижного меню #nav: на телефоне
        меню свёрнуто, и уведомления внутри него никто не видел. Здесь он
        справа от логотипа; на десктопе order-lg-last уводит его в
@@ -4344,17 +4350,13 @@ document.addEventListener("click", function (e) {
 {# Оффлайн-режим правления (app/offline.py): service worker кеширует
    оффлайн-страницу, слепок базы обновляется в фоне не чаще раза в 10 минут. #}
 <script src="{{ url_for('static', filename='offline/store.js') }}"></script>
-<div id="offlineBanner" class="alert alert-warning shadow d-none position-fixed bottom-0 start-50 translate-middle-x mb-3 py-2 px-3 d-flex align-items-center gap-3" style="z-index: 1080; max-width: calc(100% - 2rem);" role="status">
-  <span>{{ _("Сайт недоступен.") }}</span>
-  <a class="btn btn-sm btn-warning text-nowrap" href="{{ url_for('offline.app_shell') }}"><i class="bi bi-phone" aria-hidden="true"></i> {{ _("Данные без сети") }}</a>
-</div>
 <script>
 (function () {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/service-worker.js").catch(function () {});
   if (window.coopOffline) window.coopOffline.refresh();
 
   // Связь пропала, а страница открыта (на территории — белые списки):
-  // плашка со ссылкой на данные без сети. Проверка — маленький запрос к
+  // иконка в шапке со ссылкой на данные без сети. Проверка — маленький запрос к
   // /offline/ping раз в минуту, пока вкладка видна, и сразу по событию offline.
   var banner = document.getElementById("offlineBanner");
   var PING = {{ url_for('offline.ping')|tojson }};

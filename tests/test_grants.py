@@ -100,3 +100,48 @@ def test_board_cannot_reset_chairman_password(client, db):
     db.refresh(chair)
     assert chair.password_hash == old_hash
     assert "меняет только председатель" in html
+
+
+def test_unconfigured_sections_hidden_unless_can_configure(client, db):
+    _users(db)
+    _as(client, "tech")
+    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert "Видеонаблюдение" not in html and "Мониторинг электропитания" not in html and ">Почта<" not in html
+    _as(client, "chair")  # может настроить — видит
+    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert "Видеонаблюдение" in html and "Мониторинг электропитания" in html
+
+
+def test_configured_section_visible_to_board(client, db):
+    from app.models import DvrRecorder
+    _users(db)
+    db.add(DvrRecorder(name="Регистратор", host="10.0.0.2"))
+    db.commit()
+    _as(client, "tech")
+    assert "Видеонаблюдение" in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+
+
+def test_chairman_hides_handed_over_sections(client, db):
+    chair, *_ = _users(db)
+    _as(client, "chair")
+    profile = client.get("/cabinet/profile").get_data(as_text=True)
+    assert "Мои разделы в меню" in profile
+    # Оставляет себе только учётные записи и банк.
+    client.post("/cabinet/profile/menu-sections", data={"show_accounts_bank": "1"})
+    db.refresh(chair)
+    assert set(chair.hidden_sections.split(",")) == {"messengers", "mail_login", "equipment"}
+    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert "СМС и мессенджеры" not in html and "Видеонаблюдение" not in html and "Сервер" not in html
+    assert "Учётные записи" in html
+    assert client.get("/max/").status_code == 200  # доступ остался
+
+
+def test_member_has_no_menu_sections_block(client, db):
+    from tests.conftest import make_person
+    _users(db)
+    person = make_person(db, "Рядовой Р")
+    member = db.query(User).filter_by(username="member").one()
+    member.person_id = person.id
+    db.commit()
+    _as(client, "member")
+    assert "Мои разделы в меню" not in client.get("/cabinet/profile").get_data(as_text=True)

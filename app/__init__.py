@@ -168,7 +168,7 @@ def create_app(config_class=Config):
         from .accounting import balance as _balance
         from . import board_chat as _board_chat
         from . import external_login as _external_login
-        from .permissions import is_board, is_chairman, is_privileged, can as _can
+        from .permissions import is_board, is_chairman, is_privileged, can as _can, section_visible, shows, menu_sections
         coop = database.db_session.query(Cooperative).first()
         coop_name = (coop.short_name or coop.full_name) if coop and (coop.short_name or coop.full_name) else "ГСК"
 
@@ -245,6 +245,8 @@ def create_app(config_class=Config):
             "current_user": user, "coop_name": coop_name, "balance": _balance,
             "offline_wipe": offline_wipe,
             "is_board": is_board, "is_chairman": is_chairman, "is_privileged": is_privileged, "can": _can,
+            "section_visible": section_visible, "shows": shows,
+            "menu_sections": menu_sections,
             "pending_pd_count": attention_counts["pd"],
             "pending_votes_count": attention_counts["votes"],
             "board_chat_unread_count": board_chat_unread,

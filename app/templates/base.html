@@ -145,7 +145,7 @@
            пунктом верхнего уровня вместо двух. #}
         {% if not current_user %}
         <li class="nav-item"><a class="nav-link" href="{{ url_for('cooperative.view') }}">{{ _("О кооперативе") }}</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('surveillance.view') }}">{{ _("Видеонаблюдение") }}</a></li>
+        {% if section_visible("surveillance") %}<li class="nav-item"><a class="nav-link" href="{{ url_for('surveillance.view') }}">{{ _("Видеонаблюдение") }}</a></li>{% endif %}
         <li class="nav-item"><a class="nav-link" href="{{ url_for('bulletin.list_posts') }}">{{ _("Доска объявлений") }}</a></li>
         {% endif %}
         {% if current_user %}
@@ -155,8 +155,9 @@
           <ul class="dropdown-menu">
             <li><a class="dropdown-item" href="{{ url_for('bulletin.list_posts') }}">{{ _("Доска объявлений") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('forum.list_topics') }}">{{ _("Форум") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('surveillance.view') }}">{{ _("Видеонаблюдение") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('electricity_monitor.view') }}">{{ _("Мониторинг электропитания") }}</a></li>
+            {# Не настроенные разделы — только тому, кто может настроить (permissions.section_visible) #}
+            {% if section_visible("surveillance") %}<li><a class="dropdown-item" href="{{ url_for('surveillance.view') }}">{{ _("Видеонаблюдение") }}</a></li>{% endif %}
+            {% if section_visible("electricity_monitor") %}<li><a class="dropdown-item" href="{{ url_for('electricity_monitor.view') }}">{{ _("Мониторинг электропитания") }}</a></li>{% endif %}
           </ul>
         </li>
         <li class="nav-item dropdown">
@@ -219,20 +220,20 @@
             <li><a class="dropdown-item" href="{{ url_for('documents.index') }}">{{ _("Бланки и шаблоны: справки, объявления") }}</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Коммуникации") }}</h6></li>
-            <li><a class="dropdown-item d-flex justify-content-between align-items-center" href="{{ url_for('mailbox.inbox') }}">{{ _("Почта") }}<span class="badge bg-primary rounded-pill {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span></a></li>
-            {% if can("messengers") %}{# настройки СМС, Telegram, MAX — председателю и тому, кому он доверил (permissions.GRANTS) #}
+            {% if section_visible("mailbox") %}<li><a class="dropdown-item d-flex justify-content-between align-items-center" href="{{ url_for('mailbox.inbox') }}">{{ _("Почта") }}<span class="badge bg-primary rounded-pill {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span></a></li>{% endif %}
+            {% if shows("messengers") %}{# настройки СМС, Telegram, MAX — председателю и тому, кому он доверил (permissions.GRANTS); убранные из своего меню — нет #}
             <li><a class="dropdown-item" href="{{ url_for('sms_settings.view') }}">{{ _("СМС и мессенджеры") }}</a></li>
             {% endif %}
             <li><a class="dropdown-item" href="{{ url_for('notification_groups.view') }}">{{ _("Группы уведомлений") }}</a></li>
             {% endif %}
 
-            {% if is_chairman() or can("accounts_bank") or can("mail_login") or can("equipment") %}
+            {% if is_chairman() or shows("accounts_bank") or shows("mail_login") or shows("equipment") %}
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Администрирование") }}</h6></li>
-            {% if can("accounts_bank") %}<li><a class="dropdown-item" href="{{ url_for('persons.accounts_list') }}">{{ _("Учётные записи") }}</a></li>{% endif %}
-            {% if can("mail_login") %}<li><a class="dropdown-item" href="{{ url_for('external_login.settings_page') }}">{{ _("Вход через Яндекс и VK") }}</a></li>{% endif %}
+            {% if can("accounts_bank") and (is_chairman() or shows("accounts_bank")) %}<li><a class="dropdown-item" href="{{ url_for('persons.accounts_list') }}">{{ _("Учётные записи") }}</a></li>{% endif %}
+            {% if shows("mail_login") %}<li><a class="dropdown-item" href="{{ url_for('external_login.settings_page') }}">{{ _("Вход через Яндекс и VK") }}</a></li>{% endif %}
             {% if is_chairman() %}<li><a class="dropdown-item" href="{{ url_for('setup_wizard.index') }}">{{ _("Мастер первоначальной настройки") }}</a></li>{% endif %}
-            {% if can("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
+            {% if shows("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
             {% endif %}
           </ul>
         </li>
@@ -375,6 +376,10 @@
   (home_endpoint, 'house', _("Главная")),
   ('bulletin.list_posts', 'megaphone', _("Объявления")),
   ('surveillance.view', 'camera-video', _("Видео")),
+  ('auth.login', 'box-arrow-in-right', _("Войти")),
+] if section_visible("surveillance") else [
+  (home_endpoint, 'house', _("Главная")),
+  ('bulletin.list_posts', 'megaphone', _("Объявления")),
   ('auth.login', 'box-arrow-in-right', _("Войти")),
 ] %}
 {% endif %}

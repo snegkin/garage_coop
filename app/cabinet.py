@@ -477,6 +477,22 @@ def max_link_start():
     return redirect(url_for("cabinet.profile"))
 
 
+@bp.route("/profile/menu-sections", methods=["POST"])
+@login_required
+def save_menu_sections():
+    """Какие доступные технические разделы показывать в своём меню
+    (permissions.shows): председатель убирает переданные ответственному."""
+    from .permissions import GRANTS, can, hidden_sections
+
+    available = [code for code in GRANTS if can(code)]
+    hidden = {code for code in hidden_sections(g.user) if code not in available}  # недоступные не трогаем
+    hidden |= {code for code in available if request.form.get(f"show_{code}") != "1"}
+    g.user.hidden_sections = ",".join(sorted(hidden)) or None
+    database.db_session.commit()
+    flash(_("Меню обновлено."), "success")
+    return redirect(url_for("cabinet.profile"))
+
+
 @bp.route("/profile/max/unlink", methods=["POST"])
 @login_required
 def max_unlink():

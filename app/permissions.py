@@ -69,6 +69,55 @@ def can(code: str) -> bool:
     return ROLE_LEVEL[user.role] >= ROLE_LEVEL[RoleEnum.BOARD] and code in user_grants(user)
 
 
+def hidden_sections(user) -> set[str]:
+    if user is None or not user.hidden_sections:
+        return set()
+    return {code for code in user.hidden_sections.split(",") if code in GRANTS}
+
+
+def shows(code: str) -> bool:
+    """Показывать ли пункты меню раздела: есть доступ и человек не убрал
+    раздел из своего меню (председатель передал его ответственному — в
+    профиле «Мои разделы в меню»). Доступ к самим страницам — по can()."""
+    return can(code) and code not in hidden_sections(g.get("user"))
+
+
+def menu_sections() -> list[tuple[str, str, bool]]:
+    """Для профиля: доступные человеку технические разделы — (код, название, показывается)."""
+    user = g.get("user")
+    hidden = hidden_sections(user)
+    return [(code, label, code not in hidden) for code, label in GRANTS.items() if can(code)]
+
+
+# Раздел виден в меню, когда настроен; не настроен — только тому, кто может
+# его настроить (can(code)), иначе пункт вёл бы на пустую страницу.
+SECTION_GRANT = {"surveillance": "equipment", "electricity_monitor": "equipment", "mailbox": "mail_login"}
+
+
+def section_ready(name: str) -> bool:
+    """Настроен ли раздел (для меню). Считается раз за запрос."""
+    cache = g.setdefault("_sections_ready", {})
+    if name not in cache:
+        from . import database
+        from .models import DvrRecorder, MailboxSettings, PowerPhaseDevice
+
+        session = database.db_session
+        if name == "surveillance":
+            cache[name] = session.query(DvrRecorder.id).first() is not None
+        elif name == "electricity_monitor":
+            cache[name] = session.query(PowerPhaseDevice.id).filter(PowerPhaseDevice.is_active.is_(True)).first() is not None
+        elif name == "mailbox":
+            settings = session.query(MailboxSettings).first()
+            cache[name] = bool(settings and settings.incoming_host and settings.username and settings.password_encrypted)
+        else:
+            cache[name] = True
+    return cache[name]
+
+
+def section_visible(name: str) -> bool:
+    return section_ready(name) or (name in SECTION_GRANT and shows(SECTION_GRANT[name]))
+
+
 def is_owner_or_board(garage) -> bool:
     """Правление/бухгалтер/председатель — любой гараж; рядовой член — свой
     (по владению) ИЛИ гараж, где он указан лицом для связи (GarageContact

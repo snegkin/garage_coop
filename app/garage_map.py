@@ -124,6 +124,7 @@ def _object_dict(obj: GarageMapObject) -> dict:
         "mac": obj.mac or "", "net_role": obj.net_role or "", "uplink_id": obj.uplink_id,
         "wiki_page_id": obj.wiki_page_id, "power_device_id": obj.power_device_id,
         "dvr_recorder_id": obj.dvr_recorder_id, "dvr_camera_id": obj.dvr_camera_id,
+        "power_w": obj.power_w,
     }
 
 
@@ -450,8 +451,19 @@ def _clean_objects(items, valid_meter_ids: set[int], valid_wiki_ids: set[int], v
                 "net_role": item.get("net_role") if kind == "wifi" and item.get("net_role") in NET_ROLES else None,
                 "uplink_index": uplink_index, "wiki_page_id": wiki_id, "power_device_id": power_id,
             }
+        power_w = item.get("power_w") if kind == "lamp" else None
+        if power_w in ("", None):
+            power_w = None
+        else:
+            try:
+                power_w = int(power_w)
+            except (TypeError, ValueError):
+                power_w = -1
+            if not 0 <= power_w <= 10000:
+                return None, _("Мощность фонаря — целое число Вт от 0 до 10000.")
         cleaned.append({
             "id": item.get("id") if isinstance(item.get("id"), int) else None,
+            "power_w": power_w,
             "kind": kind, "x": x, "y": y,
             "title": str(item.get("title") or "").strip()[:200] or None,
             "description": str(item.get("description") or "").strip()[:5000] or None,
@@ -472,9 +484,11 @@ def _clean_objects(items, valid_meter_ids: set[int], valid_wiki_ids: set[int], v
 
 
 def _clean_phases(raw) -> str | None:
-    """Фазы линии: оставляем A/B/C (и русские А/В/С), по порядку, без повторов."""
-    text = str(raw or "").upper().replace("А", "A").replace("В", "B").replace("С", "C")
-    return "".join(p for p in "ABC" if p in text) or None
+    """Фазы линии: A/B/C (и русские А/В/С) по порядку, без повторов. Строчная
+    буква — фаза через фотореле (включается в темноте, на схеме пунктиром);
+    если фаза указана и строчной, и заглавной, считается через фотореле."""
+    text = str(raw or "").translate(str.maketrans("АВСавс", "ABCabc"))
+    return "".join(p.lower() if p.lower() in text else p for p in "ABC" if p in text.upper()) or None
 
 
 def _clean_points(raw, min_points: int = 3) -> list[list[float]] | None:
@@ -588,7 +602,7 @@ def save():
                 database.db_session.add(obj)
             for field in ("kind", "x", "y", "title", "description", "master", "control_meter_id",
                           "model", "hostname", "ip_address", "mac", "net_role", "wiki_page_id", "power_device_id",
-                          "dvr_recorder_id", "dvr_camera_id"):
+                          "dvr_recorder_id", "dvr_camera_id", "power_w"):
                 setattr(obj, field, data[field])
             saved.append(obj)
         database.db_session.flush()

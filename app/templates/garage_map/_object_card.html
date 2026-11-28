@@ -5,6 +5,7 @@
   <div class="card-body">
     <div class="small text-muted">{{ kind_names.get(obj.kind, obj.kind) }}{% if obj.net_role %} · {{ role_names.get(obj.net_role) }}{% endif %}</div>
     <h5 class="card-title mb-2">{{ obj_name(obj) }}</h5>
+    {% if obj.kind == "lamp" and obj.power_w is not none %}<div class="small mb-2"><i class="bi bi-lightning-charge" aria-hidden="true"></i> {{ obj.power_w }} {{ _("Вт") }}</div>{% endif %}
     {% if obj.description %}<div class="small mb-2" style="white-space: pre-line">{{ obj.description }}</div>{% endif %}
 
     {% if obj.model or obj.hostname or obj.ip_address or obj.mac or obj.uplink or obj.downlinks %}

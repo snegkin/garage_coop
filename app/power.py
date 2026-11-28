@@ -10,7 +10,7 @@ from .auth import roles_required
 from .models import Counterparty, ElectricityTariff, ElectricityTariffKind, MasterMeterReading, Document, DocumentType, RoleEnum, Expense, BankAccount
 from .accounting import (
     get_electricity_settings, current_tariff, outside_territory_rate, member_rate_below_floor, pay_counterparty, reallocate_counterparty_expenses, expense_paid_amount,
-    counterparty_balance, available_statement_lines, resolve_statement_line, lighting_watts, parse_lighting, parse_latitude, format_latitude_dms,
+    counterparty_balance, available_statement_lines, resolve_statement_line, lighting_watts, map_lamps_composition, parse_lighting, parse_latitude, format_latitude_dms,
 )
 from .uploads import save_upload
 
@@ -159,6 +159,7 @@ def view():
         supplier_balance=supplier_balance,
         referenceable_statement_lines=available_statement_lines(),
         lighting_w=lighting_watts(settings.outdoor_lighting),
+        map_lighting=map_lamps_composition(),
         latitude_dms=format_latitude_dms(settings.latitude),
         today=today,
     )

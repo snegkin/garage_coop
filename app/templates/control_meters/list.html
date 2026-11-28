@@ -45,7 +45,7 @@
         <tbody>
           <tr>
             <td>{{ _("Наружное освещение") }}
-              <div class="small text-muted">{% if b.lighting_w %}{{ _("{watts} Вт × {hours} тёмных часов (оценка)", watts=fmt2(b.lighting_w).rstrip('0').rstrip(','), hours=fmt2(b.dark_hours).rstrip('0').rstrip(',')) }}{% else %}{{ _("мощность фонарей не задана") }}{% endif %}</div></td>
+              <div class="small text-muted">{% if b.lighting_w %}{{ _("{watts} Вт × {hours} тёмных часов (оценка)", watts=fmt2(b.lighting_w).rstrip('0').rstrip(','), hours=fmt2(b.dark_hours).rstrip('0').rstrip(',')) }}{% if b.lighting_from_map %}, {{ _("мощность по схеме территории") }}{% endif %}{% else %}{{ _("мощность фонарей не задана") }}{% endif %}</div></td>
             <td class="text-end">{{ fmt2(b.lighting_kwh) }}</td><td class="text-end">{{ (b.percent(b.lighting_kwh)|string|replace(".", ",")) if b.percent(b.lighting_kwh) is not none else "—" }}</td>
           </tr>
           <tr>
@@ -62,7 +62,8 @@
       </table>
     </div>
     <p class="text-muted small mb-0">
-      {{ _("Мощность фонарей и питание счётчика задаются на странице") }} <a href="{{ url_for('power.view') }}">{{ _("«Счётчик»") }}</a>.
+      {{ _("Мощность фонарей указывается у фонарей на схеме территории (или составом на странице «Счётчик»), питание счётчика — на странице «Счётчик».") }}
+      <a href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a> · <a href="{{ url_for('power.view') }}">{{ _("Счётчик") }}</a>.
       {{ _("Если фонари заведены отдельным контрольным узлом, их расход уже в сумме потребителей — строка освещения тогда лишняя.") }}
       {% if reconciliation.is_partial %}{{ _("Данные неполные: в остаток попал и расход гаражей без показаний.") }}{% endif %}
     </p>

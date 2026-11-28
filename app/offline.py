@@ -257,7 +257,7 @@ def _map_snapshot(media: list[str]) -> dict | None:
             "id": o.id, "kind": o.kind, "x": o.x, "y": o.y, "title": o.title, "description": o.description,
             "master": bool(o.master), "control_meter_id": o.control_meter_id, "wiki_page_id": o.wiki_page_id,
             "model": o.model, "hostname": o.hostname, "ip_address": o.ip_address, "mac": o.mac,
-            "net_role": o.net_role, "uplink_id": o.uplink_id, "photos": photos,
+            "net_role": o.net_role, "uplink_id": o.uplink_id, "photos": photos, "power_w": o.power_w,
         })
     return {
         "width": settings.width, "height": settings.height,

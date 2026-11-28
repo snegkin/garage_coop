@@ -308,13 +308,41 @@ def test_save_power_cables_with_phases(db, client):
     _board(db, client)
     line = [[0, 0], [0, 100], [20, 150]]
     resp = _save(client, [
-        {"kind": "cable", "label": "ряд 34–63", "phases": "авс", "points": line},  # русские буквы тоже
-        {"kind": "cable", "phases": "b", "points": [[0, 0], [5, 5]]},
+        {"kind": "cable", "label": "ряд 34–63", "phases": "АВС", "points": line},  # русские буквы тоже
+        {"kind": "cable", "phases": "b", "points": [[0, 0], [5, 5]]},  # строчная — через фотореле
         {"kind": "road", "phases": "ABC", "points": SQUARE},
+        {"kind": "cable", "phases": "CсaX", "points": [[0, 0], [5, 5]]},  # c и C → через фотореле, по порядку
     ])
     assert resp.get_json() == {"ok": True}
-    three, one, road = db.query(GarageMapShape).order_by(GarageMapShape.sort_order).all()
+    three, one, road, mixed = db.query(GarageMapShape).order_by(GarageMapShape.sort_order).all()
     assert three.phases == "ABC" and three.label == "ряд 34–63" and three.point_list() == line
-    assert one.phases == "B" and road.phases is None
+    assert one.phases == "b" and road.phases is None and mixed.phases == "ac"
     # у контура (не линии) двух точек мало
     assert _save(client, [{"kind": "garage", "points": [[0, 0], [5, 5]]}]).status_code == 400
+
+
+def test_lamp_power_saved_and_used_as_outdoor_lighting(db, client):
+    from app.accounting import outdoor_lighting
+    _board(db, client)
+    lamps = [{"id": None, "kind": "lamp", "x": i, "y": 1, "power_w": w} for i, w in enumerate((50, 50, 50, 8, 8))]
+    lamps.append({"id": None, "kind": "panel", "x": 9, "y": 9, "power_w": 500})  # у щита мощность не хранится
+    assert _save(client, [], objects=lamps).get_json() == {"ok": True}
+    db.expire_all()
+    assert sorted(o.power_w or 0 for o in db.query(GarageMapObject).all()) == [0, 8, 8, 50, 50, 50]
+    assert outdoor_lighting() == (Decimal("166"), "3×50, 2×8", True)
+
+    lamp = db.query(GarageMapObject).filter_by(kind="lamp").first()
+    card = client.get(f"/garages/map/object/{lamp.id}").get_data(as_text=True)
+    assert "Вт" in card
+    assert "по схеме:" in client.get("/power/").get_data(as_text=True)
+
+    bad = _save(client, [], objects=[{"id": None, "kind": "lamp", "x": 1, "y": 1, "power_w": "много"}])
+    assert bad.status_code == 400
+
+
+def test_outdoor_lighting_falls_back_to_settings(db):
+    from app.accounting import get_electricity_settings, outdoor_lighting
+    get_electricity_settings().outdoor_lighting = "2×50"
+    db.add(GarageMapObject(kind="lamp", x=1, y=1))  # мощность не указана
+    db.flush()
+    assert outdoor_lighting() == (Decimal("100"), "2×50", False)

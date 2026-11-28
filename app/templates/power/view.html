@@ -75,6 +75,7 @@
     <input class="form-control form-control-sm" style="width:12rem" id="outdoorLighting" name="outdoor_lighting" maxlength="200"
            value="{{ settings.outdoor_lighting or '' }}" placeholder="3×50, 5×8">
     {% if settings.outdoor_lighting %}<span class="text-muted">= {{ fmt2(lighting_w).rstrip('0').rstrip(',') }} {{ _("Вт") }}</span>{% endif %}
+    {% if map_lighting %}<span class="text-success" title="{{ _('У фонарей на схеме территории указана мощность — освещение считается по схеме, это поле не используется.') }}"><i class="bi bi-map" aria-hidden="true"></i> {{ _("по схеме:") }} {{ map_lighting }}</span>{% endif %}
     <label for="latitude">{{ _("широта") }}</label>
     <div class="input-group input-group-sm" style="width:170px">
       <input class="form-control" id="latitude" name="latitude" value="{{ latitude_dms or '' }}" required
@@ -577,7 +578,9 @@
     document.getElementById(id).addEventListener("input", update);
     document.getElementById(id).addEventListener("change", update);
   });
-  update();
+  // parseDecimalInput объявлена в base.html ниже блока content — первый
+  // пересчёт после разбора всей страницы.
+  document.addEventListener("DOMContentLoaded", update);
 })();
 
 // Поле "Оплатить со счёта" и "Строка выписки банка" — строка выписки уже

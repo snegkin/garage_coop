@@ -41,6 +41,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Номер на фото — счётчик «{found}», а выбран «{chosen}».": "The number in the photo is the meter of “{found}”, but “{chosen}” is selected.",
         "показания внесены.": "reading entered.",
         "Выберите счётчик.": "Select a meter.",
+        "Мощность фонаря — целое число Вт от 0 до 10000.": "Street light power is a whole number of W from 0 to 10000.",
+        "мощность по схеме территории": "power from the territory map",
+        "Мощность фонарей указывается у фонарей на схеме территории (или составом на странице «Счётчик»), питание счётчика — на странице «Счётчик».": "Street light power is set on the lights on the territory map (or as a list on the “Meter” page); meter consumption is set on the “Meter” page.",
+        "Мощность, Вт": "Power, W",
+        "Сумма по фонарям схемы — наружное освещение в «Финансах за год» и сверке на вводе.": "The total over the map's lights is the street lighting in “Finances for the year” and the input reconciliation.",
+        "У фонарей на схеме территории указана мощность — освещение считается по схеме, это поле не используется.": "Power is set on the lights on the territory map — lighting is calculated from the map and this field is not used.",
+        "по схеме:": "from the map:",
+        "(по схеме территории)": "(from the territory map)",
         "Из чего складываются потери": "What the losses consist of",
         "% от ввода": "% of input",
         "{watts} Вт × {hours} тёмных часов (оценка)": "{watts} W × {hours} dark hours (estimate)",
@@ -3166,6 +3174,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "К моим гаражам": "Back to my garages",
         "Собственник, доля": "Owner, share",
         "Лицо для связи": "Contact person",
+        # схема территории: фаза через фотореле
+        "Через фотореле": "Via photo relay",
+        "через фотореле": "via photo relay",
+        "Фаза включается только в темноте (фонари) — на схеме пунктиром.": "The phase is on only in the dark (street lights); dashed on the map.",
         # схема территории: множественное выделение
         "Несколько сразу: Shift+щелчок или рамка мышью по пустому месту, Ctrl+A — всё видимое; тянуть за любой выделенный. Стрелки — сдвиг выделенного (Shift — крупнее), Delete — удалить, Esc — снять выделение.":
             "Several at once: Shift+click or drag a frame over empty space, Ctrl+A selects everything visible; drag any selected item. Arrow keys move the selection (Shift for bigger steps), Delete removes it, Esc clears it.",

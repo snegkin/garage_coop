@@ -43,7 +43,7 @@ from . import audit
 from .i18n import translate as _, parse_decimal
 from .auth import roles_required
 from .models import ControlMeter, ControlMeterReading, ElectricityReading, Garage, MasterMeterReading, RoleEnum, garage_sort_key
-from .accounting import get_electricity_settings, lighting_watts, night_hours
+from .accounting import get_electricity_settings, night_hours, outdoor_lighting
 from .garages import _current_meter
 
 bp = Blueprint("control_meters", __name__, url_prefix="/control-meters")
@@ -422,6 +422,7 @@ class LossBreakdown:
     hours: int
     rest_kwh: Decimal
     node_delta: Decimal
+    lighting_from_map: bool = False
 
     def percent(self, kwh: Decimal) -> Decimal | None:
         if not self.node_delta:
@@ -442,7 +443,7 @@ def root_loss_breakdown(rec: NodeReconciliation) -> LossBreakdown | None:
     settings = get_electricity_settings()
     days = (rec.date_to - rec.date_from).days
     hours = days * 24
-    lighting_w = lighting_watts(settings.outdoor_lighting)
+    lighting_w, _composition, lighting_from_map = outdoor_lighting(settings)
     dark_hours = (
         night_hours(settings.latitude, rec.date_from, rec.date_to - dt.timedelta(days=1))
         if lighting_w and days > 0 else Decimal("0")
@@ -460,6 +461,7 @@ def root_loss_breakdown(rec: NodeReconciliation) -> LossBreakdown | None:
         lighting_kwh=lighting_kwh, lighting_w=lighting_w, dark_hours=dark_hours,
         meters_kwh=meters_kwh, meters_count=meters_count, meter_w=meter_w, hours=hours,
         rest_kwh=rec.loss - lighting_kwh - meters_kwh, node_delta=rec.node_delta,
+        lighting_from_map=lighting_from_map,
     )
 
 

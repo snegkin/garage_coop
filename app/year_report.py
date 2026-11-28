@@ -35,7 +35,7 @@ from sqlalchemy.orm import selectinload
 
 from . import audit, database, gifts
 from .accounting import (
-    available_statement_lines, counterparty_balance, current_tariff, get_electricity_settings, lighting_watts,
+    available_statement_lines, counterparty_balance, current_tariff, get_electricity_settings, lighting_watts, outdoor_lighting,
     night_hours, pay_counterparty,
     reallocate_counterparty_expenses,
 )
@@ -887,7 +887,7 @@ def _electricity_breakdown(year: int, today: dt.date | None = None) -> dict | No
     meters = (kwh * tariff.rate).quantize(Decimal("0.01")) if tariff is not None else Decimal("0")
     # Наружное освещение: мощность × тёмные часы (закат—восход) за тот же
     # период. Позже — по отдельному счётчику Sonoff на освещении.
-    lighting_w = lighting_watts(settings.outdoor_lighting)
+    lighting_w, lighting_set, lighting_from_map = outdoor_lighting(settings)
     dark_hours = night_hours(settings.latitude, start, end) if lighting_w and end >= start else Decimal("0")
     lighting_kwh = (lighting_w * dark_hours / Decimal("1000")).quantize(Decimal("0.01"))
     lighting = (lighting_kwh * tariff.rate).quantize(Decimal("0.01")) if tariff is not None else Decimal("0")
@@ -897,7 +897,7 @@ def _electricity_breakdown(year: int, today: dt.date | None = None) -> dict | No
         "losses": losses, "percent": percent,
         "meters": meters, "garages": len(garages), "outside": sum(1 for g in garages if g.outside_territory),
         "watts": watts, "hours": hours, "kwh": kwh, "tariff": tariff.rate if tariff else None, "until": end,
-        "lighting": lighting, "lighting_w": lighting_w, "lighting_set": settings.outdoor_lighting,
+        "lighting": lighting, "lighting_w": lighting_w, "lighting_set": (lighting_set + " " + _("(по схеме территории)")) if lighting_from_map else lighting_set,
         "dark_hours": dark_hours, "lighting_kwh": lighting_kwh,
         "rest": rest,
         "text": {"lighting_w": _fmt_number(lighting_w), "dark_hours": _fmt_number(dark_hours),

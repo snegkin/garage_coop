@@ -34,6 +34,7 @@ from .models import (
     AccountNumberSettings, ElectricityTariff, ElectricityTariffKind, ElectricitySettings, Cooperative, Garage, LandTaxYear,
     Charge, Payment, MemberAccount, FeeType, ChargeAllocation, KeyRate,
     Counterparty, CounterpartyApiProvider, Expense, ExpenseKind, CounterpartyPayment, ExpenseAllocation, BankAccount, BankStatementLine, GarageOwnership,
+    GarageMapObject,
 )
 
 
@@ -989,6 +990,33 @@ def parse_lighting(text: str | None) -> list[tuple[int, Decimal]]:
             raise ValueError(raw.strip())
         parts.append((int(m.group(1) or 1), Decimal(m.group(2).replace(",", "."))))
     return parts
+
+
+def map_lamps_composition() -> str | None:
+    """Состав освещения по фонарям на схеме территории с указанной
+    мощностью (GarageMapObject.power_w) — в том же виде, что ручное поле:
+    «3×50, 5×8». None — ни у одного фонаря на схеме мощность не указана."""
+    powers = [
+        w for (w,) in database.db_session.query(GarageMapObject.power_w)
+        .filter(GarageMapObject.kind == "lamp", GarageMapObject.power_w.isnot(None), GarageMapObject.power_w > 0)
+    ]
+    if not powers:
+        return None
+    counts = {}
+    for w in powers:
+        counts[w] = counts.get(w, 0) + 1
+    return ", ".join(f"{n}×{w}" if n > 1 else str(w) for w, n in sorted(counts.items(), key=lambda kv: -kv[0]))
+
+
+def outdoor_lighting(settings: ElectricitySettings | None = None) -> tuple[Decimal, str | None, bool]:
+    """Наружное освещение: (Вт, состав «3×50, 5×8», взят ли он со схемы).
+    Если на схеме у фонарей указана мощность — считается по схеме, иначе
+    по ручному полю ElectricitySettings.outdoor_lighting."""
+    composition = map_lamps_composition()
+    if composition:
+        return lighting_watts(composition), composition, True
+    settings = settings or get_electricity_settings()
+    return lighting_watts(settings.outdoor_lighting), settings.outdoor_lighting, False
 
 
 def lighting_watts(text: str | None) -> Decimal:

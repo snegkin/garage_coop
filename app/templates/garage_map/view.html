@@ -49,10 +49,12 @@
   #gmSvg .gm-cable-A { stroke: #e0b000; }
   #gmSvg .gm-cable-B { stroke: #2e9e44; }
   #gmSvg .gm-cable-C { stroke: #d93025; }
+  #gmSvg .gm-cable-relay { stroke-dasharray: 7 5; }
   #gmSvg .gm-cable-none { stroke: var(--bs-secondary-color); stroke-dasharray: 6 4; }
   #gmSvg .gm-cable-hit { fill: none; stroke: transparent; stroke-width: 14; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
   #gmSvg .gm-cable-hit.gm-selected { stroke: var(--bs-primary); stroke-opacity: .25; }
   .gm-phase-swatch { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; }
+  .gm-phase-swatch-relay { background: repeating-linear-gradient(90deg, var(--bs-secondary-color) 0 5px, transparent 5px 8px) !important; }
   #gmSvg .gm-boxsel { fill: var(--bs-primary); fill-opacity: .08; stroke: var(--bs-primary); stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; pointer-events: none; }
   #gmSvg .gm-snap { fill: none; stroke: var(--bs-danger); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
 </style>
@@ -170,6 +172,16 @@
             <option value="BC">B + C</option>
             <option value="AC">A + C</option>
           </select>
+          <div class="small mt-1" id="gmFRelayRow">
+            <span class="text-muted">{{ _("Через фотореле") }}:</span>
+            {% for ph in "ABC" %}
+            <div class="form-check form-check-inline mb-0 ms-1 gm-relay-check" data-phase="{{ ph }}">
+              <input class="form-check-input" type="checkbox" id="gmFRelay{{ ph }}" data-phase="{{ ph }}">
+              <label class="form-check-label" for="gmFRelay{{ ph }}">{{ ph }}</label>
+            </div>
+            {% endfor %}
+            <div class="form-text mt-0">{{ _("Фаза включается только в темноте (фонари) — на схеме пунктиром.") }}</div>
+          </div>
         </div>
         <div class="mb-2" id="gmFGarageRow">
           <label class="form-label small mb-1">{{ _("Гараж") }}</label>
@@ -213,6 +225,11 @@
           <div class="mb-2">
             <label class="form-label small mb-1">{{ _("Описание: за что отвечает") }}</label>
             <textarea class="form-control form-control-sm" id="gmODescription" rows="4" maxlength="5000"></textarea>
+          </div>
+          <div class="mb-2 d-none" id="gmOPowerWRow">
+            <label class="form-label small mb-1" for="gmOPowerW">{{ _("Мощность, Вт") }}</label>
+            <input class="form-control form-control-sm" id="gmOPowerW" type="number" min="0" max="10000" step="1" inputmode="numeric" style="max-width: 8rem">
+            <div class="form-text">{{ _("Сумма по фонарям схемы — наружное освещение в «Финансах за год» и сверке на вводе.") }}</div>
           </div>
           <div class="mb-2 d-none" id="gmODvrRow">
             <label class="form-label small mb-1">{{ _("Регистратор в видеонаблюдении") }}</label>
@@ -296,7 +313,7 @@
     confirmDeletePhoto: {{ _("Удалить это фото?")|tojson }}, confirmDeleteFile: {{ _("Удалить этот файл?")|tojson }},
     saveFirst: {{ _("Фото и бэкапы можно добавить после сохранения схемы.")|tojson }},
     offline: {{ _("не в сети")|tojson }}, online: {{ _("в сети")|tojson }}, netSummary: {{ _("в сети {up} из {total}")|tojson }},
-    phase: {{ _("Фаза")|tojson }}, threePhase: {{ _("Три фазы")|tojson }}, noPhase: {{ _("Линия, фазы не указаны")|tojson }},
+    phase: {{ _("Фаза")|tojson }}, viaRelay: {{ _("через фотореле")|tojson }}, threePhase: {{ _("Три фазы")|tojson }}, noPhase: {{ _("Линия, фазы не указаны")|tojson }},
     noUplink: {{ _("— никуда / вне схемы —")|tojson }}, noWiki: {{ _("— нет —")|tojson }},
     noMeter: {{ _("— не привязан —")|tojson }}, masterMeter: {{ _("Главный счётчик кооператива")|tojson }},
     controlGroup: {{ _("Контрольные счётчики")|tojson }}, photoError: {{ _("Не удалось загрузить фото.")|tojson }},
@@ -498,19 +515,25 @@
     });
     // Линия электропитания: по цветной линии на каждую фазу, параллельно; поверх — широкая прозрачная для клика.
     function drawCable(shape, pts, gap) {
-      var phases = (shape.phases || "").split("").filter(function (p) { return "ABC".indexOf(p) !== -1; });
-      var lines = phases.length ? phases : ["none"];
+      // строчная буква — фаза через фотореле: тем же цветом, пунктиром
+      var raw = (shape.phases || "").split("").filter(function (p) { return "ABCabc".indexOf(p) !== -1; });
+      var phases = raw.map(function (p) { return p.toUpperCase(); });
+      var lines = raw.length ? raw : ["none"];
       lines.forEach(function (ph, i) {
         var shift = (i - (lines.length - 1) / 2) * gap;
         var off = shift ? offsetPolyline(pts, shift) : pts;
-        el("polyline", { points: off.map(function (p) { return p.join(","); }).join(" "), "class": "gm-cable gm-cable-" + ph }, svg);
+        var relay = ph !== "none" && ph !== ph.toUpperCase();
+        el("polyline", { points: off.map(function (p) { return p.join(","); }).join(" "),
+          "class": "gm-cable gm-cable-" + (ph === "none" ? ph : ph.toUpperCase()) + (relay ? " gm-cable-relay" : "") }, svg);
       });
+      var relayList = raw.filter(function (p) { return p !== p.toUpperCase(); }).map(function (p) { return p.toUpperCase(); });
       var hit = el("polyline", { points: pts.map(function (p) { return p.join(","); }).join(" "),
         "class": "gm-cable-hit" + (isSel(shape) ? " gm-selected" : "") }, svg);
       hit.__shape = shape;
       shape.__el = hit;
       var tt = el("title", {}, hit);
       tt.textContent = (phases.length ? (phases.length === 3 ? T.threePhase : T.phase + " " + phases.join("+")) : T.noPhase) +
+        (relayList.length ? " (" + T.viaRelay + ": " + relayList.join("+") + ")" : "") +
         (shape.label ? " — " + shape.label : "");
     }
     function offsetPolyline(pts, d) {
@@ -615,6 +638,12 @@
         span.appendChild(document.createTextNode(item[1]));
         box.appendChild(span);
       });
+      if (shapes.some(function (s) { return s.kind === "cable" && /[abc]/.test(s.phases || ""); })) {
+        var rs = document.createElement("span");
+        rs.innerHTML = '<span class="gm-phase-swatch gm-phase-swatch-relay"></span> ';
+        rs.appendChild(document.createTextNode(T.viaRelay));
+        box.appendChild(rs);
+      }
     }
   }
 
@@ -1069,7 +1098,7 @@
       document.getElementById("gmFLabel").value = shape.label || "";
       document.getElementById("gmFGarageRow").classList.toggle("d-none", shape.kind !== "garage");
       document.getElementById("gmFPhasesRow").classList.toggle("d-none", shape.kind !== "cable");
-      document.getElementById("gmFPhases").value = shape.phases || "";
+      fillPhases(shape);
       document.getElementById("gmFGate").classList.toggle("d-none", shape.kind !== "garage");
     }
     render();
@@ -1162,6 +1191,8 @@
       document.getElementById("gmOKind").value = obj.kind;
       document.getElementById("gmOTitle").value = obj.title || "";
       document.getElementById("gmODescription").value = obj.description || "";
+      document.getElementById("gmOPowerW").value = obj.power_w != null ? obj.power_w : "";
+      document.getElementById("gmOPowerWRow").classList.toggle("d-none", obj.kind !== "lamp");
       fillMeterSelect(obj);
       document.getElementById("gmOMeterRow").classList.toggle("d-none", !METER_KINDS[obj.kind]);
       fillNetFields(obj);
@@ -1177,6 +1208,7 @@
     var noMeter = !METER_KINDS[this.value];
     if (noMeter) { selectedObj.master = false; selectedObj.control_meter_id = null; fillMeterSelect(selectedObj); }
     document.getElementById("gmOMeterRow").classList.toggle("d-none", noMeter);
+    document.getElementById("gmOPowerWRow").classList.toggle("d-none", this.value !== "lamp");
     fillNetFields(selectedObj);
     markDirty(); render();
   });
@@ -1279,6 +1311,11 @@
     if (!selectedObj) return;
     selectedObj.title = this.value; markDirty(); render();
   });
+  document.getElementById("gmOPowerW").addEventListener("input", function () {
+    if (!selectedObj) return;
+    var v = parseInt(this.value, 10);
+    selectedObj.power_w = isNaN(v) ? null : v; markDirty();
+  });
   document.getElementById("gmODescription").addEventListener("input", function () {
     if (!selectedObj) return;
     selectedObj.description = this.value; markDirty();
@@ -1307,7 +1344,7 @@
       var obj = { id: null, kind: btn.getAttribute("data-kind"), x: c[0], y: c[1], title: "", description: "",
         master: false, control_meter_id: null, photos: 0, model: "", hostname: "", ip_address: "", mac: "",
         net_role: "", uplink_key: null, wiki_page_id: null, power_device_id: null,
-        dvr_recorder_id: null, dvr_camera_id: null };
+        dvr_recorder_id: null, dvr_camera_id: null, power_w: null };
       objects.push(obj);
       markDirty(); selectObject(obj);
     });
@@ -1367,10 +1404,35 @@
     showLayer("cables");
     markDirty(); select(shape);
   });
+  // Фазы линии: в списке — какие проложены, галочки — какие из них через фотореле (строчная буква).
+  function fillPhases(shape) {
+    var ph = shape.phases || "";
+    document.getElementById("gmFPhases").value = ph.toUpperCase();
+    Array.prototype.forEach.call(document.querySelectorAll(".gm-relay-check"), function (box) {
+      var p = box.dataset.phase, on = ph.toUpperCase().indexOf(p) !== -1;
+      box.classList.toggle("d-none", !on);
+      box.querySelector("input").checked = ph.indexOf(p.toLowerCase()) !== -1;
+    });
+    document.getElementById("gmFRelayRow").classList.toggle("d-none", !ph);
+  }
+  function phasesFromForm() {
+    return document.getElementById("gmFPhases").value.split("").map(function (p) {
+      return document.getElementById("gmFRelay" + p).checked ? p.toLowerCase() : p;
+    }).join("");
+  }
   document.getElementById("gmFPhases").addEventListener("change", function () {
     if (!selected) return;
-    selected.phases = this.value;
+    selected.phases = phasesFromForm();
+    fillPhases(selected);
     markDirty(); render();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".gm-relay-check input"), function (cb) {
+    cb.addEventListener("change", function () {
+      if (!selected) return;
+      checkpoint();
+      selected.phases = phasesFromForm();
+      markDirty(); render();
+    });
   });
   document.getElementById("gmOpacity").addEventListener("input", function () { markDirty(); render(); });
 
@@ -1401,7 +1463,8 @@
           master: o.master, control_meter_id: o.control_meter_id,
           model: o.model, hostname: o.hostname, ip_address: o.ip_address, mac: o.mac, net_role: o.net_role,
           uplink_index: upIndex >= 0 ? upIndex : null, wiki_page_id: o.wiki_page_id, power_device_id: o.power_device_id,
-          dvr_recorder_id: o.dvr_recorder_id, dvr_camera_id: o.dvr_camera_id };
+          dvr_recorder_id: o.dvr_recorder_id, dvr_camera_id: o.dvr_camera_id,
+          power_w: o.kind === "lamp" ? o.power_w : null };
       })
     };
     var headers = { "Content-Type": "application/json" };

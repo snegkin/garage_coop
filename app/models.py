@@ -2364,7 +2364,8 @@ class GarageMapShape(Base):
     points: Mapped[str] = mapped_column(Text)  # JSON [[x, y], ...]
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     # Линия электропитания (kind="cable") — незамкнутая ломаная вдоль ряда;
-    # phases — проложенные фазы: "A", "B", "C" или их сочетание ("ABC" — все три).
+    # phases — проложенные фазы: "A", "B", "C" или их сочетание ("ABC" — все три);
+    # строчная буква — фаза через фотореле (фонари: включается только в темноте).
     phases: Mapped[str | None] = mapped_column(String(3))
 
     garage: Mapped["Garage | None"] = relationship()
@@ -2421,6 +2422,9 @@ class GarageMapObject(Base):
         ForeignKey("control_meter.id", ondelete="SET NULL"), index=True,
     )
 
+    # Мощность фонаря, Вт — сумма по схеме заменяет ручной состав
+    # освещения (ElectricitySettings.outdoor_lighting), см. accounting.outdoor_lighting.
+    power_w: Mapped[int | None] = mapped_column(Integer)
     model: Mapped[str | None] = mapped_column(String(200))
     hostname: Mapped[str | None] = mapped_column(String(100))
     ip_address: Mapped[str | None] = mapped_column(String(50))

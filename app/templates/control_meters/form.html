@@ -9,6 +9,12 @@
   </div>
 
   <div class="mb-3">
+    <label class="form-label">{{ _("Номер счётчика") }}</label>
+    <input class="form-control" name="meter_number" value="{{ node.meter_number or '' if node else '' }}" inputmode="numeric" autocomplete="off" style="max-width: 16rem">
+    <div class="form-text">{{ _("Заводской номер с шильдика — по нему фото счётчика само относится к этому узлу («Показания по фото»).") }}</div>
+  </div>
+
+  <div class="mb-3">
     <label class="form-label d-block">{{ _("Родитель") }}</label>
     <div class="btn-group mb-2" role="group">
       <input type="radio" class="btn-check" name="parent_kind" id="parentKindRoot" value="root" autocomplete="off"

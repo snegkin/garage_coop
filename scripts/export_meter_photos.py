@@ -33,13 +33,15 @@ def main(argv):
     os.makedirs(out_dir, exist_ok=True)
 
     from app import create_app, database
+    from sqlalchemy import or_
+
     from app.models import MeterPhoto
 
     app = create_app()
     with app.app_context():
         photos = (
             database.db_session.query(MeterPhoto)
-            .filter(MeterPhoto.reading_id.isnot(None))
+            .filter(or_(MeterPhoto.reading_id.isnot(None), MeterPhoto.control_reading_id.isnot(None)))
             .order_by(MeterPhoto.id)
             .all()
         )
@@ -56,11 +58,15 @@ def main(argv):
                     continue
                 name = f"{photo.id}{os.path.splitext(photo.file_path)[1]}"
                 shutil.copyfile(src, os.path.join(out_dir, name))
-                reading, meter = photo.reading, photo.meter
+                if photo.control_reading is not None:  # контрольный счётчик
+                    reading, meter = photo.control_reading, photo.control_meter
+                    where = f"контрольный: {meter.name}" if meter else ""
+                else:
+                    reading, meter = photo.reading, photo.meter
+                    where = photo.garage.number if photo.garage else ""
                 writer.writerow([
-                    name, photo.id, reading.reading_date.isoformat(),
-                    photo.garage.number if photo.garage else "",
-                    meter.meter_number if meter else "", reading.reading,
+                    name, photo.id, reading.reading_date.isoformat(), where,
+                    (meter.meter_number or "") if meter else "", reading.reading,
                     photo.suggested_reading if photo.suggested_reading is not None else "",
                     photo.suggested_meter_number or "",
                     int(photo.suggested_reading is not None and photo.suggested_reading == reading.reading),

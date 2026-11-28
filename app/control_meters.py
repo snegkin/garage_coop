@@ -546,6 +546,7 @@ def create():
         parent_id, parent_garage_id = _parent_from_form(f)
         node = ControlMeter(
             name=f["name"], parent_id=parent_id, parent_garage_id=parent_garage_id,
+            meter_number=(f.get("meter_number") or "").strip() or None,
             comment=f.get("comment") or None,
         )
         database.db_session.add(node)
@@ -591,6 +592,7 @@ def edit(node_id):
         node.name = f["name"]
         node.parent_id = parent_id
         node.parent_garage_id = parent_garage_id
+        node.meter_number = (f.get("meter_number") or "").strip() or None
         node.comment = f.get("comment") or None
         audit.record(
             "control_meter.edit", f"Изменён узел контрольного счётчика «{node.name}»",
@@ -701,6 +703,40 @@ def detail(node_id):
 # Показания узла
 # ---------------------------------------------------------------------------
 
+class ControlReadingError(ValueError):
+    """Показание узла не прошло проверку — текст для человека."""
+
+
+def latest_control_reading(node: ControlMeter):
+    return (
+        database.db_session.query(ControlMeterReading)
+        .filter_by(control_meter_id=node.id)
+        .order_by(ControlMeterReading.reading_date.desc(), ControlMeterReading.id.desc())
+        .first()
+    )
+
+
+def record_control_reading(node: ControlMeter, reading_value: Decimal, reading_date: dt.date, comment=None):
+    """Проверяет и вносит показание узла (форма на карточке узла и
+    показания по фото, app/meter_photos.py). Без commit."""
+    previous = latest_control_reading(node)
+    if previous is not None and reading_value < previous.reading:
+        raise ControlReadingError(_(
+            "Показания не могут быть меньше предыдущих ({baseline}).",
+            baseline=str(previous.reading.quantize(Decimal("0.01"))),
+        ))
+    reading = ControlMeterReading(
+        control_meter_id=node.id, reading=reading_value, reading_date=reading_date, comment=comment,
+    )
+    database.db_session.add(reading)
+    database.db_session.flush()
+    audit.record(
+        "control_meter.reading_add", f"Внесены показания узла «{node.name}»: {reading_value}",
+        entity_type="control_meter", entity_id=node.id,
+    )
+    return reading
+
+
 @bp.route("/<int:node_id>/readings/add", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def add_reading(node_id):
@@ -711,28 +747,11 @@ def add_reading(node_id):
     f = request.form
     reading_date = dt.date.fromisoformat(f["reading_date"])
     reading_value = parse_decimal(f["reading"])
-
-    previous = (
-        database.db_session.query(ControlMeterReading)
-        .filter_by(control_meter_id=node.id)
-        .order_by(ControlMeterReading.reading_date.desc(), ControlMeterReading.id.desc())
-        .first()
-    )
-    if previous is not None and reading_value < previous.reading:
-        flash(_(
-            "Показания не могут быть меньше предыдущих ({baseline}).",
-            baseline=str(previous.reading.quantize(Decimal("0.01"))),
-        ), "danger")
+    try:
+        record_control_reading(node, reading_value, reading_date, f.get("comment") or None)
+    except ControlReadingError as e:
+        flash(str(e), "danger")
         return redirect(url_for("control_meters.detail", node_id=node.id))
-
-    database.db_session.add(ControlMeterReading(
-        control_meter_id=node.id, reading=reading_value, reading_date=reading_date,
-        comment=f.get("comment") or None,
-    ))
-    audit.record(
-        "control_meter.reading_add", f"Внесены показания узла «{node.name}»: {reading_value}",
-        entity_type="control_meter", entity_id=node.id,
-    )
     database.db_session.commit()
     flash(_("Показания внесены."), "success")
     return redirect(url_for("control_meters.detail", node_id=node.id))

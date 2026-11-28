@@ -12,7 +12,8 @@ import pytest
 
 from app import meter_photos
 from app.models import (
-    Charge, ElectricityMeter, ElectricityReading, ElectricityTariff, ElectricityTariffKind, FeeType, MeterPhoto,
+    Charge, ControlMeter, ControlMeterReading, ElectricityMeter, ElectricityReading, ElectricityTariff,
+    ElectricityTariffKind, FeeType, MeterPhoto,
     RoleEnum,
 )
 from tests.conftest import login, make_garage, make_ownership, make_person, make_user
@@ -190,3 +191,72 @@ def test_run_ocr_reports_broken_interpreter(app, tmp_path):
     app.config["METER_OCR_PYTHON"] = ""
     with app.app_context():
         assert meter_photos.run_ocr(str(img)) == {"error": "OCR disabled"}
+
+
+def _control(db, name, number, baseline=None):
+    node = ControlMeter(name=name, meter_number=number)
+    db.add(node)
+    db.flush()
+    if baseline is not None:
+        db.add(ControlMeterReading(control_meter_id=node.id, reading=Decimal(baseline),
+                                   reading_date=TODAY - dt.timedelta(days=30)))
+    db.commit()
+    return node
+
+
+def test_board_photo_of_control_meter_found_by_number(db, client, ocr, monkeypatch):
+    monkeypatch.setattr(meter_photos, "shrink_image", lambda p: None)
+    _setup(db)
+    node = _control(db, "Щит ряда Б", "30219874", "5000")
+    ocr["tokens"] = [tok("30219874", (100, 400, 300, 440)), tok("05210", (100, 100, 500, 220))]
+    login(client, "board_mp", "pass12345")
+
+    data = _upload(client).get_json()
+    assert data["ok"] and data["target"] == f"c{node.id}" and data["garage_id"] is None
+    assert data["meter_status"] == "matched" and data["baseline"] == "5000.00"
+    assert db.get(MeterPhoto, data["photo_id"]).control_meter_id == node.id
+
+    resp = client.post(f"/electricity/photo/{data['photo_id']}/confirm",
+                       data={"target": f"c{node.id}", "reading": "5210"})
+    assert resp.get_json()["ok"], resp.get_json()
+    reading = db.query(ControlMeterReading).filter_by(control_meter_id=node.id, reading=Decimal("5210")).one()
+    photo = db.get(MeterPhoto, data["photo_id"])
+    assert photo.control_reading_id == reading.id and photo.reading_id is None
+    assert db.query(Charge).count() == 0  # контрольные — без начислений
+    page = client.get(f"/control-meters/{node.id}").get_data(as_text=True)
+    assert f"/electricity/photo/{data['photo_id']}/file" in page
+
+    again = client.post(f"/electricity/photo/{data['photo_id']}/confirm",
+                        data={"target": f"c{node.id}", "reading": "5300"})
+    assert again.status_code == 400
+
+
+def test_control_reading_below_previous_rejected(db, client, ocr, monkeypatch):
+    monkeypatch.setattr(meter_photos, "shrink_image", lambda p: None)
+    _setup(db)
+    node = _control(db, "ВРУ", "30219874", "5000")
+    login(client, "board_mp", "pass12345")
+    photo_id = _upload(client, target=f"c{node.id}").get_json()["photo_id"]
+    resp = client.post(f"/electricity/photo/{photo_id}/confirm", data={"target": f"c{node.id}", "reading": "4000"})
+    assert resp.status_code == 400 and not resp.get_json()["ok"]
+
+
+def test_owner_does_not_see_control_meters(db, client, ocr, monkeypatch):
+    monkeypatch.setattr(meter_photos, "shrink_image", lambda p: None)
+    _setup(db)
+    node = _control(db, "Щит ряда Б", "30219874")
+    ocr["tokens"] = [tok("30219874", (100, 400, 300, 440))]
+    login(client, "owner_mp", "pass12345")
+    assert "Щит ряда Б" not in client.get("/electricity/photo/").get_data(as_text=True)
+    data = _upload(client).get_json()
+    assert data["target"] is None
+    resp = client.post(f"/electricity/photo/{data['photo_id']}/confirm", data={"target": f"c{node.id}", "reading": "1"})
+    assert resp.status_code == 403
+
+
+def test_control_meter_number_saved_from_form(db, client):
+    make_user(db, "board_cm", "pass12345", role=RoleEnum.BOARD)
+    db.commit()
+    login(client, "board_cm", "pass12345")
+    client.post("/control-meters/new", data={"name": "ВРУ-2", "parent_kind": "root", "meter_number": " 0123456 "})
+    assert db.query(ControlMeter).filter_by(name="ВРУ-2").one().meter_number == "0123456"

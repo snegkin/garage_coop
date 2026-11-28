@@ -43,7 +43,7 @@
       {% endif %}
 
       {% if is_root %}
-      <a href="{{ url_for('power.view') }}" class="wiki-tree-link fw-semibold text-body" title="{{ _('Показания вносятся на странице «Счётчик»') }}">
+      <a href="{{ url_for('power.view') }}" class="wiki-tree-link fw-semibold link-primary" title="{{ _('Показания вносятся на странице «Счётчик»') }}">
         <i class="bi bi-plug" aria-hidden="true"></i> {{ _("Ввод (общий счётчик)") }}
       </a>
       {% elif is_garage %}

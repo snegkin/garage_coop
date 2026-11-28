@@ -2670,7 +2670,10 @@ class MeterPhoto(Base):
     на своих счётчиках. Поэтому хранится и то, что предложило
     распознавание (suggested_*), и сырые надписи OCR (ocr_tokens, JSON).
 
-    reading_id IS NULL — фото загружено, показания ещё не подтверждены;
+    Фото контрольного счётчика (только правление) — control_meter_id и
+    control_reading_id вместо garage/meter/reading.
+
+    reading_id и control_reading_id IS NULL — фото загружено, показания ещё не подтверждены;
     такие старше суток удаляются при следующей загрузке того же человека."""
     __tablename__ = "meter_photo"
 
@@ -2686,6 +2689,11 @@ class MeterPhoto(Base):
     )
     ocr_tokens: Mapped[str | None] = mapped_column(Text)
     ocr_error: Mapped[str | None] = mapped_column(Text)
+    # Фото контрольного счётчика (вместо гаража): узел и его показание.
+    control_meter_id: Mapped[int | None] = mapped_column(ForeignKey("control_meter.id", ondelete="SET NULL"), index=True)
+    control_reading_id: Mapped[int | None] = mapped_column(
+        ForeignKey("control_meter_reading.id", ondelete="SET NULL"), unique=True, index=True,
+    )
     # Что нашло распознавание: номер счётчика (цифры с фото) и показания.
     suggested_meter_number: Mapped[str | None] = mapped_column(String(50))
     suggested_reading: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
@@ -2695,6 +2703,8 @@ class MeterPhoto(Base):
     garage: Mapped["Garage | None"] = relationship()
     meter: Mapped["ElectricityMeter | None"] = relationship()
     reading: Mapped["ElectricityReading | None"] = relationship(back_populates="photo")
+    control_meter: Mapped["ControlMeter | None"] = relationship()
+    control_reading: Mapped["ControlMeterReading | None"] = relationship(back_populates="photo")
 
 
 class ElectricityTariffKind(str, enum.Enum):
@@ -2821,6 +2831,9 @@ class ControlMeter(Base):
     name: Mapped[str] = mapped_column(String(255))
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("control_meter.id", ondelete="RESTRICT"), index=True)
     parent_garage_id: Mapped[int | None] = mapped_column(ForeignKey("garage.id", ondelete="RESTRICT"), index=True)
+    # Заводской номер счётчика — по нему фото со снимка узнаётся как этот
+    # узел (app/meter_photos.py), так же как гараж по ElectricityMeter.meter_number.
+    meter_number: Mapped[str | None] = mapped_column(String(50))
     comment: Mapped[str | None] = mapped_column(Text)
 
     parent: Mapped["ControlMeter | None"] = relationship(remote_side=[id], back_populates="children")
@@ -2860,6 +2873,7 @@ class ControlMeterReading(Base):
     comment: Mapped[str | None] = mapped_column(Text)
 
     control_meter: Mapped["ControlMeter"] = relationship(back_populates="readings")
+    photo: Mapped["MeterPhoto | None"] = relationship(back_populates="control_reading", uselist=False)
 
 
 class CsvImportProfile(Base):

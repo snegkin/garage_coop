@@ -1,86 +1,111 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Показания по фото") }}{% endblock %}
+{% macro target_options() %}
+  {% if control_meters %}<optgroup label="{{ _('Гаражи') }}">{% endif %}
+  {% for garage, meter in garages %}
+  <option value="g{{ garage.id }}">№{{ garage.number }} · {{ _("счётчик") }} {{ meter.meter_number }}</option>
+  {% endfor %}
+  {% if control_meters %}</optgroup>
+  <optgroup label="{{ _('Контрольные счётчики') }}">
+    {% for node in control_meters %}
+    <option value="c{{ node.id }}">{{ node.name }}{% if node.meter_number %} · {{ _("счётчик") }} {{ node.meter_number }}{% endif %}</option>
+    {% endfor %}
+  </optgroup>
+  {% endif %}
+{% endmacro %}
 {% block content %}
 <h3 class="mb-2">{{ _("Показания по фото") }}</h3>
 <p class="text-muted small mb-3">
   {{ _("Сфотографируйте счётчик так, чтобы были видны показания и номер счётчика. Сайт найдёт гараж по номеру и подставит показания — проверьте их и внесите.") }}
+  {% if control_meters %}{{ _("Можно загрузить сразу несколько фото с обхода — каждое само отнесётся к своему гаражу или контрольному счётчику.") }}{% endif %}
 </p>
 
-{% if not garages %}
+{% if not garages and not control_meters %}
 <div class="alert alert-info">{{ _("У вас нет гаражей со счётчиком.") }}</div>
 {% else %}
 <div id="meterPhotoApp" style="max-width: 40rem">
+  {% set several = (garages|length + control_meters|length) > 1 %}
   <div class="mb-3">
-    <label class="form-label" for="mpGarageHint">{{ _("Гараж") }}</label>
+    <label class="form-label" for="mpGarageHint">{{ _("Счётчик") if control_meters else _("Гараж") }}</label>
     <select class="form-select" id="mpGarageHint">
-      {% if garages|length > 1 %}<option value="">{{ _("Определить по номеру счётчика") }}</option>{% endif %}
-      {% for garage, meter in garages %}
-      <option value="{{ garage.id }}"{% if garage.id == preselected_garage_id %} selected{% endif %}>№{{ garage.number }} · {{ _("счётчик") }} {{ meter.meter_number }}</option>
-      {% endfor %}
+      {% if several %}<option value="">{{ _("Определить по номеру счётчика") }}</option>{% endif %}
+      {{ target_options() }}
     </select>
   </div>
 
-  <label class="btn btn-primary btn-lg w-100 mb-3" id="mpShoot">
-    <i class="bi bi-camera" aria-hidden="true"></i> <span id="mpShootText">{{ _("Сфотографировать счётчик") }}</span>
-    <input type="file" accept="image/*" capture="environment" id="mpFile" hidden>
-  </label>
+  <div class="d-flex gap-2 mb-3 flex-column flex-sm-row">
+    <label class="btn btn-primary btn-lg flex-grow-1" id="mpShoot">
+      <i class="bi bi-camera" aria-hidden="true"></i> <span id="mpShootText">{{ _("Сфотографировать счётчик") }}</span>
+      <input type="file" accept="image/*" capture="environment" id="mpFile" hidden>
+    </label>
+    <label class="btn btn-outline-primary btn-lg">
+      <i class="bi bi-images" aria-hidden="true"></i> {{ _("Загрузить фото") }}
+      <input type="file" accept="image/*" multiple id="mpFiles" hidden>
+    </label>
+  </div>
 
   <div id="mpBusy" class="text-center text-muted py-3" hidden>
     <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
-    {{ _("Распознаём фото — до 20 секунд…") }}
+    <span id="mpBusyText"></span>
   </div>
   <div id="mpError" class="alert alert-danger" hidden></div>
-  {# hidden — на обёртке: у .d-flex display !important перебил бы атрибут #}
-  <div id="mpDone" hidden>
-    <div class="alert alert-success d-flex justify-content-between align-items-center gap-2 flex-wrap">
-      <span id="mpDoneText"></span>
-      <a id="mpDoneLink" class="alert-link" href="#">{{ _("Открыть гараж") }}</a>
-    </div>
-  </div>
+  <button type="button" class="btn btn-success w-100 mb-3" id="mpConfirmAll" hidden></button>
 
-  <form id="mpResult" class="card card-body bg-body" hidden>
-    <div class="d-flex gap-3 flex-column flex-sm-row">
-      <a id="mpPhotoLink" href="#" target="_blank" class="flex-shrink-0">
-        <img id="mpPhoto" alt="{{ _('Фото счётчика') }}" class="rounded border" style="max-width: 100%; max-height: 14rem; object-fit: contain">
-      </a>
-      <div class="flex-grow-1">
-        <div class="mb-2">
-          <label class="form-label small mb-1" for="mpGarage">{{ _("Гараж") }}</label>
-          <select class="form-select form-select-sm" id="mpGarage" name="garage_id" required>
-            <option value="">{{ _("— выберите гараж —") }}</option>
-            {% for garage, meter in garages %}
-            <option value="{{ garage.id }}">№{{ garage.number }} · {{ _("счётчик") }} {{ meter.meter_number }}</option>
-            {% endfor %}
-          </select>
-          <div class="small mt-1" id="mpMeterStatus"></div>
-        </div>
-        <div class="small text-muted mb-2" id="mpBaseline"></div>
+  <div id="mpCards"></div>
+</div>
+
+<template id="mpCardTpl">
+  <div class="mp-card mb-3">
+    {# hidden — на обёртке: у .d-flex display !important перебил бы атрибут #}
+    <div class="mp-done" hidden>
+      <div class="alert alert-success d-flex justify-content-between align-items-center gap-2 flex-wrap mb-0">
+        <span class="mp-done-text"></span>
+        <a class="alert-link mp-done-link" href="#">{{ _("Открыть") }}</a>
       </div>
     </div>
+    <form class="card card-body bg-body mp-form">
+      <div class="d-flex gap-3 flex-column flex-sm-row">
+        <a href="#" target="_blank" class="flex-shrink-0 mp-photo-link">
+          <img alt="{{ _('Фото счётчика') }}" class="rounded border mp-photo" style="max-width: 100%; max-height: 14rem; object-fit: contain">
+        </a>
+        <div class="flex-grow-1">
+          <div class="mb-2">
+            <label class="form-label small mb-1">{{ _("Счётчик") if control_meters else _("Гараж") }}</label>
+            <select class="form-select form-select-sm mp-target" name="target" required>
+              <option value="">{{ _("— выберите —") }}</option>
+              {{ target_options() }}
+            </select>
+            <div class="small mt-1 mp-status"></div>
+          </div>
+          <div class="small text-muted mb-2 mp-baseline"></div>
+        </div>
+      </div>
 
-    <ul class="small text-warning-emphasis mb-2 mt-2 ps-3" id="mpWarnings"></ul>
+      <ul class="small text-warning-emphasis mb-2 mt-2 ps-3 mp-warnings"></ul>
 
-    <label class="form-label mb-1" for="mpReading">{{ _("Показания, кВт·ч") }}</label>
-    <input class="form-control form-control-lg mb-1" id="mpReading" name="reading" inputmode="decimal" autocomplete="off" required>
-    <div class="small mb-2" id="mpDelta"></div>
-    <div class="d-flex flex-wrap gap-1 mb-2" id="mpOptions"></div>
+      <label class="form-label mb-1">{{ _("Показания, кВт·ч") }}</label>
+      <input class="form-control form-control-lg mb-1 mp-reading" name="reading" inputmode="decimal" autocomplete="off" required>
+      <div class="small mb-2 mp-delta"></div>
+      <div class="d-flex flex-wrap gap-1 mb-2 mp-options"></div>
 
-    {% if is_board() %}
-    <label class="form-label small mb-1" for="mpDate">{{ _("Дата снятия показаний") }}</label>
-    <input class="form-control form-control-sm mb-2" type="date" id="mpDate" name="reading_date" max="{{ today.isoformat() }}" style="max-width: 12rem">
-    {% endif %}
+      {% if is_board() %}
+      <label class="form-label small mb-1">{{ _("Дата снятия показаний") }}</label>
+      <input class="form-control form-control-sm mb-2 mp-date" type="date" name="reading_date" max="{{ today.isoformat() }}" style="max-width: 12rem">
+      {% endif %}
 
-    <details class="small text-muted mb-3">
-      <summary>{{ _("Что распознано на фото") }}</summary>
-      <span id="mpFound"></span>
-    </details>
+      <details class="small text-muted mb-3">
+        <summary>{{ _("Что распознано на фото") }}</summary>
+        <span class="mp-found"></span>
+      </details>
 
-    <div class="d-flex gap-2">
-      <button type="submit" class="btn btn-success flex-grow-1" id="mpConfirm">{{ _("Внести показания") }}</button>
-      <button type="button" class="btn btn-outline-secondary" id="mpRetake">{{ _("Переснять") }}</button>
-    </div>
-  </form>
-</div>
+      <div class="small text-danger mb-2 mp-error" hidden></div>
+      <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-success flex-grow-1 mp-confirm">{{ _("Внести показания") }}</button>
+        <button type="button" class="btn btn-outline-secondary mp-remove" title="{{ _('Убрать') }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+      </div>
+    </form>
+  </div>
+</template>
 
 <script>
 (function () {
@@ -94,104 +119,162 @@
     "failed": _("Не удалось отправить фото. Проверьте связь и попробуйте ещё раз."),
     "next": _("Следующий счётчик"),
     "kwh": _("кВт·ч"),
+    "busy": _("Распознаём фото — до 20 секунд…"),
+    "busyMany": _("Распознаём фото {n} из {total}…"),
+    "confirmAll": _("Внести все уверенные ({n})"),
   }|tojson }};
   var urls = {
     recognize: {{ url_for("meter_photos.recognize")|tojson }},
     base: {{ url_for("meter_photos.index")|tojson }}
   };
+  var preselected = {{ preselected_target|tojson }};
   var csrfMeta = document.querySelector('meta[name="csrf-token"]');
   var headers = csrfMeta ? { "X-CSRFToken": csrfMeta.getAttribute("content"), "X-Requested-With": "XMLHttpRequest" } : {};
   var $ = function (id) { return document.getElementById(id); };
-  var state = { photoId: null, baseline: null };
+  var hint = $("mpGarageHint");
+  if (preselected && hint.querySelector('option[value="' + preselected + '"]')) hint.value = preselected;
 
   function show(el, on) { el.hidden = !on; }
   function fmtDate(iso) { if (!iso) return ""; var p = iso.split("-"); return p[2] + "." + p[1] + "." + p[0]; }
   function setError(msg) { $("mpError").textContent = msg || ""; show($("mpError"), !!msg); }
-
-  function updateDelta() {
-    var v = parseFloat(($("mpReading").value || "").replace(",", "."));
-    var el = $("mpDelta");
-    if (state.baseline === null || isNaN(v)) { el.textContent = ""; return; }
-    var d = v - state.baseline;
-    el.textContent = T.consumption + ": " + d.toFixed(1).replace(".", ",") + " " + T.kwh;
-    el.className = "small mb-2 " + (d <= 0 ? "text-danger" : "text-muted");
+  function postJson(url, body) {
+    return fetch(url, { method: "POST", body: body, headers: headers, credentials: "same-origin" })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: T.failed }; }); });
   }
 
-  function render(data) {
-    state.photoId = data.photo_id;
-    state.baseline = data.baseline !== null ? parseFloat(data.baseline) : null;
-    $("mpPhoto").src = data.photo_url;
-    $("mpPhotoLink").href = data.photo_url;
-    $("mpGarage").value = data.garage_id || "";
-    var st = $("mpMeterStatus");
+  var cards = [];  // {el, photoId, baseline, confident, done}
+
+  function refreshConfirmAll() {
+    var n = cards.filter(function (c) { return c.confident && !c.done; }).length;
+    var btn = $("mpConfirmAll");
+    btn.textContent = T.confirmAll.replace("{n}", n);
+    show(btn, n > 1);
+  }
+
+  function makeCard() {
+    var el = $("mpCardTpl").content.firstElementChild.cloneNode(true);
+    var card = { el: el, photoId: null, baseline: null, confident: false, done: false };
+    var q = function (cls) { return el.querySelector(cls); };
+    card.q = q;
+    q(".mp-reading").addEventListener("input", function () { card.confident = false; updateDelta(card); refreshConfirmAll(); });
+    q(".mp-target").addEventListener("change", function () {
+      if (!card.photoId) return;
+      fetch(urls.base + card.photoId + "/analyze?target=" + encodeURIComponent(this.value), { headers: headers, credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (data) { if (data.ok) render(card, data); });
+    });
+    q(".mp-remove").addEventListener("click", function () {
+      el.remove();
+      cards = cards.filter(function (c) { return c !== card; });
+      refreshConfirmAll();
+    });
+    q(".mp-form").addEventListener("submit", function (e) { e.preventDefault(); confirmCard(card); });
+    $("mpCards").prepend(el);
+    cards.push(card);
+    return card;
+  }
+
+  function updateDelta(card) {
+    var v = parseFloat((card.q(".mp-reading").value || "").replace(",", "."));
+    var el = card.q(".mp-delta");
+    if (card.baseline === null || isNaN(v)) { el.textContent = ""; return; }
+    var d = v - card.baseline;
+    el.textContent = T.consumption + ": " + d.toFixed(1).replace(".", ",") + " " + T.kwh;
+    el.className = "small mb-2 mp-delta " + (d <= 0 ? "text-danger" : "text-muted");
+  }
+
+  function render(card, data) {
+    var q = card.q;
+    card.photoId = data.photo_id;
+    card.baseline = data.baseline !== null ? parseFloat(data.baseline) : null;
+    q(".mp-photo").src = data.photo_url;
+    q(".mp-photo-link").href = data.photo_url;
+    q(".mp-target").value = data.target || "";
+    var st = q(".mp-status");
     st.textContent = data.meter_status === "matched" ? "✓ " + T.matched : data.meter_status === "similar" ? "≈ " + T.similar : "";
-    st.className = "small mt-1 " + (data.meter_status === "matched" ? "text-success" : "text-warning-emphasis");
-    $("mpBaseline").textContent = data.garage_id
+    st.className = "small mt-1 mp-status " + (data.meter_status === "matched" ? "text-success" : "text-warning-emphasis");
+    q(".mp-baseline").textContent = data.target
       ? (data.baseline !== null ? T.previous + ": " + data.baseline.replace(".", ",") + (data.baseline_date ? " (" + fmtDate(data.baseline_date) + ")" : "") : T.noPrevious)
       : "";
-    var w = $("mpWarnings"); w.innerHTML = "";
+    var w = q(".mp-warnings"); w.innerHTML = "";
     (data.warnings || []).forEach(function (text) { var li = document.createElement("li"); li.textContent = text; w.appendChild(li); });
-    var opts = $("mpOptions"); opts.innerHTML = "";
+    var opts = q(".mp-options"); opts.innerHTML = "";
     (data.options || []).forEach(function (o) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "btn btn-sm " + (o.warnings.length ? "btn-outline-secondary" : "btn-outline-primary");
       b.textContent = o.value.replace(".", ",") + (o.tenths ? " (" + T.tenths + ")" : "") + (o.warnings.length ? " — " + o.warnings.join(", ") : "");
-      b.addEventListener("click", function () { $("mpReading").value = o.value.replace(".", ","); updateDelta(); });
+      b.addEventListener("click", function () { q(".mp-reading").value = o.value.replace(".", ","); card.confident = false; updateDelta(card); refreshConfirmAll(); });
       opts.appendChild(b);
     });
-    if (data.suggestion !== null || !$("mpReading").value) {
-      $("mpReading").value = data.suggestion !== null ? data.suggestion.replace(".", ",") : "";
+    var reading = q(".mp-reading");
+    if (data.suggestion !== null || !reading.value) {
+      reading.value = data.suggestion !== null ? data.suggestion.replace(".", ",") : "";
     }
-    if ($("mpDate") && data.reading_date) $("mpDate").value = data.reading_date;
-    $("mpFound").textContent = data.found_text || "—";
-    updateDelta();
-    show($("mpResult"), true);
+    var date = q(".mp-date");
+    if (date && data.reading_date) date.value = data.reading_date;
+    q(".mp-found").textContent = data.found_text || "—";
+    // «Уверенное» — номер на фото совпал полностью, показания предложены без
+    // замечаний: такие можно внести все разом одной кнопкой.
+    card.confident = data.meter_status === "matched" && data.suggestion !== null && !(data.warnings || []).length;
+    updateDelta(card);
+    refreshConfirmAll();
   }
 
-  $("mpFile").addEventListener("change", function () {
-    var file = this.files && this.files[0];
-    if (!file) return;
-    setError(""); show($("mpDone"), false); show($("mpResult"), false); show($("mpBusy"), true);
-    $("mpReading").value = "";
-    var fd = new FormData();
-    fd.append("photo", file);
-    if ($("mpGarageHint").value) fd.append("garage_id", $("mpGarageHint").value);
-    fetch(urls.recognize, { method: "POST", body: fd, headers: headers, credentials: "same-origin" })
-      .then(function (r) { return r.json().catch(function () { return { ok: false, error: T.failed }; }); })
-      .then(function (data) { if (!data.ok) { setError(data.error); return; } render(data); })
-      .catch(function () { setError(T.failed); })
-      .finally(function () { show($("mpBusy"), false); $("mpFile").value = ""; });
-  });
-
-  $("mpGarage").addEventListener("change", function () {
-    if (!state.photoId) return;
-    fetch(urls.base + state.photoId + "/analyze?garage_id=" + encodeURIComponent(this.value), { headers: headers, credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
-      .then(function (data) { if (data.ok) render(data); });
-  });
-  $("mpReading").addEventListener("input", updateDelta);
-  $("mpRetake").addEventListener("click", function () { $("mpFile").click(); });
-
-  $("mpResult").addEventListener("submit", function (e) {
-    e.preventDefault();
-    setError("");
-    var btn = $("mpConfirm"); btn.disabled = true;
-    fetch(urls.base + state.photoId + "/confirm", {
-      method: "POST", body: new FormData(this), headers: headers, credentials: "same-origin"
-    })
-      .then(function (r) { return r.json().catch(function () { return { ok: false, error: T.failed }; }); })
+  function confirmCard(card) {
+    var q = card.q, err = q(".mp-error");
+    show(err, false);
+    var btn = q(".mp-confirm"); btn.disabled = true;
+    return postJson(urls.base + card.photoId + "/confirm", new FormData(q(".mp-form")))
       .then(function (data) {
-        if (!data.ok) { setError(data.error); return; }
-        show($("mpResult"), false);
-        $("mpDoneText").textContent = data.message;
-        $("mpDoneLink").href = data.garage_url;
-        show($("mpDone"), true);
-        state.photoId = null;
+        if (!data.ok) { err.textContent = data.error; show(err, true); card.confident = false; return; }
+        card.done = true;
+        show(q(".mp-form"), false);
+        q(".mp-done-text").textContent = data.message;
+        q(".mp-done-link").href = data.garage_url;
+        show(q(".mp-done"), true);
         $("mpShootText").textContent = T.next;
       })
+      .catch(function () { err.textContent = T.failed; show(err, true); })
+      .finally(function () { btn.disabled = false; refreshConfirmAll(); });
+  }
+
+  // Фото распознаются по одному: сервер всё равно разбирает их по очереди.
+  var queue = [], total = 0, done = 0, running = false;
+
+  function next() {
+    if (!queue.length) { running = false; total = done = 0; show($("mpBusy"), false); return; }
+    running = true;
+    var file = queue.shift();
+    done += 1;
+    $("mpBusyText").textContent = total > 1 ? T.busyMany.replace("{n}", done).replace("{total}", total) : T.busy;
+    show($("mpBusy"), true);
+    var fd = new FormData();
+    fd.append("photo", file);
+    if (hint.value) fd.append("target", hint.value);
+    postJson(urls.recognize, fd)
+      .then(function (data) {
+        if (!data.ok) { setError(data.error); return; }
+        render(makeCard(), data);
+      })
       .catch(function () { setError(T.failed); })
-      .finally(function () { btn.disabled = false; });
+      .finally(next);
+  }
+
+  function enqueue(files) {
+    setError("");
+    Array.prototype.forEach.call(files, function (f) { queue.push(f); total += 1; });
+    if (!running) next();
+  }
+
+  $("mpFile").addEventListener("change", function () { enqueue(this.files || []); this.value = ""; });
+  $("mpFiles").addEventListener("change", function () { enqueue(this.files || []); this.value = ""; });
+
+  $("mpConfirmAll").addEventListener("click", function () {
+    var btn = this; btn.disabled = true;
+    var todo = cards.filter(function (c) { return c.confident && !c.done; });
+    todo.reduce(function (p, c) { return p.then(function () { return confirmCard(c); }); }, Promise.resolve())
+      .finally(function () { btn.disabled = false; refreshConfirmAll(); });
   });
 })();
 </script>

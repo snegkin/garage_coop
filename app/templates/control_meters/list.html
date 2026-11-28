@@ -18,6 +18,22 @@
     {% if root_reconciliation is none %}
     <p class="text-muted mb-0">{{ _("Недостаточно показаний общего счётчика для сверки.") }}</p>
     {% else %}
+    <form method="get" class="d-flex align-items-end gap-2 flex-wrap mb-3">
+      <div>
+        <label class="form-label small mb-0" for="rootFrom">{{ _("С") }}</label>
+        <select class="form-select form-select-sm" name="from" id="rootFrom">
+          {% for d in root_dates %}<option value="{{ d.isoformat() }}" {{ 'selected' if d == root_reconciliation.date_from }}>{{ fmt_date(d) }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label small mb-0" for="rootTo">{{ _("По") }}</label>
+        <select class="form-select form-select-sm" name="to" id="rootTo">
+          {% for d in root_dates %}<option value="{{ d.isoformat() }}" {{ 'selected' if d == root_reconciliation.date_to }}>{{ fmt_date(d) }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-sm btn-outline-primary">{{ _("Показать") }}</button>
+    </form>
+    <p class="text-muted small">{{ _("Члены сдают показания редко, поэтому по умолчанию берётся год, за который показания после его конца сдала хотя бы половина гаражей. Расход гаража между его показаниями считается равномерным (≈); гараж без показаний после конца периода в сверку не входит.") }}</p>
     {% set reconciliation = root_reconciliation %}
     {% include "control_meters/_reconciliation.html" %}
     {% endif %}

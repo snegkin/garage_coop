@@ -16,7 +16,7 @@ import datetime as dt
 from decimal import Decimal
 
 from app.control_meters import (
-    reconcile_node, reconcile_node_default, root_level_reconciliation,
+    reconcile_node, reconcile_node_default, root_level_reconciliation, default_root_period,
     garage_supplied_nodes_delta, reconcile_garage_supply, reconcile_garage_supply_default,
     _build_tree, _gateway_garages, _wrap_with_root, build_scheme_mermaid,
 )
@@ -403,6 +403,58 @@ def test_root_level_reconciliation_uses_master_meter_reading(db):
     assert rec.consumers_total == 2  # top (без показаний) + g_direct
     assert rec.sum_children_delta == Decimal("300")  # top исключён (нет данных), учтён только g_direct
     assert rec.loss == Decimal("0.00")
+
+
+def _monthly_master(db, start_reading=10000, per_month=300, months=14, start=dt.date(2025, 1, 1)):
+    tariff = ElectricityTariff(rate=Decimal("5"), effective_date=dt.date(2020, 1, 1))
+    db.add(tariff)
+    db.flush()
+    for i in range(months):
+        d = dt.date(start.year + (start.month - 1 + i) // 12, (start.month - 1 + i) % 12 + 1, 1)
+        db.add(MasterMeterReading(year=d.year, month=d.month, reading_date=d,
+                                  reading=Decimal(start_reading + per_month * i), tariff_id=tariff.id))
+    db.flush()
+
+
+def test_root_reconciliation_with_yearly_garage_readings_interpolates(db):
+    """Член сдаёт показания раз в год: за месяц его расход — доля годового
+    по прямой, а не 0 (без показаний в месяце) и не весь год (сдал в этом
+    месяце). Гараж без показаний после конца периода — «нет данных»."""
+    _monthly_master(db)
+    g1, g2 = make_garage(db, number="1"), make_garage(db, number="2")
+    m1, m2 = _attach_garage_with_meter(db, g1), _attach_garage_with_meter(db, g2)
+    _add_garage_reading(db, m1, "1000", dt.date(2025, 1, 15))
+    _add_garage_reading(db, m1, "2095", dt.date(2026, 1, 15))   # 1095 кВт·ч за 365 дней — 3 в сутки
+    _add_garage_reading(db, m2, "500", dt.date(2025, 1, 10))
+    _add_garage_reading(db, m2, "800", dt.date(2025, 9, 10))    # дальше показаний нет
+    db.commit()
+
+    rec = root_level_reconciliation(dt.date(2025, 10, 1), dt.date(2025, 11, 1))
+    by_garage = {c.ref.id: c for c in rec.consumers}
+    assert by_garage[g1.id].delta == Decimal("93.00") and by_garage[g1.id].estimated  # 31 день × 3
+    assert by_garage[g2.id].delta is None
+    assert rec.estimated_count == 1 and rec.is_partial
+    assert rec.loss == Decimal("207.00")
+
+
+def test_default_root_period_is_a_year_covered_by_readings(db):
+    _monthly_master(db)  # 01.01.2025 … 01.02.2026
+    for number, last in (("1", dt.date(2026, 1, 20)), ("2", dt.date(2026, 1, 5)), ("3", dt.date(2025, 6, 1))):
+        meter = _attach_garage_with_meter(db, make_garage(db, number=number))
+        _add_garage_reading(db, meter, "0", dt.date(2024, 12, 1))
+        _add_garage_reading(db, meter, "100", last)
+    db.commit()
+    # 01.02.2026 после последних показаний у всех; 01.01.2026 — накрыт у двух из трёх
+    assert default_root_period() == (dt.date(2025, 1, 1), dt.date(2026, 1, 1))
+    assert reconcile_node_default(None).date_to == dt.date(2026, 1, 1)
+
+
+def test_root_period_chosen_on_page(db, client):
+    _make_board(db)
+    _monthly_master(db, months=3)
+    login(client, "board1", "pass1234")
+    page = client.get("/control-meters/?from=2025-02-01&to=2025-03-01").get_data(as_text=True)
+    assert 'value="2025-02-01" selected' in page and 'value="2025-03-01" selected' in page
 
 
 def test_root_level_reconciliation_without_master_reading_does_not_crash(db):

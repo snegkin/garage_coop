@@ -198,28 +198,65 @@ def _master_reading_as_of(as_of: dt.date):
     return r.reading if r is not None else None
 
 
-def _garage_reading_as_of(meter, as_of: dt.date):
-    r = (
+def _garage_points(meter):
+    """[(дата, показание)] счётчика гаража по возрастанию даты, начиная с
+    показаний при установке."""
+    points = []
+    if meter.initial_reading is not None and meter.installed_date is not None:
+        points.append((meter.installed_date, meter.initial_reading))
+    readings = (
         database.db_session.query(ElectricityReading)
-        .filter(ElectricityReading.meter_id == meter.id, ElectricityReading.reading_date <= as_of)
-        .order_by(ElectricityReading.reading_date.desc(), ElectricityReading.id.desc())
-        .first()
+        .filter(ElectricityReading.meter_id == meter.id)
+        .order_by(ElectricityReading.reading_date, ElectricityReading.id)
+        .all()
     )
-    if r is not None:
-        return r.reading
-    if meter.initial_reading is not None and meter.installed_date is not None and meter.installed_date <= as_of:
-        return meter.initial_reading
-    return None
+    points.extend((r.reading_date, r.reading) for r in readings)
+    return points
+
+
+def _garage_reading_at(points, at: dt.date):
+    """Показание гаража на дату: (значение, оценка ли это).
+
+    Члены сдают показания редко (бывает — раз в год), поэтому брать
+    «последнее показание до даты» нельзя: гараж без свежих показаний
+    попадал бы в сверку с нулевым расходом, а сдавший — с расходом за весь
+    год. Между двумя показаниями значение берётся по прямой (равномерный
+    расход). После последнего показания — None: сколько гараж потратил
+    дальше, неизвестно, и он исключается из сверки, а не считается нулём."""
+    before = after = None
+    for point in points:
+        if point[0] <= at:
+            before = point
+        if point[0] >= at and after is None:
+            after = point
+    if before is None or after is None:
+        return None, False
+    if before[0] == at:
+        return before[1], False
+    span = (after[0] - before[0]).days
+    value = before[1] + (after[1] - before[1]) * Decimal((at - before[0]).days) / Decimal(span)
+    return value.quantize(Decimal("0.01")), True
+
+
+def _garage_delta_ex(garage: Garage, date_from: dt.date, date_to: dt.date):
+    """(дельта, оценка ли это) текущего счётчика гаража за интервал; дельта
+    None, если хотя бы одну границу не накрывают показания (см.
+    _garage_reading_at)."""
+    meter = _current_meter(garage)
+    if meter is None:
+        return None, False
+    points = _garage_points(meter)
+    start, est_start = _garage_reading_at(points, date_from)
+    end, est_end = _garage_reading_at(points, date_to)
+    delta = _delta(start, end)
+    return delta, delta is not None and (est_start or est_end)
 
 
 def _garage_delta(garage: Garage, date_from: dt.date, date_to: dt.date):
     """Дельта показаний текущего счётчика гаража за интервал. None, если для
-    одной из границ данных нет вовсе (не 0 — гараж просто исключается из
+    одной из границ данных нет (не 0 — гараж просто исключается из
     сверки, не считается «не потребил ничего»)."""
-    meter = _current_meter(garage)
-    if meter is None:
-        return None
-    return _delta(_garage_reading_as_of(meter, date_from), _garage_reading_as_of(meter, date_to))
+    return _garage_delta_ex(garage, date_from, date_to)[0]
 
 
 @dataclass
@@ -228,6 +265,7 @@ class ConsumerReconciliation:
     ref: object  # Garage | ControlMeter
     delta: Decimal | None
     share_of_loss: Decimal | None = None
+    estimated: bool = False  # дельта гаража посчитана по прямой между его редкими показаниями
 
 
 @dataclass
@@ -244,6 +282,11 @@ class NodeReconciliation:
     loss_per_consumer: Decimal | None = None  # loss / consumers_with_data, поровну
     is_partial: bool = False               # хоть один потребитель без данных (или их вовсе нет)
     is_negative: bool = False              # loss < 0 — аномалия, не скрываем
+
+    @property
+    def estimated_count(self) -> int:
+        """Сколько дельт гаражей посчитано по прямой между показаниями."""
+        return sum(1 for c in self.consumers if c.delta is not None and c.estimated)
 
 
 def reconcile_node(node: ControlMeter | None, date_from: dt.date, date_to: dt.date) -> NodeReconciliation:
@@ -274,8 +317,9 @@ def reconcile_node(node: ControlMeter | None, date_from: dt.date, date_to: dt.da
         )
         for child in child_nodes
     ] + [
-        ConsumerReconciliation(kind="garage", ref=g, delta=_garage_delta(g, date_from, date_to))
+        ConsumerReconciliation(kind="garage", ref=g, delta=delta, estimated=estimated)
         for g in child_garages
+        for delta, estimated in [_garage_delta_ex(g, date_from, date_to)]
     ]
 
     consumers_total = len(consumers)
@@ -284,7 +328,11 @@ def reconcile_node(node: ControlMeter | None, date_from: dt.date, date_to: dt.da
 
     sum_children_delta = sum((c.delta for c in with_data), Decimal("0")) if consumers_with_data else None
 
-    if node_delta is None or sum_children_delta is None:
+    # Меньше половины потребителей с показаниями — «потери» были бы почти
+    # всем расходом узла (на вводе при показаниях раз в год — 99 %), это не
+    # потери, а недостаток данных.
+    too_few = consumers_with_data * 2 < consumers_total
+    if node_delta is None or sum_children_delta is None or too_few:
         loss = None
         loss_per_consumer = None
     else:
@@ -311,17 +359,49 @@ def _last_two_dates(ordered_query):
     return rows[1].reading_date, rows[0].reading_date  # (старая, новая)
 
 
+def master_reading_dates() -> list[dt.date]:
+    rows = database.db_session.query(MasterMeterReading.reading_date).distinct().all()
+    return sorted(r[0] for r in rows)
+
+
+def default_root_period() -> tuple[dt.date, dt.date] | None:
+    """Период сверки на вводе по умолчанию.
+
+    Две последние даты общего счётчика (месяц) не годятся, когда члены
+    сдают показания раз в год: за последний месяц почти ни у кого нет
+    показаний после его конца. Поэтому конец периода — последняя дата
+    показаний общего счётчика, после которой показания сдала хотя бы
+    половина гаражей, а начало — дата за год до неё (или самая ранняя)."""
+    dates = master_reading_dates()
+    if len(dates) < 2:
+        return None
+    last_dates = []
+    for garage in database.db_session.query(Garage).all():
+        meter = _current_meter(garage)
+        points = _garage_points(meter) if meter is not None else []
+        if points:
+            last_dates.append(points[-1][0])
+    date_to = dates[-1]
+    if last_dates:
+        covered = [d for d in dates[1:] if sum(1 for ld in last_dates if ld >= d) * 2 >= len(last_dates)]
+        if covered:
+            date_to = covered[-1]
+    earlier = [d for d in dates if d <= date_to - dt.timedelta(days=365)]
+    date_from = earlier[-1] if earlier else dates[0]
+    if date_from >= date_to:
+        return None
+    return date_from, date_to
+
+
 def reconcile_node_default(node: ControlMeter | None) -> NodeReconciliation | None:
-    """Сверка по двум последним показаниям узла (или MasterMeterReading для
-    корня). None, если показаний меньше двух."""
+    """Сверка по двум последним показаниям узла; для корня (ввода) — за
+    период default_root_period. None, если показаний меньше двух."""
     if node is None:
-        q = database.db_session.query(MasterMeterReading).order_by(
-            MasterMeterReading.reading_date.desc(), MasterMeterReading.id.desc()
-        )
-    else:
-        q = database.db_session.query(ControlMeterReading).filter_by(control_meter_id=node.id).order_by(
-            ControlMeterReading.reading_date.desc(), ControlMeterReading.id.desc()
-        )
+        period = default_root_period()
+        return reconcile_node(None, *period) if period else None
+    q = database.db_session.query(ControlMeterReading).filter_by(control_meter_id=node.id).order_by(
+        ControlMeterReading.reading_date.desc(), ControlMeterReading.id.desc()
+    )
     dates = _last_two_dates(q)
     if dates is None:
         return None
@@ -472,7 +552,11 @@ def reconcile_garage_supply(garage: Garage, date_from: dt.date, date_to: dt.date
 
     sum_children_delta = sum((c.delta for c in with_data), Decimal("0")) if consumers_with_data else None
 
-    if node_delta is None or sum_children_delta is None:
+    # Меньше половины потребителей с показаниями — «потери» были бы почти
+    # всем расходом узла (на вводе при показаниях раз в год — 99 %), это не
+    # потери, а недостаток данных.
+    too_few = consumers_with_data * 2 < consumers_total
+    if node_delta is None or sum_children_delta is None or too_few:
         loss = None
     else:
         loss = (node_delta - sum_children_delta).quantize(Decimal("0.01"))
@@ -513,10 +597,18 @@ def reconcile_garage_supply_default(garage: Garage) -> NodeReconciliation | None
 def list_tree():
     all_nodes = database.db_session.query(ControlMeter).all()
     tree = _wrap_with_root(_build_tree(all_nodes, _gateway_garages()))
-    root_reconciliation = reconcile_node_default(None)
+    root_dates = master_reading_dates()
+    period = default_root_period()
+    try:
+        chosen = (dt.date.fromisoformat(request.args["from"]), dt.date.fromisoformat(request.args["to"]))
+    except (KeyError, ValueError):
+        chosen = None
+    if chosen and chosen[0] < chosen[1]:
+        period = chosen
+    root_reconciliation = root_level_reconciliation(*period) if period else None
     scheme_mermaid = build_scheme_mermaid(tree, reconcile_node_default, reconcile_garage_supply_default)
     return render_template(
-        "control_meters/list.html", tree=tree,
+        "control_meters/list.html", tree=tree, root_dates=root_dates,
         root_reconciliation=root_reconciliation, scheme_mermaid=scheme_mermaid,
         reconcile_default=reconcile_node_default, reconcile_garage_default=reconcile_garage_supply_default,
     )

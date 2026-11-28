@@ -36,7 +36,17 @@
      else _("К узлу не подключено ни одного потребителя (гаража или дочернего узла).") }}
 </p>
 {% else %}
-{% if reconciliation.is_partial %}
+{% if reconciliation.estimated_count %}
+<p class="text-muted small">
+  {{ _("У {count} гаражей расход за период оценён по прямой между их показаниями (≈).", count=reconciliation.estimated_count) }}
+</p>
+{% endif %}
+{% if reconciliation.is_partial and reconciliation.loss is none and reconciliation.node_delta is not none and reconciliation.consumers_with_data * 2 < reconciliation.consumers_total %}
+<p class="text-warning small">
+  {{ _("Мало данных: показания за этот период есть только у {with_data} из {total} потребителей — потери не считаются. Выберите период, за который показания сдало большинство.",
+       with_data=reconciliation.consumers_with_data, total=reconciliation.consumers_total) }}
+</p>
+{% elif reconciliation.is_partial %}
 <p class="text-warning small">
   {{ _("Расчёт по неполным данным: {with_data} из {total} потребителей имеют показания за этот период.",
        with_data=reconciliation.consumers_with_data, total=reconciliation.consumers_total) }}
@@ -60,7 +70,7 @@
           {% if c.delta is none %}
           <span class="text-muted">{{ _("нет данных") }}</span>
           {% else %}
-          {{ fmt2(c.delta) }}
+          {% if c.estimated %}<span title="{{ _('по прямой между показаниями гаража') }}">≈ </span>{% endif %}{{ fmt2(c.delta) }}
           {% endif %}
         </td>
         {% if not is_garage_parent %}

@@ -95,8 +95,12 @@ SECTION_GRANT = {"surveillance": "equipment", "electricity_monitor": "equipment"
 
 
 def section_ready(name: str) -> bool:
-    """Настроен ли раздел (для меню). Считается раз за запрос."""
-    cache = g.setdefault("_sections_ready", {})
+    """Настроен ли раздел (для меню). Считается раз за запрос (кеш — в
+    environ самого запроса: g может пережить запрос, если контекст
+    приложения открыт снаружи, как в тестах или скриптах)."""
+    from flask import has_request_context, request
+
+    cache = request.environ.setdefault("coop.sections_ready", {}) if has_request_context() else {}
     if name not in cache:
         from . import database
         from .models import DvrRecorder, MailboxSettings, PowerPhaseDevice

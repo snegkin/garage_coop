@@ -119,8 +119,10 @@ def test_nav_link_visible_to_any_logged_in_role(app, db, client):
     base.html). Анонимному посетителю ссылка всё ещё показывается отдельно
     на странице входа — см. test_login_page_has_surveillance_link_for_anonymous
     ниже."""
+    from app.models import DvrRecorder
     person = make_person(db, full_name="Обычный Человек Человекович")
     make_user(db, "member2", "pass12345", role=RoleEnum.MEMBER, person=person)
+    db.add(DvrRecorder(name="Регистратор", host="10.0.0.2"))  # раздел настроен — иначе пункта в меню нет
     db.commit()
     login(client, "member2", "pass12345")
 
@@ -142,7 +144,12 @@ def test_nav_link_visible_to_any_logged_in_role(app, db, client):
     assert '/surveillance/' in board_body
 
 
-def test_login_page_has_surveillance_link_for_anonymous(client):
+def test_login_page_has_surveillance_link_for_anonymous(client, db):
+    from app.models import DvrRecorder
+    # Не настроено (нет регистратора) — ссылки нет (permissions.section_visible).
+    assert '/surveillance/' not in client.get("/auth/login").get_data(as_text=True)
+    db.add(DvrRecorder(name="Регистратор", host="10.0.0.2"))
+    db.commit()
     resp = client.get("/auth/login")
     assert resp.status_code == 200
     assert '/surveillance/' in resp.get_data(as_text=True)

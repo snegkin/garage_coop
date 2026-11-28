@@ -36,6 +36,37 @@
     <p class="text-muted small">{{ _("Члены сдают показания редко, поэтому по умолчанию берётся год, за который показания после его конца сдала хотя бы половина гаражей. Расход гаража между его показаниями считается равномерным (≈); гараж без показаний после конца периода в сверку не входит.") }}</p>
     {% set reconciliation = root_reconciliation %}
     {% include "control_meters/_reconciliation.html" %}
+    {% if loss_breakdown %}
+    {% set b = loss_breakdown %}
+    <h6 class="mt-4">{{ _("Из чего складываются потери") }}</h6>
+    <div class="table-responsive">
+      <table class="table table-sm bg-body mb-1" style="max-width: 40rem">
+        <thead><tr><th></th><th class="text-end">{{ _("кВт·ч") }}</th><th class="text-end">{{ _("% от ввода") }}</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>{{ _("Наружное освещение") }}
+              <div class="small text-muted">{% if b.lighting_w %}{{ _("{watts} Вт × {hours} тёмных часов (оценка)", watts=fmt2(b.lighting_w).rstrip('0').rstrip(','), hours=fmt2(b.dark_hours).rstrip('0').rstrip(',')) }}{% else %}{{ _("мощность фонарей не задана") }}{% endif %}</div></td>
+            <td class="text-end">{{ fmt2(b.lighting_kwh) }}</td><td class="text-end">{{ (b.percent(b.lighting_kwh)|string|replace(".", ",")) if b.percent(b.lighting_kwh) is not none else "—" }}</td>
+          </tr>
+          <tr>
+            <td>{{ _("Питание счётчиков") }}
+              <div class="small text-muted">{{ _("{count} шт. × {watts} Вт × {hours} ч (оценка)", count=b.meters_count, watts=fmt2(b.meter_w).rstrip('0').rstrip(','), hours=b.hours) }}</div></td>
+            <td class="text-end">{{ fmt2(b.meters_kwh) }}</td><td class="text-end">{{ (b.percent(b.meters_kwh)|string|replace(".", ",")) if b.percent(b.meters_kwh) is not none else "—" }}</td>
+          </tr>
+          <tr class="{{ 'table-danger' if b.rest_kwh < 0 else '' }}">
+            <td>{{ _("Остаток") }}
+              <div class="small text-muted">{{ _("провода, погрешность счётчиков и оценки расхода гаражей, неучтённое") }}</div></td>
+            <td class="text-end fw-semibold">{{ fmt2(b.rest_kwh) }}</td><td class="text-end fw-semibold">{{ (b.percent(b.rest_kwh)|string|replace(".", ",")) if b.percent(b.rest_kwh) is not none else "—" }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-muted small mb-0">
+      {{ _("Мощность фонарей и питание счётчика задаются на странице") }} <a href="{{ url_for('power.view') }}">{{ _("«Счётчик»") }}</a>.
+      {{ _("Если фонари заведены отдельным контрольным узлом, их расход уже в сумме потребителей — строка освещения тогда лишняя.") }}
+      {% if reconciliation.is_partial %}{{ _("Данные неполные: в остаток попал и расход гаражей без показаний.") }}{% endif %}
+    </p>
+    {% endif %}
     {% endif %}
   </div>
 </div>

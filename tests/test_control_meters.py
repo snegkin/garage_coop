@@ -764,3 +764,29 @@ def test_control_meters_list_page_includes_mermaid_scheme(db, client):
     assert 'id="cmSchemeView"' in body
     assert "flowchart TD" in body
     assert "mermaid" in body.lower()
+
+
+def test_root_loss_breakdown_lighting_meters_rest(db, client):
+    from app.accounting import get_electricity_settings
+    from app.control_meters import root_loss_breakdown
+    settings = get_electricity_settings()
+    settings.outdoor_lighting = "2×50"
+    settings.meter_self_consumption_w = Decimal("2")
+    _monthly_master(db, per_month=300, months=2, start=dt.date(2025, 6, 1))  # 01.06 → 01.07: 300 кВт·ч
+    for number in ("1", "2"):
+        meter = _attach_garage_with_meter(db, make_garage(db, number=number))
+        _add_garage_reading(db, meter, "0", dt.date(2025, 6, 1))
+        _add_garage_reading(db, meter, "100", dt.date(2025, 7, 1))
+    db.commit()
+
+    rec = root_level_reconciliation(dt.date(2025, 6, 1), dt.date(2025, 7, 1))
+    b = root_loss_breakdown(rec)
+    assert rec.loss == Decimal("100.00")
+    assert b.meters_count == 2 and b.meters_kwh == Decimal("2.88")  # 2 × 2 Вт × 720 ч
+    assert b.dark_hours > 0 and b.lighting_kwh == (Decimal(100) * b.dark_hours / 1000).quantize(Decimal("0.01"))
+    assert b.rest_kwh == rec.loss - b.lighting_kwh - b.meters_kwh
+
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    page = client.get("/control-meters/?from=2025-06-01&to=2025-07-01").get_data(as_text=True)
+    assert "Из чего складываются потери" in page and "Питание счётчиков" in page

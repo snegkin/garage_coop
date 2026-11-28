@@ -43,6 +43,7 @@ from . import audit
 from .i18n import translate as _, parse_decimal
 from .auth import roles_required
 from .models import ControlMeter, ControlMeterReading, ElectricityReading, Garage, MasterMeterReading, RoleEnum, garage_sort_key
+from .accounting import get_electricity_settings, lighting_watts, night_hours
 from .garages import _current_meter
 
 bp = Blueprint("control_meters", __name__, url_prefix="/control-meters")
@@ -409,6 +410,59 @@ def reconcile_node_default(node: ControlMeter | None) -> NodeReconciliation | No
     return reconcile_node(node, date_from, date_to)
 
 
+@dataclass
+class LossBreakdown:
+    """Из чего складываются потери на вводе (оценка, не замер)."""
+    lighting_kwh: Decimal
+    lighting_w: Decimal
+    dark_hours: Decimal
+    meters_kwh: Decimal
+    meters_count: int
+    meter_w: Decimal
+    hours: int
+    rest_kwh: Decimal
+    node_delta: Decimal
+
+    def percent(self, kwh: Decimal) -> Decimal | None:
+        if not self.node_delta:
+            return None
+        return (kwh / self.node_delta * 100).quantize(Decimal("0.1"))
+
+
+def root_loss_breakdown(rec: NodeReconciliation) -> LossBreakdown | None:
+    """Потери на вводе по частям: наружное освещение (мощность фонарей из
+    настроек «Счётчика» × тёмные часы — фотореле, accounting.night_hours),
+    питание самих счётчиков (их число × Вт из настроек × часы — счётчик
+    своё питание не учитывает) и остаток: нагрев проводов, неточность
+    счётчиков и равномерной оценки расхода гаражей, неучтённое подключение.
+    Те же оценки, что в «Финансах за год» (year_report). Считается только
+    там, где посчитаны сами потери (rec.loss)."""
+    if rec.node is not None or rec.loss is None or rec.node_delta is None:
+        return None
+    settings = get_electricity_settings()
+    days = (rec.date_to - rec.date_from).days
+    hours = days * 24
+    lighting_w = lighting_watts(settings.outdoor_lighting)
+    dark_hours = (
+        night_hours(settings.latitude, rec.date_from, rec.date_to - dt.timedelta(days=1))
+        if lighting_w and days > 0 else Decimal("0")
+    )
+    lighting_kwh = (lighting_w * dark_hours / Decimal("1000")).quantize(Decimal("0.01"))
+    # Счётчики, стоящие прямо после ввода: гаражи без узла и сами узлы
+    # верхнего уровня (их собственное питание тоже мимо учёта). Счётчики
+    # внутри узлов — в потерях своих узлов, а не ввода.
+    meters_count = sum(
+        1 for c in rec.consumers if c.kind == "node" or _current_meter(c.ref) is not None
+    )
+    meter_w = settings.meter_self_consumption_w or Decimal("0")
+    meters_kwh = (meters_count * meter_w * hours / Decimal("1000")).quantize(Decimal("0.01"))
+    return LossBreakdown(
+        lighting_kwh=lighting_kwh, lighting_w=lighting_w, dark_hours=dark_hours,
+        meters_kwh=meters_kwh, meters_count=meters_count, meter_w=meter_w, hours=hours,
+        rest_kwh=rec.loss - lighting_kwh - meters_kwh, node_delta=rec.node_delta,
+    )
+
+
 def root_level_reconciliation(date_from: dt.date, date_to: dt.date) -> NodeReconciliation:
     """Сверка «на вводе»: MasterMeterReading vs верхние узлы + гаражи без узла."""
     return reconcile_node(None, date_from, date_to)
@@ -609,7 +663,8 @@ def list_tree():
     scheme_mermaid = build_scheme_mermaid(tree, reconcile_node_default, reconcile_garage_supply_default)
     return render_template(
         "control_meters/list.html", tree=tree, root_dates=root_dates,
-        root_reconciliation=root_reconciliation, scheme_mermaid=scheme_mermaid,
+        root_reconciliation=root_reconciliation,
+        loss_breakdown=root_loss_breakdown(root_reconciliation) if root_reconciliation else None, scheme_mermaid=scheme_mermaid,
         reconcile_default=reconcile_node_default, reconcile_garage_default=reconcile_garage_supply_default,
     )
 

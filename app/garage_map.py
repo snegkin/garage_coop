@@ -124,7 +124,7 @@ def _object_dict(obj: GarageMapObject) -> dict:
         "mac": obj.mac or "", "net_role": obj.net_role or "", "uplink_id": obj.uplink_id,
         "wiki_page_id": obj.wiki_page_id, "power_device_id": obj.power_device_id,
         "dvr_recorder_id": obj.dvr_recorder_id, "dvr_camera_id": obj.dvr_camera_id,
-        "power_w": obj.power_w,
+        "power_w": obj.power_w, "phase": obj.phase or "",
     }
 
 
@@ -461,9 +461,10 @@ def _clean_objects(items, valid_meter_ids: set[int], valid_wiki_ids: set[int], v
                 power_w = -1
             if not 0 <= power_w <= 10000:
                 return None, _("Мощность фонаря — целое число Вт от 0 до 10000.")
+        phase = item.get("phase") if kind == "lamp" and item.get("phase") in ("A", "B", "C") else None
         cleaned.append({
             "id": item.get("id") if isinstance(item.get("id"), int) else None,
-            "power_w": power_w,
+            "power_w": power_w, "phase": phase,
             "kind": kind, "x": x, "y": y,
             "title": str(item.get("title") or "").strip()[:200] or None,
             "description": str(item.get("description") or "").strip()[:5000] or None,
@@ -602,7 +603,7 @@ def save():
                 database.db_session.add(obj)
             for field in ("kind", "x", "y", "title", "description", "master", "control_meter_id",
                           "model", "hostname", "ip_address", "mac", "net_role", "wiki_page_id", "power_device_id",
-                          "dvr_recorder_id", "dvr_camera_id", "power_w"):
+                          "dvr_recorder_id", "dvr_camera_id", "power_w", "phase"):
                 setattr(obj, field, data[field])
             saved.append(obj)
         database.db_session.flush()

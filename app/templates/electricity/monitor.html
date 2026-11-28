@@ -238,7 +238,9 @@
             <div class="col-md-3">
               <label class="form-label small">{{ _("Фонари на фазе, Вт") }}</label>
               <input class="form-control form-control-sm" name="lights_{{ phase }}" inputmode="decimal" placeholder="0"
-                     value="{{ fmt2(existing.lights_w) if existing and existing.lights_w is not none else '' }}">
+                     value="{{ fmt2(existing.lights_w) if existing and existing.lights_w is not none else '' }}"
+                     {% if map_lights and existing %}disabled title="{{ _('Берётся со схемы территории: фонари с указанными фазой и мощностью.') }}"{% endif %}>
+              {% if map_lights and existing %}<div class="form-text text-success"><i class="bi bi-map" aria-hidden="true"></i> {{ _("по схеме:") }} {{ fmt2(map_lights[existing.id]).rstrip('0').rstrip(',') }} {{ _("Вт") }}</div>{% endif %}
             </div>
             <div class="col-md-3">
               <label class="form-label small">{{ _("Поправка к авто-порогу, Вт") }}</label>

@@ -346,3 +346,14 @@ def test_outdoor_lighting_falls_back_to_settings(db):
     db.add(GarageMapObject(kind="lamp", x=1, y=1))  # мощность не указана
     db.flush()
     assert outdoor_lighting() == (Decimal("100"), "2×50", False)
+
+
+def test_lamp_phase_saved_only_for_lamps(db, client):
+    _board(db, client)
+    assert _save(client, [], objects=[
+        {"id": None, "kind": "lamp", "x": 1, "y": 1, "power_w": 50, "phase": "B"},
+        {"id": None, "kind": "lamp", "x": 2, "y": 1, "power_w": 8, "phase": "Z"},
+        {"id": None, "kind": "panel", "x": 3, "y": 1, "phase": "A"},
+    ]).get_json() == {"ok": True}
+    db.expire_all()
+    assert [o.phase for o in db.query(GarageMapObject).order_by(GarageMapObject.id)] == ["B", None, None]

@@ -1008,6 +1008,25 @@ def map_lamps_composition() -> str | None:
     return ", ".join(f"{n}×{w}" if n > 1 else str(w) for w, n in sorted(counts.items(), key=lambda kv: -kv[0]))
 
 
+def map_lamps_by_phase() -> dict[str, Decimal] | None:
+    """Мощность фонарей схемы по фазам вводного щита, Вт: {"A": …, "B": …,
+    "C": …}. None — ни у одного фонаря на схеме не указаны и фаза, и
+    мощность (тогда мощность на фазе задаётся вручную в мониторинге)."""
+    rows = (
+        database.db_session.query(GarageMapObject.phase, GarageMapObject.power_w)
+        .filter(GarageMapObject.kind == "lamp", GarageMapObject.phase.isnot(None),
+                GarageMapObject.power_w.isnot(None), GarageMapObject.power_w > 0)
+        .all()
+    )
+    if not rows:
+        return None
+    result = {"A": Decimal("0"), "B": Decimal("0"), "C": Decimal("0")}
+    for phase, watts in rows:
+        if phase in result:
+            result[phase] += Decimal(watts)
+    return result
+
+
 def outdoor_lighting(settings: ElectricitySettings | None = None) -> tuple[Decimal, str | None, bool]:
     """Наружное освещение: (Вт, состав «3×50, 5×8», взят ли он со схемы).
     Если на схеме у фонарей указана мощность — считается по схеме, иначе

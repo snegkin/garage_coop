@@ -228,8 +228,14 @@
           </div>
           <div class="mb-2 d-none" id="gmOPowerWRow">
             <label class="form-label small mb-1" for="gmOPowerW">{{ _("Мощность, Вт") }}</label>
-            <input class="form-control form-control-sm" id="gmOPowerW" type="number" min="0" max="10000" step="1" inputmode="numeric" style="max-width: 8rem">
-            <div class="form-text">{{ _("Сумма по фонарям схемы — наружное освещение в «Финансах за год» и сверке на вводе.") }}</div>
+            <div class="d-flex gap-2 align-items-center">
+              <input class="form-control form-control-sm" id="gmOPowerW" type="number" min="0" max="10000" step="1" inputmode="numeric" style="max-width: 8rem">
+              <label class="small text-muted" for="gmOPhase">{{ _("фаза") }}</label>
+              <select class="form-select form-select-sm" id="gmOPhase" style="max-width: 5rem">
+                <option value="">—</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
+              </select>
+            </div>
+            <div class="form-text">{{ _("Сумма по фонарям схемы — наружное освещение в «Финансах за год» и сверке на вводе; по фазам — фонари в мониторинге фаз.") }}</div>
           </div>
           <div class="mb-2 d-none" id="gmODvrRow">
             <label class="form-label small mb-1">{{ _("Регистратор в видеонаблюдении") }}</label>
@@ -1192,6 +1198,7 @@
       document.getElementById("gmOTitle").value = obj.title || "";
       document.getElementById("gmODescription").value = obj.description || "";
       document.getElementById("gmOPowerW").value = obj.power_w != null ? obj.power_w : "";
+      document.getElementById("gmOPhase").value = obj.phase || "";
       document.getElementById("gmOPowerWRow").classList.toggle("d-none", obj.kind !== "lamp");
       fillMeterSelect(obj);
       document.getElementById("gmOMeterRow").classList.toggle("d-none", !METER_KINDS[obj.kind]);
@@ -1316,6 +1323,10 @@
     var v = parseInt(this.value, 10);
     selectedObj.power_w = isNaN(v) ? null : v; markDirty();
   });
+  document.getElementById("gmOPhase").addEventListener("change", function () {
+    if (!selectedObj) return;
+    selectedObj.phase = this.value; markDirty();
+  });
   document.getElementById("gmODescription").addEventListener("input", function () {
     if (!selectedObj) return;
     selectedObj.description = this.value; markDirty();
@@ -1344,7 +1355,7 @@
       var obj = { id: null, kind: btn.getAttribute("data-kind"), x: c[0], y: c[1], title: "", description: "",
         master: false, control_meter_id: null, photos: 0, model: "", hostname: "", ip_address: "", mac: "",
         net_role: "", uplink_key: null, wiki_page_id: null, power_device_id: null,
-        dvr_recorder_id: null, dvr_camera_id: null, power_w: null };
+        dvr_recorder_id: null, dvr_camera_id: null, power_w: null, phase: "" };
       objects.push(obj);
       markDirty(); selectObject(obj);
     });
@@ -1464,7 +1475,7 @@
           model: o.model, hostname: o.hostname, ip_address: o.ip_address, mac: o.mac, net_role: o.net_role,
           uplink_index: upIndex >= 0 ? upIndex : null, wiki_page_id: o.wiki_page_id, power_device_id: o.power_device_id,
           dvr_recorder_id: o.dvr_recorder_id, dvr_camera_id: o.dvr_camera_id,
-          power_w: o.kind === "lamp" ? o.power_w : null };
+          power_w: o.kind === "lamp" ? o.power_w : null, phase: o.kind === "lamp" ? (o.phase || null) : null };
       })
     };
     var headers = { "Content-Type": "application/json" };

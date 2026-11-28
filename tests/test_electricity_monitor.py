@@ -1000,3 +1000,25 @@ def test_added_lights_at_night_are_not_load_once_lights_w_updated(app, db):
     assert info["lights_on"] and info["baseline"] == Decimal("400")
     assert not is_load(Decimal("400"), info)
     assert is_load(Decimal("900"), info)
+
+
+def test_lights_on_phase_taken_from_map(app, db):
+    """Фонари схемы с фазой и мощностью заменяют ручное «Фонари на фазе»:
+    фаза B — устройство с sort_order=1; на фазе A фонарей нет — 0."""
+    from app.electricity_monitor import phase_lights_w
+    from app.models import GarageMapObject
+    device_a = make_phase_device(db, lights_w=Decimal("999"))
+    device_b = make_phase_device(db, label="Фаза B", ewelink_device_id="10023349b4", sort_order=1, lights_w=Decimal("50"))
+    assert phase_lights_w(device_b) == (Decimal("50"), False)  # схемы нет — ручное поле
+
+    for watts in (50, 50, 50, 8, 8):
+        db.add(GarageMapObject(kind="lamp", x=0, y=0, power_w=watts, phase="B"))
+    db.add(GarageMapObject(kind="lamp", x=0, y=0, power_w=50))  # без фазы — в фазы не идёт
+    db.flush()
+    assert phase_lights_w(device_b) == (Decimal("166"), True)
+    assert phase_lights_w(device_a) == (Decimal("0"), True)
+
+    now = dt.datetime(2026, 11, 16, 21, 0)
+    _fill_lights_history(db, device_b, now, lights="166")
+    info = load_threshold(device_b, now)
+    assert info["lights_on"] and info["baseline"] == Decimal("266")

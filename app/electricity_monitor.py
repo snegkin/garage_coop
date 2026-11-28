@@ -33,6 +33,7 @@ from sqlalchemy import func, or_
 
 from . import database
 from . import progress as progress_ui
+from .accounting import map_lamps_by_phase
 from .i18n import translate as _
 from .auth import login_required, roles_required, grant_required
 from .models import RoleEnum, EWeLinkAccount, PowerPhaseDevice, PowerPhaseReading
@@ -240,6 +241,19 @@ def auto_threshold(baseline: Decimal) -> Decimal:
     return baseline + max(LOAD_MARGIN_MIN_W, (baseline * LOAD_MARGIN_RATIO).quantize(Decimal("0.01")))
 
 
+PHASE_LETTERS = ("A", "B", "C")  # sort_order устройства → фаза (см. save_devices)
+
+
+def phase_lights_w(device: PowerPhaseDevice) -> tuple[Decimal, bool]:
+    """Мощность фонарей на фазе устройства, Вт, и взята ли она со схемы
+    территории. Если у фонарей схемы указаны фаза и мощность — сумма по
+    схеме (accounting.map_lamps_by_phase), иначе ручное поле lights_w."""
+    by_phase = map_lamps_by_phase()
+    if by_phase is not None and 0 <= device.sort_order < len(PHASE_LETTERS):
+        return by_phase[PHASE_LETTERS[device.sort_order]], True
+    return Decimal(device.lights_w or 0), False
+
+
 def load_threshold(device: PowerPhaseDevice, now: dt.datetime) -> dict:
     """Порог «есть потребление» для фазы на момент now — см. комментарий у
     LOAD_PROFILE_DAYS: {"threshold": Вт | None, "baseline": фон сейчас
@@ -266,7 +280,7 @@ def load_threshold(device: PowerPhaseDevice, now: dt.datetime) -> dict:
         return info
 
     floor = info["profile_min"]
-    lights = Decimal(device.lights_w or 0)
+    lights = phase_lights_w(device)[0]
     baseline = floor
     if lights > 0:
         lit_slots = {slot for slot, value in profile.items() if value >= floor + lights / 2}
@@ -469,6 +483,7 @@ def view():
         offline_since_by_device=offline_since_by_device,
         stale_since_by_device=stale_since_by_device,
         load_by_device=load_by_device,
+        map_lights={d.id: phase_lights_w(d)[0] for d in devices} if map_lamps_by_phase() is not None else None,
         total_power=total_power,
         total_day_kwh=total_day_kwh,
         total_month_kwh=total_month_kwh,
@@ -717,7 +732,8 @@ def save_devices():
         existing.is_active = True
         existing.load_threshold_w = _parse_watts(f.get(f"load_threshold_{phase}"), allow_negative=False)
         existing.load_threshold_offset_w = _parse_watts(f.get(f"load_offset_{phase}"), allow_negative=True)
-        existing.lights_w = _parse_watts(f.get(f"lights_{phase}"), allow_negative=False)
+        if f"lights_{phase}" in f:  # поле выключено, когда фонари берутся со схемы, — не затирать ручное
+            existing.lights_w = _parse_watts(f.get(f"lights_{phase}"), allow_negative=False)
 
     database.db_session.commit()
     flash(_("Устройства сохранены."), "success")

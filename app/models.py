@@ -2425,6 +2425,9 @@ class GarageMapObject(Base):
     # Мощность фонаря, Вт — сумма по схеме заменяет ручной состав
     # освещения (ElectricitySettings.outdoor_lighting), см. accounting.outdoor_lighting.
     power_w: Mapped[int | None] = mapped_column(Integer)
+    # Фаза вводного щита, от которой запитан фонарь ("A"/"B"/"C") — по ней
+    # мониторинг фаз узнаёт мощность фонарей на фазе (electricity_monitor.phase_lights_w).
+    phase: Mapped[str | None] = mapped_column(String(1))
     model: Mapped[str | None] = mapped_column(String(200))
     hostname: Mapped[str | None] = mapped_column(String(100))
     ip_address: Mapped[str | None] = mapped_column(String(50))

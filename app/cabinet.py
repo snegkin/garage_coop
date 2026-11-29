@@ -21,6 +21,7 @@ from . import elections
 from .auth import login_required
 from .permissions import is_board
 from .i18n import translate as _
+from .phone_format import format_phone
 from .models import (
     Person, Phone, GarageOwnership, GarageContact, MemberAccount, PersonDataRevision, PersonDataRevisionStatus,
     User, NotificationChannel, ElectionCandidacy, ElectionPosition,
@@ -63,7 +64,7 @@ def profile():
             "max_messenger": f.get("max") or None,
             "registration_address": f.get("registration_address") or None,
             "residence_address": f.get("residence_address") or None,
-            "phones": sorted([p.strip() for p in f.get("phones", "").split(",") if p.strip()]),
+            "phones": sorted([format_phone(p) for p in f.get("phones", "").split(",") if p.strip()]),
             "birth_date": f.get("birth_date") or None,
             "passport_series": f.get("passport_series") or None,
             "passport_number": f.get("passport_number") or None,

@@ -20,7 +20,7 @@
       (d.applicant_phone, _("тел."), _("телефон не указан в профиле")),
     ] %}
     {# Телефоны (applicant_phone — через запятую) — по одному на строке. #}
-    {% if value %}<p>{{ label }}: {% if loop.last %}{% for phone in value.split(", ") %}{% if not loop.first %}<br>{% endif %}{{ phone }}{% endfor %}{% else %}{{ value }}{% endif %}</p>
+    {% if value %}<p>{{ label }}: {% if loop.last %}{% for phone in value.split(", ") %}{% if not loop.first %}<br>{% endif %}{{ phone|phone }}{% endfor %}{% else %}{{ value }}{% endif %}</p>
     {% elif editing %}<p class="applicant-missing">{{ hint }}</p>{% endif %}
     {% endfor %}
     <p>{{ _("гараж") }} № {{ garage_html }}</p>

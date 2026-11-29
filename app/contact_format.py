@@ -9,12 +9,15 @@ import re
 
 from markupsafe import Markup
 
+from .phone_format import format_phone
+
 _PHONE_ALLOWED = re.compile(r"[^0-9+]")
 _PHONE_SPLIT = re.compile(r"[,;]+")
 
 
 def phone_link(number: str | None) -> Markup | str:
-    """<a href="tel:...">исходный текст номера</a>; для tel: оставляем только цифры и '+'.
+    """<a href="tel:...">номер</a>; текст — в едином виде (phone_format),
+    для tel: оставляем только цифры и '+'.
 
     Counterparty.phone — одно текстовое поле без отдельных строк на каждый
     номер (в отличие от Person, у которого несколько объектов Phone, см.
@@ -31,7 +34,7 @@ def phone_link(number: str | None) -> Markup | str:
     digits = _PHONE_ALLOWED.sub("", number)
     if not digits:
         return Markup("{}").format(number)
-    return Markup('<a href="tel:{}">{}</a>').format(digits, number)
+    return Markup('<a href="tel:{}">{}</a>').format(digits, format_phone(number))
 
 
 def phones_html(phones) -> Markup | str:

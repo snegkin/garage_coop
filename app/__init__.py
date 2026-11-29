@@ -97,6 +97,8 @@ def create_app(config_class=Config):
         wiki_vars.substitute(text), collapse_long_code=True)
     app.jinja_env.globals["wiki_variables"] = wiki_vars.variable_list
     app.jinja_env.globals["phone_link"] = contact_format.phone_link
+    from .phone_format import format_phone
+    app.jinja_env.filters["phone"] = format_phone
     app.jinja_env.globals["phones_html"] = contact_format.phones_html
     app.jinja_env.globals["email_link"] = contact_format.email_link
     app.jinja_env.globals["telegram_link"] = contact_format.telegram_link

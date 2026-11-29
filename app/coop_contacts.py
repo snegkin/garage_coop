@@ -68,7 +68,8 @@ def contacts_line(coop, with_phone: bool = True):
 
     parts = []
     if with_phone and coop is not None and coop.phone:
-        parts.append(f"{_('тел.')} {coop.phone}")
+        from .phone_format import format_phones
+        parts.append(f"{_('тел.')} {format_phones(coop.phone)}")
     parts += emails(coop) + sites(coop)
     return Markup(" · ").join(
         Markup('<span style="white-space: nowrap">{}</span>').format(escape(p)) for p in parts

@@ -54,6 +54,7 @@ from . import audit
 from . import database
 from . import notifications
 from .i18n import translate as _
+from .phone_format import format_phone
 from .auth import login_required, roles_required
 from .legal_docs import _render_pdf_or_fallback, _coop_and_chairman
 from .permissions import is_board, is_chairman
@@ -821,7 +822,7 @@ def transfer(application_id):
             value = dt.date.fromisoformat(data[key]) if key in NEW_OWNER_DATE_FIELDS else data[key]
             setattr(new_person, key, value)
     database.db_session.flush()
-    phone = data.get("phone")
+    phone = format_phone((data.get("phone") or "")[:30])
     if phone and phone not in {p.number for p in new_person.phones}:
         database.db_session.add(Phone(person_id=new_person.id, number=phone[:30]))
 

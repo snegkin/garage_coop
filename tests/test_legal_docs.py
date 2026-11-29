@@ -468,7 +468,7 @@ def test_debt_notice_shows_passport_and_contacts_when_present(db, client):
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     assert "4500 123456" in body
-    assert "+79991234567" in body
+    assert "+7 999 123-45-67" in body
     assert "debtor@example.com" in body
     assert "@debtor" in body
 

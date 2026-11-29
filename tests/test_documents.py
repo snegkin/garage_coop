@@ -429,8 +429,8 @@ def test_header_blanks_and_phones_one_per_line(db, app):
         assert documents.fill("{{адрес}}", ctx) == documents.BLANK
 
         ctx = documents.Context(dt.date(2026, 11, 16), two_phones)
-        assert "телефон: +79001112233<br>+79004445566</p>" in documents.fill(header, ctx, header=True)
-        assert documents.fill("{{телефон}}", ctx) == "+79001112233, +79004445566"
+        assert "телефон: +7 900 111-22-33<br>+7 900 444-55-66</p>" in documents.fill(header, ctx, header=True)
+        assert documents.fill("{{телефон}}", ctx) == "+7 900 111-22-33, +7 900 444-55-66"
 
 
 def test_member_application_text_from_template(db, client, app):

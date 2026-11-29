@@ -17,8 +17,10 @@ from sqlalchemy import (
     ForeignKey, Enum, UniqueConstraint, CheckConstraint, Index, MetaData, Table, Column, text, event
 )
 from sqlalchemy.orm import (
-    DeclarativeBase, Mapped, mapped_column, relationship
+    DeclarativeBase, Mapped, mapped_column, relationship, validates
 )
+
+from .phone_format import format_phone, format_phones
 
 
 class Base(DeclarativeBase):
@@ -61,6 +63,11 @@ class Cooperative(Base):
     site_display: Mapped[str] = mapped_column(String(8), default="main", server_default="main")
     email_display: Mapped[str] = mapped_column(String(8), default="main", server_default="main")
     phone: Mapped[str | None] = mapped_column(String(100))
+
+    @validates("phone")
+    def _format_phone(self, key, value):
+        return format_phones(value) or None
+
     # Группы/каналы в соцсетях и мессенджерах — по ссылке на строку
     # («Telegram: https://t.me/…»); для бланков (app/documents.py, {{соцсети}}).
     social_links: Mapped[str | None] = mapped_column(Text)
@@ -543,6 +550,11 @@ class Counterparty(Base):
     # телефонов контрагента вводятся через запятую в одну строку (см.
     # contact_format.phone_link — там же разбор на отдельные ссылки).
     phone: Mapped[str | None] = mapped_column(String(120))
+
+    @validates("phone")
+    def _format_phone(self, key, value):
+        return format_phones(value) or None
+
     email: Mapped[str | None] = mapped_column(String(120))
     address: Mapped[str | None] = mapped_column(Text)
     comment: Mapped[str | None] = mapped_column(Text)
@@ -1768,6 +1780,10 @@ class Phone(Base):
     label: Mapped[str | None] = mapped_column(String(50))  # "мобильный", "рабочий"...
 
     person: Mapped["Person"] = relationship(back_populates="phones")
+
+    @validates("number")
+    def _format_number(self, key, value):
+        return format_phone(value)
 
 
 # ---------------------------------------------------------------------------

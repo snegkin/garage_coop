@@ -64,7 +64,7 @@ def test_owner_submits_application_with_snapshot(db, client):
     assert application.garage_number == "42"
     assert application.applicant_address == "г. Город, ул. Улица, 1"
     assert "1234" in application.applicant_passport and "06.05.2015" in application.applicant_passport
-    assert application.applicant_phone == "+79001234567"
+    assert application.applicant_phone == "+7 900 123-45-67"
     assert db.query(AuditLog).filter_by(action="application.submit").count() == 1
 
     # Реквизиты — на момент подачи: правка профиля потом шапку не меняет.
@@ -320,7 +320,7 @@ def test_board_transfers_sole_owner_to_new_person(db, client):
     db.expire_all()
     new_person = db.query(Person).filter_by(full_name="Новиков Николай Николаевич").one()
     assert new_person.passport_number == "123456" and new_person.birth_date == dt.date(1980, 2, 3)
-    assert [p.number for p in new_person.phones] == ["+79007654321"]
+    assert [p.number for p in new_person.phones] == ["+7 900 765-43-21"]
     owners = db.query(GarageOwnership).filter_by(garage_id=garage.id).all()
     assert [(o.person_id, o.share) for o in owners] == [(new_person.id, 1)]
 
@@ -576,4 +576,4 @@ def test_applicant_header_phones_one_per_line(db, client):
     db.commit()
     login(client, "owner", "pass1234")
     form = client.get("/applications/new").get_data(as_text=True)
-    assert "+79001234567<br>+79007654321" in form
+    assert "+7 900 123-45-67<br>+7 900 765-43-21" in form

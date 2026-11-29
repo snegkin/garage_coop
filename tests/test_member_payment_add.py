@@ -129,8 +129,8 @@ def test_payment_comment_appends_user_text_after_account_number(app, db, client)
     assert payment.comment == "Л/С 19603: оплата за январь"
 
 
-def test_payment_form_placeholder_shows_debt_amount(app, db, client):
-    """Плейсхолдер поля суммы — сумма долга, когда баланс отрицательный."""
+def test_payment_form_prefills_debt_amount(app, db, client):
+    """Поле суммы платежа по умолчанию заполнено долгом, когда баланс отрицательный."""
     account = _setup_account(db)
     db.add(Charge(account_id=account.id, year=2026, amount=Decimal("1710.00")))
     make_user(db, "board33", "pass12345", role=RoleEnum.BOARD)
@@ -140,4 +140,4 @@ def test_payment_form_placeholder_shows_debt_amount(app, db, client):
     resp = client.get(f"/finance/member-accounts/{account.id}")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert 'placeholder="1710,00"' in body or 'placeholder="1710.00"' in body
+    assert 'value="1710.00"' in body

@@ -45,3 +45,16 @@ def test_nowrap_span_survives_sanitizer():
     from app.applications import sanitize_html
     html = str(nobreak_html("<p>info@example.ru</p>"))
     assert sanitize_html(html) == html
+
+
+def test_units_end_of_sentence_and_blanks():
+    # «ч.» в «кВт·ч.» — конец предложения, а не «ч. 2»: следующее слово не клеится.
+    assert nobreak_html("12345 кВт·ч. Электроэнергию") == "12345" + NBSP + "кВт·ч. Электроэнергию"
+    assert nobreak_html("15 кВт*ч. Далее") == "15" + NBSP + "кВт*ч. Далее"
+    # Прочерк под число держится за единицу, как число.
+    assert nobreak_html("______ кВт·ч. Оплата") == "______" + NBSP + "кВт·ч. Оплата"
+    assert nobreak_html("______ руб.") == "______" + NBSP + "руб."
+    # «А.» после числа — единица, не инициал; «г.» после прочерка года — год.
+    assert nobreak_html("16 А. Далее") == "16" + NBSP + "А. Далее"
+    assert nobreak_html("20___ г. Подпись") == "20___" + NBSP + "г. Подпись"
+    assert nobreak_html("ч. 2") == "ч." + NBSP + "2"

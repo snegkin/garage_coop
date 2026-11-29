@@ -12,7 +12,7 @@
 <form method="post" enctype="multipart/form-data" class="bg-body border rounded p-3" style="max-width: 720px;">
   <div class="mb-3">
     <label class="form-label" for="regOwner">{{ _("Заявитель и гараж") }} *</label>
-    <select class="form-select" name="owner" id="regOwner" required>
+    <select class="form-select" name="owner" id="regOwner" data-searchable required>
       <option value="">—</option>
       {% for o in ownerships %}
       {% set value = o.person_id ~ ":" ~ o.garage_id %}

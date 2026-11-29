@@ -27,7 +27,7 @@
 {% if all_counterparties %}
 <div class="mb-3">
   <label class="form-label">{{ _("Контрагент") }}</label>
-  <select class="form-select" name="counterparty_id">
+  <select class="form-select" name="counterparty_id" data-searchable data-placeholder="{{ _('— не указан —') }}">
     <option value="">{{ _("— не указан —") }}</option>
     {% for c in all_counterparties %}
     <option value="{{ c.id }}" {{ "selected" if doc is defined and doc and doc.counterparty_id == c.id }}>{{ c.name }}</option>

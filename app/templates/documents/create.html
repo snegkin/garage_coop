@@ -30,7 +30,7 @@
   {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   {% if recipient == "contractor" %}
   <label class="form-label small mb-1" for="docCounterparty">{{ _("Контрагент") }}</label>
-  <select class="form-select" name="counterparty_id" id="docCounterparty" onchange="this.form.submit()">
+  <select class="form-select" name="counterparty_id" id="docCounterparty" data-searchable onchange="this.form.submit()">
     <option value="">—</option>
     {% for c in counterparties %}
     <option value="{{ c.id }}"{% if counterparty and c.id == counterparty.id %} selected{% endif %}>{{ c.name }}{% if c.inn %} ({{ _("ИНН") }} {{ c.inn }}){% endif %}</option>
@@ -40,7 +40,7 @@
   <div class="row g-2">
     <div class="col-md-6">
       <label class="form-label small mb-1" for="docOwner">{{ _("Продавец (собственник) и гараж") }}</label>
-      <select class="form-select" name="owner" id="docOwner" onchange="this.form.submit()">
+      <select class="form-select" name="owner" id="docOwner" data-searchable data-placeholder="{{ _('— не из реестра: заполнить от руки —') }}" onchange="this.form.submit()">
         <option value="">{{ _("— не из реестра: заполнить от руки —") }}</option>
         {% for o in ownerships %}
         <option value="{{ o.person_id }}:{{ o.garage_id }}"{% if person and garage and o.person_id == person.id and o.garage_id == garage.id %} selected{% endif %}>{{ o.person.full_name }} — {{ _("гараж") }} № {{ o.garage.number }}{% if o.share != 1 %} ({{ _("доля") }} {{ fmt2(o.share) }}){% endif %}</option>
@@ -49,7 +49,7 @@
     </div>
     <div class="col-md-6">
       <label class="form-label small mb-1" for="docBuyer">{{ _("Покупатель") }}</label>
-      <select class="form-select" name="buyer_id" id="docBuyer" onchange="this.form.submit()">
+      <select class="form-select" name="buyer_id" id="docBuyer" data-searchable data-placeholder="{{ _('— не из реестра: заполнить от руки —') }}" onchange="this.form.submit()">
         <option value="">{{ _("— не из реестра: заполнить от руки —") }}</option>
         {% for p in persons %}
         <option value="{{ p.id }}"{% if buyer and p.id == buyer.id %} selected{% endif %}>{{ p.full_name }}</option>
@@ -59,7 +59,7 @@
     {% if not person %}
     <div class="col-md-6">
       <label class="form-label small mb-1" for="docGarage">{{ _("Гараж") }}</label>
-      <select class="form-select" name="garage_id" id="docGarage" onchange="this.form.submit()">
+      <select class="form-select" name="garage_id" id="docGarage" data-searchable data-placeholder="{{ _('— заполнить от руки —') }}" onchange="this.form.submit()">
         <option value="">{{ _("— заполнить от руки —") }}</option>
         {% for gr in garages %}
         <option value="{{ gr.id }}"{% if garage and gr.id == garage.id %} selected{% endif %}>№ {{ gr.number }}</option>
@@ -70,7 +70,7 @@
   </div>
   {% elif recipient == "garage" %}
   <label class="form-label small mb-1" for="docOwner">{{ _("Собственник и гараж") }}</label>
-  <select class="form-select" name="owner" id="docOwner" onchange="this.form.submit()">
+  <select class="form-select" name="owner" id="docOwner" data-searchable onchange="this.form.submit()">
     <option value="">—</option>
     {% for o in ownerships %}
     <option value="{{ o.person_id }}:{{ o.garage_id }}"{% if person and garage and o.person_id == person.id and o.garage_id == garage.id %} selected{% endif %}>{{ o.person.full_name }} — {{ _("гараж") }} № {{ o.garage.number }}{% if o.share != 1 %} ({{ _("доля") }} {{ fmt2(o.share) }}){% endif %}</option>
@@ -78,7 +78,7 @@
   </select>
   {% else %}
   <label class="form-label small mb-1" for="docPerson">{{ _("Кому") }}</label>
-  <select class="form-select" name="person_id" id="docPerson" onchange="this.form.submit()">
+  <select class="form-select" name="person_id" id="docPerson" data-searchable onchange="this.form.submit()">
     <option value="">—</option>
     {% for p in persons %}
     <option value="{{ p.id }}"{% if person and p.id == person.id %} selected{% endif %}>{{ p.full_name }}</option>

@@ -144,7 +144,7 @@
         <div class="form-check d-flex align-items-center gap-2">
           <input class="form-check-input" type="radio" name="target" id="targetOther" value="">
           <label class="form-check-label text-nowrap" for="targetOther">{{ _("Другой человек из реестра") }}:</label>
-          <select class="form-select form-select-sm" id="targetOtherSelect" aria-label="{{ _('Человек из реестра') }}">
+          <select class="form-select form-select-sm" id="targetOtherSelect" data-searchable aria-label="{{ _('Человек из реестра') }}">
             <option value="">—</option>
             {% for p in transfer.persons %}{% if p.id != application.person_id %}<option value="{{ p.id }}">{{ p.full_name }}</option>{% endif %}{% endfor %}
           </select>

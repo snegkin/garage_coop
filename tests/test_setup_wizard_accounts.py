@@ -13,7 +13,7 @@ from tests.conftest import make_person, make_user, login
 
 def _make_chairman(db, username="chair900"):
     person = make_person(db, full_name="Председателев Пред Предович")
-    make_user(db, username, "pass12345", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, username, "pass12345", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.commit()
     return person
 

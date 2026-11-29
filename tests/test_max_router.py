@@ -136,7 +136,7 @@ def test_messenger_settings_menu_only_for_chairman(client, db):
     from tests.conftest import login, make_user
     from app.models import RoleEnum
     make_user(db, "boardonly", "pw", RoleEnum.BOARD)
-    make_user(db, "chaironly", "pw", RoleEnum.CHAIRMAN)
+    make_user(db, "chaironly", "pw", RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "boardonly", "pw")
     assert "СМС и мессенджеры" not in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)

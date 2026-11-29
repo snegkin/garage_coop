@@ -185,9 +185,21 @@ def roles_required(*roles: RoleEnum):
     return decorator
 
 
+def admin_required(view):
+    """Только администратор сайта (User.is_admin, permissions.is_admin)."""
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if not g.user.is_admin:
+            flash(_("Недостаточно прав для этого действия."), "danger")
+            return redirect(url_for("main.dashboard"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
 def grant_required(code: str):
-    """Раздел председателя, который он может доверить члену правления
-    (app/permissions.py: GRANTS, can)."""
+    """Технический раздел администратора (permissions.ADMIN_SECTIONS, can) —
+    код раздела нужен для пунктов меню («Мои разделы в меню»)."""
     def decorator(view):
         @wraps(view)
         @login_required

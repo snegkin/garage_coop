@@ -12,9 +12,9 @@ from . import audit
 from . import notifications
 from . import person_revisions
 from .i18n import translate as _
-from .auth import login_required, roles_required, is_safe_next_url, login_taken, grant_required
+from .auth import admin_required, login_required, roles_required, is_safe_next_url, login_taken, grant_required
 from .login_generation import generate_password, generate_unique_login
-from .permissions import GRANTS, is_board, is_chairman, sync_user_role, user_grants
+from .permissions import is_admin, is_board, is_chairman, sync_user_role
 from .models import garage_number_key, garage_sort_key
 from .models import (
     Person, Phone, User, RoleEnum, MemberAccount, PersonDataRevision, PersonDataRevisionStatus,
@@ -615,9 +615,9 @@ def archive_person(person_id):
     трогаются вовсе (см. docstring _remove_owner_and_redistribute) —
     остаются как есть до появления нового собственника.
     Учётная запись человека (если есть) отключается — вход на сайт и уже
-    открытые сессии перестают работать (auth.load_logged_in_user). Себя и
-    (не-председателю) председателя/бухгалтера в архив не отправить — те же
-    правила, что у отключения доступа (_account_forbidden).
+    открытые сессии перестают работать (auth.load_logged_in_user). Себя не
+    отправить; председателя и бухгалтера — только председатель (или админ),
+    админа — только админ.
     """
     from .garages import _remove_owner_and_redistribute  # локальный импорт: избегаем цикла persons<->garages
 
@@ -635,8 +635,15 @@ def archive_person(person_id):
 
     user = database.db_session.query(User).filter_by(person_id=person.id).first()
     if user is not None:
-        problem = (_("Себя в архив отправить нельзя.") if user.id == g.user.id
-                   else _account_forbidden(user, person))
+        problem = None
+        if user.id == g.user.id:
+            problem = _("Себя в архив отправить нельзя.")
+        elif user.is_admin and not is_admin():
+            problem = _("Учётную запись администратора меняет только администратор.")
+        elif _is_last_admin(user):
+            problem = _("Это последний администратор — сначала назначьте другого.")
+        elif not (is_chairman() or is_admin()) and (person.is_chairman or person.is_accountant):
+            problem = _("Председателя и бухгалтера в архив отправляет председатель.")
         if problem:
             flash(problem, "danger")
             return redirect(redirect_url)
@@ -717,7 +724,7 @@ def edit(person_id):
         flash(_("Изменения сохранены."), "success")
         return redirect(url_for("persons.detail", person_id=person.id))
 
-    delete_info = _delete_info(person) if is_chairman() else None
+    delete_info = _delete_info(person) if is_admin() else None
     return render_template("persons/form.html", person=person, delete_info=delete_info)
 
 
@@ -740,7 +747,7 @@ def _delete_info(person):
 
 
 @bp.route("/<int:person_id>/delete", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def delete_person(person_id):
     """
     Полное удаление человека из базы — только председатель и только с
@@ -853,19 +860,20 @@ def create_account(person_id):
 
 
 def _account_forbidden(user: User | None, person: Person | None = None) -> str | None:
-    """Что из учётных записей нельзя не-председателю (правление сбрасывает
-    пароли, а учётные записи и банк председатель может доверить члену
-    правления, permissions.GRANTS): учётные записи председателя и
-    бухгалтера и привязка к их карточкам — иначе можно войти под ними или
-    получить их роль; свою учётную запись — тоже только председатель."""
-    if is_chairman():
+    """Что из учётных записей можно только администратору (правление
+    сбрасывает пароли и отключает доступ рядовым): записи админа,
+    председателя и бухгалтера и привязка к их карточкам — иначе можно войти
+    под ними или получить их роль; свою учётную запись — тоже только админ."""
+    if is_admin():
         return None
+    if user is not None and user.is_admin:
+        return _("Учётную запись администратора меняет только администратор.")
     privileged = (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
     if (user is not None and user.role in privileged) or (
             person is not None and (person.is_chairman or person.is_accountant)):
-        return _("Учётные записи председателя и бухгалтера меняет только председатель.")
+        return _("Учётные записи председателя и бухгалтера меняет только администратор.")
     if user is not None and user.id == g.user.id:
-        return _("Свою учётную запись меняет председатель.")
+        return _("Свою учётную запись меняет администратор.")
     return None
 
 
@@ -949,7 +957,7 @@ def _toggle_user_active(user: User) -> None:
     """Общая часть toggle_active (по person_id, с карточки человека) и
     toggle_account_active (по user_id, со страницы /persons/accounts —
     единственное место, откуда можно включить/отключить служебную учётную
-    запись без привязанного человека, например «chairman» из seed.py: у
+    запись без привязанного человека, например «admin» из seed.py: у
     неё просто нет карточки персоны, откуда иначе можно было бы её
     отключить)."""
     user.is_active = not user.is_active
@@ -974,6 +982,9 @@ def toggle_active(person_id):
         flash(problem, "danger")
         return redirect(url_for("persons.detail", person_id=person.id))
 
+    if _is_last_admin(user):
+        flash(_("Это последний администратор — сначала назначьте другого."), "warning")
+        return redirect(url_for("persons.detail", person_id=person.id))
     _toggle_user_active(user)
     database.db_session.commit()
     flash(_("Доступ включён.") if user.is_active else _("Доступ отключён."), "success")
@@ -996,7 +1007,7 @@ def accounts_list():
         .all()
     )
     return render_template("persons/accounts.html", users=users, unlinked_persons=unlinked_persons,
-                           GRANTS=GRANTS, user_grants=user_grants)
+                           admin_count=_admin_count())
 
 
 @bp.route("/accounts/<int:user_id>/link", methods=["POST"])
@@ -1068,37 +1079,45 @@ def toggle_account_active(user_id):
         flash(problem, "danger")
         return redirect(url_for("persons.accounts_list"))
 
+    if _is_last_admin(user):
+        flash(_("Это последний администратор — сначала назначьте другого."), "warning")
+        return redirect(url_for("persons.accounts_list"))
     _toggle_user_active(user)
     database.db_session.commit()
     flash(_("Доступ включён.") if user.is_active else _("Доступ отключён."), "success")
     return redirect(url_for("persons.accounts_list"))
 
 
-@bp.route("/accounts/<int:user_id>/grants", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
-def save_grants(user_id):
-    """Какие технические разделы председатель доверяет этому члену правления
-    (permissions.GRANTS). Выдаёт только председатель."""
+def _admin_count() -> int:
+    return database.db_session.query(User).filter(User.is_admin.is_(True), User.is_active.is_(True)).count()
+
+
+def _is_last_admin(user: User) -> bool:
+    """Единственный действующий админ — его нельзя отключить, снять или
+    отправить в архив через сайт (иначе техразделы недоступны никому)."""
+    return bool(user.is_admin and user.is_active and _admin_count() <= 1)
+
+
+@bp.route("/accounts/<int:user_id>/admin", methods=["POST"])
+@admin_required
+def toggle_admin(user_id):
+    """Назначить / снять администратора сайта — только админ. Последнего
+    действующего админа не снять (иначе технические разделы станут
+    недоступны всем) — только командой на сервере: scripts/set_admin.py."""
     user = database.db_session.get(User, user_id)
     if user is None:
         abort(404)
-    if user.role not in (RoleEnum.BOARD, RoleEnum.ACCOUNTANT):
-        flash(_("Разделы доверяются только членам правления и бухгалтеру."), "warning")
+    if _is_last_admin(user):
+        flash(_("Это последний администратор — сначала назначьте другого."), "warning")
         return redirect(url_for("persons.accounts_list"))
-    chosen = [code for code in GRANTS if request.form.get(f"grant_{code}") == "1"]
-    before = user_grants(user)
-    user.grants = ",".join(chosen) or None
-    if set(chosen) != before:
-        added = [GRANTS[c] for c in chosen if c not in before]
-        removed = [GRANTS[c] for c in before if c not in chosen]
-        audit.record(
-            "account.grants", entity_type="user", entity_id=user.id,
-            summary=f"Доверенные разделы «{user.username}»"
-                    + (f": выданы — {'; '.join(added)}" if added else "")
-                    + (f"; сняты — {'; '.join(removed)}" if removed else ""),
-        )
+    user.is_admin = not user.is_admin
+    person_note = f" ({user.person.short_name})" if user.person else ""
+    audit.record(
+        "account.admin", entity_type="user", entity_id=user.id,
+        summary=f"«{user.username}»{person_note} " + ("назначен администратором сайта" if user.is_admin else "больше не администратор сайта"),
+    )
     database.db_session.commit()
-    flash(_("Доступ к разделам сохранён."), "success")
+    flash(_("Назначен администратором.") if user.is_admin else _("Права администратора сняты."), "success")
     return redirect(url_for("persons.accounts_list"))
 
 

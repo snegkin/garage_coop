@@ -193,7 +193,7 @@ def test_save_api_settings_requires_chairman(app, db, client):
 
 def test_save_api_settings_chairman_stores_encrypted_secret(app, db, client):
     account = make_bank_account(db)
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
 
@@ -220,7 +220,7 @@ def test_save_api_settings_chairman_stores_encrypted_secret(app, db, client):
 def test_save_api_settings_blank_secret_keeps_existing(app, db, client):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account, client_id="old-id", secret="original-secret", refresh_token="original-refresh")
-    make_user(db, "chair2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair2", "pass12345")
 
@@ -288,7 +288,7 @@ class _StubClient:
 def test_sync_balance_updates_account(app, db, client, monkeypatch):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account)
-    make_user(db, "chair3", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair3", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair3", "pass12345")
 
@@ -307,7 +307,7 @@ def test_sync_balance_updates_account(app, db, client, monkeypatch):
 def test_sync_balance_error_is_recorded(app, db, client, monkeypatch):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account)
-    make_user(db, "chair4", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair4", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair4", "pass12345")
 
@@ -326,7 +326,7 @@ def test_sync_balance_unchanged_does_not_duplicate_audit_log(app, db, client, mo
     """Второй синк с тем же балансом — новой записи в журнале нет (не шумим)."""
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account)
-    make_user(db, "chair3b", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair3b", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair3b", "pass12345")
 
@@ -347,7 +347,7 @@ def test_sync_balance_unchanged_does_not_duplicate_audit_log(app, db, client, mo
 def test_sync_statement_deduplicates_by_external_uid(app, db, client, monkeypatch):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account)
-    make_user(db, "chair5", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair5", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.add(BankStatementLine(
         bank_account_id=account.id, external_uid="dup-1", operation_date=dt.date(2026, 8, 1),
         direction="credit", amount=Decimal("100.00"),
@@ -375,7 +375,7 @@ def test_sync_statement_unexpected_error_keeps_rotated_token(app, db, client, mo
     форму», и выданный банком новый refresh_token не теряется."""
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account)
-    make_user(db, "chair5c", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair5c", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair5c", "pass12345")
 
@@ -428,7 +428,7 @@ def test_sync_statement_empty_does_not_log_audit(app, db, client, monkeypatch):
     """Выписка за период пустая (или целиком уже загружена раньше) — в журнал ничего не пишем."""
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, account)
-    make_user(db, "chair5b", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair5b", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair5b", "pass12345")
 
@@ -525,7 +525,7 @@ def test_sync_statement_auto_allocates_credit_with_account_number(app, db, clien
 
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, bank_account)
-    make_user(db, "chair13", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair13", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair13", "pass12345")
 
@@ -577,7 +577,7 @@ def test_sync_statement_ignores_archived_account_with_same_number(app, db, clien
 
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, bank_account)
-    make_user(db, "chair13b", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair13b", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair13b", "pass12345")
 
@@ -606,7 +606,7 @@ def test_sync_statement_does_not_auto_allocate_debits(app, db, client, monkeypat
     случайно нашёлся похожий на ЛС номер."""
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, bank_account)
-    make_user(db, "chair14", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair14", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair14", "pass12345")
 
@@ -632,7 +632,7 @@ def test_sync_statement_leaves_unmatched_account_number_unallocated(app, db, cli
     остаётся неразнесённой, не создаёт платёж «в никуда»."""
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, bank_account)
-    make_user(db, "chair15", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair15", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair15", "pass12345")
 
@@ -672,7 +672,7 @@ def test_allocate_statement_line_manually(app, db, client):
         direction="credit", amount=Decimal("500.00"), payment_purpose="Взнос без номера ЛС в тексте",
     )
     db.add(line)
-    make_user(db, "chair16", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair16", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair16", "pass12345")
 
@@ -709,7 +709,7 @@ def _allocated_statement_line(db, username):
         direction="credit", amount=Decimal("500.00"), account_number="60077", matched_payment_id=payment.id,
     )
     db.add(line)
-    make_user(db, username, "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, username, "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     return bank_account, line, payment, member_account
 
@@ -788,7 +788,7 @@ def test_allocate_statement_line_empty_field_falls_back_to_purpose_text(app, db,
         account_number=None,  # намеренно пусто — как в реальном баг-репорте
     )
     db.add(line)
-    make_user(db, "chair19", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair19", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair19", "pass12345")
 
@@ -831,7 +831,7 @@ def test_allocate_statement_line_override_wrong_account_does_not_fall_back_to_na
         counterparty_name="Сидорова Анна Викторовна",  # по имени нашлось бы однозначно
     )
     db.add(line)
-    make_user(db, "chair20", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair20", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair20", "pass12345")
 
@@ -857,7 +857,7 @@ def test_allocate_statement_line_rejects_debit(app, db, client):
         direction="debit", amount=Decimal("500.00"),
     )
     db.add(line)
-    make_user(db, "chair17", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair17", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair17", "pass12345")
 
@@ -1035,7 +1035,7 @@ def test_sync_statement_auto_allocates_by_name_when_no_account_number(app, db, c
 
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_credential(db, bank_account)
-    make_user(db, "chair18", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair18", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair18", "pass12345")
 
@@ -1233,7 +1233,7 @@ def test_allocate_payment_registry_entry_creates_payment(app, db, client):
         payer_name=person.full_name, amount=Decimal("400.00"), operation_date=dt.date(2026, 8, 10),
     )
     db.add(entry)
-    make_user(db, "chair6", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair6", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair6", "pass12345")
 
@@ -1278,7 +1278,7 @@ def test_allocate_payment_registry_entry_electricity_uses_credited_amount(app, d
         operation_date=dt.date(2026, 9, 20),
     )
     db.add_all([electricity_entry, dues_entry])
-    make_user(db, "chair_fee", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fee", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_fee", "pass12345")
 
@@ -1305,7 +1305,7 @@ def test_allocate_all_payment_registry_entries_electricity_uses_credited_amount(
         bank_account_id=bank_account.id, external_id="el-2", account_number="90090",
         amount=Decimal("101.60"), credited_amount=Decimal("99.97"), operation_date=dt.date(2026, 9, 20),
     ))
-    make_user(db, "chair_fee2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fee2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_fee2", "pass12345")
 
@@ -1337,7 +1337,7 @@ def test_allocate_payment_registry_entry_manual_override(app, db, client):
         amount=Decimal("200.00"), operation_date=dt.date(2026, 8, 10),
     )
     db.add(entry)
-    make_user(db, "chair21", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair21", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair21", "pass12345")
 
@@ -1378,7 +1378,7 @@ def test_allocate_payment_registry_entry_override_wrong_account_does_not_fall_ba
         amount=Decimal("150.00"), operation_date=dt.date(2026, 8, 10),
     )
     db.add(entry)
-    make_user(db, "chair22", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair22", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair22", "pass12345")
 
@@ -1404,7 +1404,7 @@ def test_allocate_payment_registry_entry_unknown_account_number(app, db, client)
         amount=Decimal("100.00"), operation_date=dt.date(2026, 8, 10),
     )
     db.add(entry)
-    make_user(db, "chair7", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair7", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair7", "pass12345")
 
@@ -1450,7 +1450,7 @@ def test_allocate_all_payment_registry_entries(app, db, client):
         amount=Decimal("100.00"), operation_date=dt.date(2026, 8, 12),
     )
     db.add_all([entry_a, entry_b, entry_unknown])
-    make_user(db, "chair8", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair8", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair8", "pass12345")
 
@@ -1492,7 +1492,7 @@ def test_allocate_all_payment_registry_entries_respects_date_filter(app, db, cli
         payer_name=person.full_name, amount=Decimal("300.00"), operation_date=dt.date(2026, 1, 1),
     )
     db.add_all([entry_in_window, entry_out_of_window])
-    make_user(db, "chair9", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair9", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair9", "pass12345")
 
@@ -1522,7 +1522,7 @@ def test_payment_registry_page_has_year_and_status_filters(app, db, client):
             amount=Decimal("200.00"), operation_date=dt.date(2026, 8, 1),
         ),
     ])
-    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair10", "pass12345")
 
@@ -1564,7 +1564,7 @@ def test_unallocate_payment_registry_entry_keeps_statement_match(app, db, client
         matched_payment_id=payment.id,
     )
     db.add(entry)
-    make_user(db, "chair_undo3", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_undo3", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_undo3", "pass12345")
 
@@ -1756,7 +1756,7 @@ def test_charge_registry_file_is_a_snapshot_and_can_be_deleted(app, db, client):
     db.add(Charge(account_id=member_account.id, year=2026, amount=Decimal("700.00")))
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     make_user(db, "board_snap", "pass12345", role=RoleEnum.BOARD)
-    make_user(db, "chair_snap", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_snap", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "board_snap", "pass12345")
 
@@ -1791,7 +1791,7 @@ def test_charge_registry_filename_and_daily_numbering(app, db, client):
     # как в справочнике — с пробелами; в имени файла должны остаться только цифры
     bank_account = BankAccount(bank_name="Сбербанк", checking_account="40703 810 7 7703 0002079", api_provider=BankApiProvider.SBERBANK)
     db.add(bank_account)
-    make_user(db, "chair_names", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_names", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_names", "pass12345")
     day = dt.date.today().strftime("%d.%m.%Y")
@@ -1864,7 +1864,7 @@ def test_charge_registry_staleness_reminder(app, db, client):
     member_account = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee_type.id, account_number="10110")
     db.add(member_account)
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair_stale", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_stale", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     make_user(db, "board_stale", "pass12345", role=RoleEnum.BOARD)
     db.commit()
     login(client, "chair_stale", "pass12345")
@@ -1910,7 +1910,7 @@ def test_charge_registry_staleness_lists_changes(app, db, client):
     db.flush()
     db.add(Charge(account_id=member_account.id, year=2026, amount=Decimal("500.00")))
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair_diff", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_diff", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_diff", "pass12345")
     _generate_charge_registry(client, db, bank_account)
@@ -1945,7 +1945,7 @@ def test_charge_registry_page_lists_changed_fields_other_than_amount(app, db, cl
     db.flush()
     db.add(Charge(account_id=member_account.id, year=2026, amount=Decimal("500.00")))
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair_fields", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fields", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_fields", "pass12345")
     _generate_charge_registry(client, db, bank_account)
@@ -1966,7 +1966,7 @@ def test_charge_registry_requires_cooperative_inn(app, db, client):
     db.flush()
     db.add(MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee_type.id, account_number="10090"))
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair_noinn", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_noinn", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_noinn", "pass12345")
 
@@ -1992,7 +1992,7 @@ def test_charge_registry_page_is_file_only(app, db, client):
     db.add(Charge(account_id=member_account.id, year=2026, amount=Decimal("1710.00")))
     db.add(PersonalAccount(garage_id=garage.id, account_number="90120"))
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair_reg", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_reg", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_reg", "pass12345")
 
@@ -2020,7 +2020,7 @@ def test_upload_payment_registry_file_allocates_via_upsert(app, db, client):
     db.add(member_account)
     db.flush()
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair9", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair9", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair9", "pass12345")
 
@@ -2065,7 +2065,7 @@ def test_save_and_use_custom_charge_registry_format(app, db, client):
     db.flush()
     db.add(Charge(account_id=member_account.id, year=2026, amount=Decimal("300.00")))
     bank_account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair12", "pass12345")
 
@@ -2124,7 +2124,7 @@ def _make_test_pkcs12(passphrase: bytes | None) -> bytes:
 
 def test_upload_client_certificate_converts_pkcs12_to_pem(app, db, client):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair10", "pass12345")
 
@@ -2173,7 +2173,7 @@ def _upload_cert(client, account_id):
 
 def test_replacing_client_certificate_removes_old_files_after_commit(app, db, client):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair11", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair11", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair11", "pass12345")
     certs_dir = app.config["BANK_CERTS_FOLDER"]
@@ -2192,7 +2192,7 @@ def test_replacing_client_certificate_removes_old_files_after_commit(app, db, cl
 
 def test_failed_commit_keeps_old_client_certificate_files(app, db, client, monkeypatch):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
-    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair12", "pass12345")
     certs_dir = app.config["BANK_CERTS_FOLDER"]
@@ -2244,7 +2244,7 @@ def test_api_settings_modal_shows_last_error(app, db, client):
     account = make_bank_account(db, provider=BankApiProvider.SBERBANK)
     cred = make_credential(db, account)
     cred.last_error = "Банк больше не принимает сохранённый refresh_token (Refresh token expired)."
-    make_user(db, "chair_err", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_err", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_err", "pass12345")
     html = client.get("/finance/bank-accounts").get_data(as_text=True)
@@ -2293,7 +2293,7 @@ def test_statement_shows_known_counterparty_by_inn(app, db, client):
         bank_account_id=account.id, external_uid="d1", operation_date=dt.date(2026, 9, 1),
         direction="debit", amount=Decimal("500.00"), counterparty_name="ООО \"СМС АЭРО\"", counterparty_inn="7713770811",
     ))
-    make_user(db, "chair_cp", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_cp", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_cp", "pass12345")
     html = client.get(

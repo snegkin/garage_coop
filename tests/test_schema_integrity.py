@@ -50,7 +50,7 @@ def test_requisite_helpers():
 
 
 def test_counterparty_form_strips_requisites(app, db, client):
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
     client.post("/counterparties/new", data={"name": "ООО «СМС Аэро»", "inn": " 5507109692", "kpp": " 550301001 "})
@@ -59,7 +59,7 @@ def test_counterparty_form_strips_requisites(app, db, client):
 
 
 def test_cooperative_requisites_stripped(app, db, client):
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
     client.post("/setup/cooperative", data={

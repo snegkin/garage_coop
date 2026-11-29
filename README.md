@@ -22,11 +22,11 @@ python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
-python seed.py                  # создаст БД (instance/coop.db), пользователя chairman и базовые виды взносов
+python seed.py                  # создаст БД (instance/coop.db), пользователя admin (администратор сайта) и базовые виды взносов
 python run.py                   # http://127.0.0.1:5000
 ```
 
-Логин по умолчанию: `chairman` / `change-me-please` — смените пароль сразу
+Логин по умолчанию: `admin` / `change-me-please` — смените пароль сразу
 после первого входа в «Мой профиль» → «Изменить пароль» (доступно любому
 пользователю для своей же учётной записи; для сброса пароля кому-то
 другому — председатель, через «Учётные записи» → «Сбросить пароль», но

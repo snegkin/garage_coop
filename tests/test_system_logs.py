@@ -17,7 +17,7 @@ def log_dir(app, tmp_path):
 
 
 def _chairman(db, client):
-    make_user(db, "chair_logs", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_logs", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_logs", "pass12345")
 

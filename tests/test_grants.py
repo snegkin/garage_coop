@@ -1,4 +1,5 @@
-"""Технические разделы, которые председатель доверяет члену правления (permissions.GRANTS)."""
+"""Администратор сайта (User.is_admin): технические разделы, мастер настройки и
+опасные массовые операции — только у него, не у председателя."""
 from app.models import Person, RoleEnum, User
 from tests.conftest import login, make_person, make_user
 
@@ -11,8 +12,10 @@ def _users(db):
     board = make_user(db, "tech", "pw", RoleEnum.BOARD, person=board_p)
     other = make_user(db, "other", "pw", RoleEnum.BOARD, person=other_p)
     member = make_user(db, "member", "pw", RoleEnum.MEMBER)
+    admin = make_user(db, "admin", "pw", RoleEnum.MEMBER)
+    admin.is_admin = True
     db.commit()
-    return chair, board, other, member
+    return chair, board, other, member, admin
 
 
 def _as(client, username):
@@ -20,94 +23,120 @@ def _as(client, username):
     login(client, username, "pw")
 
 
-def test_board_without_grant_has_no_access(client, db):
+def _denied(client, url):
+    return "Недостаточно прав" in client.get(url, follow_redirects=True).get_data(as_text=True)
+
+
+def test_chairman_has_no_technical_sections(client, db):
     _users(db)
-    _as(client, "tech")
-    resp = client.get("/max/", follow_redirects=True)
-    assert "Недостаточно прав" in resp.get_data(as_text=True)
+    _as(client, "chair")
+    for url in ("/max/", "/telegram/", "/persons/accounts", "/setup/", "/finance/account-format"):
+        assert _denied(client, url), url
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
-    assert "СМС и мессенджеры" not in html and "Учётные записи" not in html
+    assert "СМС и мессенджеры" not in html and "Учётные записи" not in html and "Мастер первоначальной настройки" not in html
 
 
-def test_chairman_entrusts_messengers(client, db):
+def test_admin_without_board_role_reaches_technical_sections(client, db):
+    _users(db)
+    _as(client, "admin")
+    for url in ("/max/", "/telegram/", "/persons/accounts", "/setup/", "/finance/account-format"):
+        assert client.get(url).status_code == 200, url
+    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert "СМС и мессенджеры" in html and "Учётные записи" in html and "Мастер первоначальной настройки" in html
+    # Решения председателя — нет.
+    assert _denied(client, "/finance/mass-charge")
+
+
+def test_only_admin_appoints_admin(client, db):
     _chair, board, *_ = _users(db)
     _as(client, "chair")
-    client.post(f"/persons/accounts/{board.id}/grants", data={"grant_messengers": "1"})
+    client.post(f"/persons/accounts/{board.id}/admin")
     db.refresh(board)
-    assert board.grants == "messengers"
+    assert board.is_admin is False
+    _as(client, "admin")
+    client.post(f"/persons/accounts/{board.id}/admin")
+    db.refresh(board)
+    assert board.is_admin is True
     _as(client, "tech")
     assert client.get("/max/").status_code == 200
-    assert client.get("/telegram/").status_code == 200
-    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
-    assert "СМС и мессенджеры" in html
-    # Другие разделы — нет.
-    assert "Недостаточно прав" in client.get("/persons/accounts", follow_redirects=True).get_data(as_text=True)
 
 
-def test_only_chairman_grants_and_only_to_board(client, db):
-    _chair, board, other, member = _users(db)
-    _as(client, "tech")
-    client.post(f"/persons/accounts/{other.id}/grants", data={"grant_messengers": "1"})
-    db.refresh(other)
-    assert other.grants is None
-    _as(client, "chair")
-    client.post(f"/persons/accounts/{member.id}/grants", data={"grant_messengers": "1"})
-    db.refresh(member)
-    assert member.grants is None
+def test_last_admin_cannot_be_removed_or_disabled(client, db):
+    *_, admin = _users(db)
+    _as(client, "admin")
+    client.post(f"/persons/accounts/{admin.id}/admin")
+    client.post(f"/persons/accounts/{admin.id}/toggle-active")
+    db.refresh(admin)
+    assert admin.is_admin is True and admin.is_active is True
 
 
-def test_grant_ignored_after_role_drops(client, db):
-    _chair, board, *_ = _users(db)
-    board.grants = "messengers"
-    board.role = RoleEnum.MEMBER
+def test_admin_can_step_down_when_another_exists(client, db):
+    _chair, board, *_rest, admin = _users(db)
+    board.is_admin = True
     db.commit()
-    _as(client, "tech")
-    assert "Недостаточно прав" in client.get("/max/", follow_redirects=True).get_data(as_text=True)
+    _as(client, "admin")
+    client.post(f"/persons/accounts/{admin.id}/admin")
+    db.refresh(admin)
+    assert admin.is_admin is False
 
 
-def test_accounts_delegate_cannot_escalate(client, db):
-    chair, board, other, _member = _users(db)
-    board.grants = "accounts_bank"
-    spare = make_user(db, "spare", "pw", RoleEnum.MEMBER)
-    db.commit()
+def test_board_cannot_touch_admin_or_chairman_accounts(client, db):
+    chair, board, other, _member, admin = _users(db)
     _as(client, "tech")
-    assert client.get("/persons/accounts").status_code == 200
-    chair_person = db.query(Person).filter_by(full_name="Председатель Пётр").one()
-    # Нельзя: отвязать/отключить председателя, привязать запись к карточке председателя, свою запись.
-    client.post(f"/persons/accounts/{chair.id}/unlink")
-    client.post(f"/persons/accounts/{chair.id}/toggle-active")
+    old_hash = chair.password_hash
+    html = client.post(f"/persons/{chair.person_id}/account/reset-password", follow_redirects=True).get_data(as_text=True)
     db.refresh(chair)
-    assert chair.person_id == chair_person.id and chair.is_active
-    chair.person_id = None
+    assert chair.password_hash == old_hash
+    assert "меняет только администратор" in html
+    # Админа с карточкой рядовой член правления тоже не трогает.
+    admin_p = make_person(db, "Админ Анна")
+    admin.person_id = admin_p.id
     db.commit()
-    client.post(f"/persons/accounts/{spare.id}/link", data={"person_id": chair_person.id})
-    db.refresh(spare)
-    assert spare.person_id is None and spare.role == RoleEnum.MEMBER
-    client.post(f"/persons/accounts/{board.id}/unlink")
-    db.refresh(board)
-    assert board.person_id is not None
-    # Можно: обычный член правления.
-    client.post(f"/persons/accounts/{other.id}/toggle-active")
+    client.post(f"/persons/{admin_p.id}/account/toggle-active")
+    db.refresh(admin)
+    assert admin.is_active is True
+    # Обычного члена правления — можно.
+    client.post(f"/persons/{other.person_id}/account/toggle-active")
     db.refresh(other)
     assert other.is_active is False
 
 
-def test_board_cannot_reset_chairman_password(client, db):
+def test_admin_manages_chairman_account(client, db):
     chair, *_ = _users(db)
-    old_hash = chair.password_hash
-    _as(client, "tech")
-    html = client.post(f"/persons/{chair.person_id}/account/reset-password", follow_redirects=True).get_data(as_text=True)
+    _as(client, "admin")
+    client.post(f"/persons/accounts/{chair.id}/toggle-active")
     db.refresh(chair)
-    assert chair.password_hash == old_hash
-    assert "меняет только председатель" in html
+    assert chair.is_active is False
 
 
-def test_unconfigured_sections_hidden_unless_can_configure(client, db):
+def test_dangerous_operations_admin_only(client, db):
+    from app.models import FeeType, MemberAccount, Charge
+    chair, *_ = _users(db)
+    person = make_person(db, "Должник Д")
+    ft = FeeType(code="penalty", name="Пени", is_penalty=True)
+    db.add(ft)
+    db.flush()
+    acc = MemberAccount(person_id=person.id, fee_type_id=ft.id, account_number="P-1")
+    db.add(acc)
+    db.flush()
+    db.add(Charge(account_id=acc.id, year=2026, amount=100))
+    db.commit()
+    _as(client, "chair")
+    client.post("/finance/member-accounts/delete-penalties")
+    client.post(f"/persons/{person.id}/delete", data={"confirm": "1"})
+    assert db.query(Charge).count() == 1
+    assert db.get(Person, person.id) is not None
+    _as(client, "admin")
+    client.post("/finance/member-accounts/delete-penalties")
+    assert db.query(Charge).count() == 0
+
+
+def test_unconfigured_sections_hidden_unless_admin(client, db):
     _users(db)
-    _as(client, "tech")
+    _as(client, "chair")
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
     assert "Видеонаблюдение" not in html and "Мониторинг электропитания" not in html and ">Почта<" not in html
-    _as(client, "chair")  # может настроить — видит
+    _as(client, "admin")  # может настроить — видит
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
     assert "Видеонаблюдение" in html and "Мониторинг электропитания" in html
 
@@ -121,27 +150,23 @@ def test_configured_section_visible_to_board(client, db):
     assert "Видеонаблюдение" in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
 
 
-def test_chairman_hides_handed_over_sections(client, db):
-    chair, *_ = _users(db)
-    _as(client, "chair")
+def test_admin_hides_handed_over_sections(client, db):
+    *_, admin = _users(db)
+    admin.person_id = make_person(db, "Админ Анна").id
+    db.commit()
+    _as(client, "admin")
     profile = client.get("/cabinet/profile").get_data(as_text=True)
     assert "Мои разделы в меню" in profile
-    # Оставляет себе только учётные записи и банк.
     client.post("/cabinet/profile/menu-sections", data={"show_accounts_bank": "1"})
-    db.refresh(chair)
-    assert set(chair.hidden_sections.split(",")) == {"messengers", "mail_login", "equipment"}
+    db.refresh(admin)
+    assert set(admin.hidden_sections.split(",")) == {"messengers", "mail_login", "equipment"}
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
     assert "СМС и мессенджеры" not in html and "Видеонаблюдение" not in html and "Сервер" not in html
     assert "Учётные записи" in html
     assert client.get("/max/").status_code == 200  # доступ остался
 
 
-def test_member_has_no_menu_sections_block(client, db):
-    from tests.conftest import make_person
+def test_chairman_has_no_menu_sections_block(client, db):
     _users(db)
-    person = make_person(db, "Рядовой Р")
-    member = db.query(User).filter_by(username="member").one()
-    member.person_id = person.id
-    db.commit()
-    _as(client, "member")
+    _as(client, "chair")
     assert "Мои разделы в меню" not in client.get("/cabinet/profile").get_data(as_text=True)

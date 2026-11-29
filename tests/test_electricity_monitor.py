@@ -206,7 +206,7 @@ def test_save_settings_requires_chairman(app, db, client):
 # ---------------------------------------------------------------------------
 
 def test_save_settings_stores_encrypted_secret(app, db, client):
-    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair1", "pass12345")
 
@@ -224,7 +224,7 @@ def test_save_settings_stores_encrypted_secret(app, db, client):
 def test_save_settings_blank_secret_keeps_existing(app, db, client):
     account = make_ewelink_account(db, app_id="old-id", app_secret_encrypted=None)
     account.app_secret_encrypted = crypto.encrypt("original-secret")
-    make_user(db, "chair2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair2", "pass12345")
 
@@ -246,7 +246,7 @@ def test_save_settings_credential_change_resets_tokens_and_family(app, db, clien
         token_obtained_at=dt.datetime.utcnow(),
     )
     account.app_secret_encrypted = crypto.encrypt("secret")
-    make_user(db, "chair3", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair3", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair3", "pass12345")
 
@@ -292,7 +292,7 @@ class _FakeAuthClient:
 
 
 def test_start_oauth_without_credentials_shows_warning(app, db, client):
-    make_user(db, "chair4", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair4", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair4", "pass12345")
 
@@ -304,7 +304,7 @@ def test_start_oauth_without_credentials_shows_warning(app, db, client):
 def test_start_oauth_redirects_to_authorize_page(app, db, client, monkeypatch):
     account = make_ewelink_account(db, app_id="aid")
     account.app_secret_encrypted = crypto.encrypt("secret")
-    make_user(db, "chair5", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair5", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair5", "pass12345")
 
@@ -317,7 +317,7 @@ def test_start_oauth_redirects_to_authorize_page(app, db, client, monkeypatch):
 
 
 def test_oauth_callback_rejects_state_mismatch(app, db, client):
-    make_user(db, "chair6", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair6", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair6", "pass12345")
 
@@ -329,7 +329,7 @@ def test_oauth_callback_rejects_state_mismatch(app, db, client):
 def test_oauth_callback_exchanges_code_and_stores_tokens(app, db, client, monkeypatch):
     account = make_ewelink_account(db, app_id="aid")
     account.app_secret_encrypted = crypto.encrypt("secret")
-    make_user(db, "chair7", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair7", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair7", "pass12345")
 
@@ -355,7 +355,7 @@ def test_oauth_callback_exchanges_code_and_stores_tokens(app, db, client, monkey
 
 
 def test_oauth_callback_without_code_shows_error(app, db, client):
-    make_user(db, "chair7b", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair7b", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair7b", "pass12345")
 
@@ -371,7 +371,7 @@ def test_save_family_sets_family_id(app, db, client):
     account.app_secret_encrypted = crypto.encrypt("secret")
     account.access_token_encrypted = crypto.encrypt("at")
     account.refresh_token_encrypted = crypto.encrypt("rt")
-    make_user(db, "chair8", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair8", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair8", "pass12345")
 
@@ -388,7 +388,7 @@ def test_save_family_sets_family_id(app, db, client):
 # ---------------------------------------------------------------------------
 
 def test_save_devices_creates_three_phases(app, db, client):
-    make_user(db, "chair9", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair9", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair9", "pass12345")
 
@@ -412,7 +412,7 @@ def test_save_devices_creates_three_phases(app, db, client):
 def test_save_devices_skips_blank_device_id(app, db, client):
     """Третья фаза ещё не подключена — форма отправляется с пустым полем,
     и она просто не создаётся, вместо ошибки."""
-    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair10", "pass12345")
 
@@ -430,7 +430,7 @@ def test_save_devices_skips_blank_device_id(app, db, client):
 
 def test_save_devices_updates_existing_by_sort_order(app, db, client):
     make_phase_device(db, label="Фаза A", ewelink_device_id="old-device", sort_order=0)
-    make_user(db, "chair11", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair11", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair11", "pass12345")
 
@@ -715,7 +715,7 @@ class _FakeClient:
 
 
 def test_test_connection_without_credentials_shows_warning(app, db, client):
-    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair12", "pass12345")
 
@@ -727,7 +727,7 @@ def test_test_connection_without_credentials_shows_warning(app, db, client):
 def test_test_connection_without_token_shows_warning(app, db, client, monkeypatch):
     account = make_ewelink_account(db, app_id="aid")
     account.app_secret_encrypted = crypto.encrypt("secret")
-    make_user(db, "chair13", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair13", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair13", "pass12345")
 
@@ -742,7 +742,7 @@ def test_test_connection_without_token_shows_warning(app, db, client, monkeypatc
 def test_test_connection_without_family_shows_warning(app, db, client, monkeypatch):
     account = make_ewelink_account(db, app_id="aid")
     account.app_secret_encrypted = crypto.encrypt("secret")
-    make_user(db, "chair14", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair14", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair14", "pass12345")
 
@@ -761,7 +761,7 @@ def test_test_connection_refreshes_on_expired_token(app, db, client, monkeypatch
     account.access_token_encrypted = crypto.encrypt("old-at")
     account.refresh_token_encrypted = crypto.encrypt("old-rt")
     account.token_obtained_at = dt.datetime.utcnow()
-    make_user(db, "chair15", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair15", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair15", "pass12345")
 
@@ -787,7 +787,7 @@ def test_test_connection_shows_api_error(app, db, client, monkeypatch):
     account.app_secret_encrypted = crypto.encrypt("secret")
     account.access_token_encrypted = crypto.encrypt("at")
     account.refresh_token_encrypted = crypto.encrypt("rt")
-    make_user(db, "chair16", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair16", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair16", "pass12345")
 
@@ -958,7 +958,7 @@ def test_view_load_indicator_green_above_threshold_grey_at_background(app, db, c
 
 
 def test_save_devices_stores_load_threshold_settings(app, db, client):
-    make_user(db, "chair_load", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_load", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_load", "pass12345")
     client.post("/electricity/devices", data={

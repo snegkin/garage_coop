@@ -64,7 +64,7 @@ systemd (шаг 5), cron-обёртки `scripts/*.sh` подгружают ег
 
 ```bash
 set -a; . ./.env; set +a
-venv/bin/python seed.py      # БД в instance/coop.db, пользователь chairman / change-me-please
+venv/bin/python seed.py      # БД в instance/coop.db, пользователь admin / change-me-please
 ```
 
 Миграции схемы дальше накатываются сами при каждом старте приложения.

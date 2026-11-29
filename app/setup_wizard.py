@@ -27,7 +27,7 @@ from werkzeug.security import generate_password_hash
 from . import database
 from . import audit
 from .i18n import translate as _, parse_decimal, parse_optional_decimal as _parse_decimal
-from .auth import roles_required
+from .auth import admin_required, roles_required
 from .permissions import sync_user_role
 from .models import (
     Cooperative, BankAccount, Counterparty, ElectricitySettings, ElectricityTariff, ElectricityTariffKind,
@@ -81,7 +81,7 @@ def wizard_status() -> dict:
 
 
 @bp.route("/")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def index():
     status = wizard_status()
     return render_template("setup/index.html", status=status)
@@ -92,7 +92,7 @@ def index():
 # ---------------------------------------------------------------------------
 
 @bp.route("/cooperative", methods=["GET", "POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def cooperative_step():
     coop = database.db_session.query(Cooperative).first()
     if coop is None:
@@ -128,7 +128,7 @@ def cooperative_step():
 # ---------------------------------------------------------------------------
 
 @bp.route("/bank-account", methods=["GET", "POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def bank_account_step():
     if request.method == "POST":
         f = request.form
@@ -159,7 +159,7 @@ def bank_account_step():
 # ---------------------------------------------------------------------------
 
 @bp.route("/counterparty", methods=["GET", "POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def counterparty_step():
     settings = get_electricity_settings()
 
@@ -198,7 +198,7 @@ def counterparty_step():
 # ---------------------------------------------------------------------------
 
 @bp.route("/tariff", methods=["GET", "POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def tariff_step():
     """Тариф — сразу оба вида одной датой действия (см. ElectricityTariffKind):
     поставщик — по нему считается долг кооператива перед поставщиком,
@@ -242,7 +242,7 @@ def tariff_step():
 # ---------------------------------------------------------------------------
 
 @bp.route("/meter", methods=["GET", "POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def meter_step():
     tariff = current_tariff(ElectricityTariffKind.SUPPLIER)
 
@@ -398,7 +398,7 @@ def _build_template_csv(columns: list[str], catalog, example_rows: list[dict]) -
 # ---------------------------------------------------------------------------
 
 @bp.route("/people")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def people_step():
     persons = database.db_session.query(Person).order_by(Person.id.desc()).limit(50).all()
     total = database.db_session.query(Person).count()
@@ -415,7 +415,7 @@ def people_step():
 
 
 @bp.route("/people/format", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def people_import_format():
     columns = _parse_import_format_form(PEOPLE_COLUMN_CATALOG)
     required = {k for k, _l, r in PEOPLE_COLUMN_CATALOG if r}
@@ -428,7 +428,7 @@ def people_import_format():
 
 
 @bp.route("/people/template.csv")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def people_template():
     columns = _get_import_columns("people", PEOPLE_COLUMN_CATALOG)
     content = _build_template_csv(columns, PEOPLE_COLUMN_CATALOG, [PEOPLE_EXAMPLE_VALUES])
@@ -439,7 +439,7 @@ def people_template():
 
 
 @bp.route("/people/import", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def people_import():
     upload = request.files.get("csv_file")
     if not upload or not upload.filename:
@@ -515,7 +515,7 @@ def people_import():
 # ---------------------------------------------------------------------------
 
 @bp.route("/garages")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def garages_step():
     garages = database.db_session.query(Garage).order_by(Garage.id.desc()).limit(50).all()
     total = database.db_session.query(Garage).count()
@@ -532,7 +532,7 @@ def garages_step():
 
 
 @bp.route("/garages/format", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def garages_import_format():
     columns = _parse_import_format_form(GARAGES_COLUMN_CATALOG)
     required = {k for k, _l, r in GARAGES_COLUMN_CATALOG if r}
@@ -545,7 +545,7 @@ def garages_import_format():
 
 
 @bp.route("/garages/template.csv")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def garages_template():
     columns = _get_import_columns("garages", GARAGES_COLUMN_CATALOG)
     content = _build_template_csv(columns, GARAGES_COLUMN_CATALOG, GARAGES_EXAMPLE_ROWS)
@@ -573,7 +573,7 @@ def _find_or_create_person_by_name(full_name: str, cache: dict[str, Person]) -> 
 
 
 @bp.route("/garages/import", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def garages_import():
     upload = request.files.get("csv_file")
     if not upload or not upload.filename:
@@ -685,7 +685,7 @@ def garages_import():
 # ---------------------------------------------------------------------------
 
 @bp.route("/board")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def board_step():
     term = _current_term()
     persons = database.db_session.query(Person).order_by(Person.full_name).all()
@@ -696,7 +696,7 @@ def board_step():
 
 
 @bp.route("/board/init", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def board_init():
     if _current_term() is not None:
         flash(_("Действующий созыв правления уже есть."), "warning")
@@ -712,7 +712,7 @@ def board_init():
 
 
 @bp.route("/board/link-me", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def board_link_me():
     """
     Учётная запись первого председателя (см. seed.py) создаётся без связи
@@ -796,14 +796,14 @@ def _build_account_rows(overrides: dict[int, str] | None = None):
 
 
 @bp.route("/accounts")
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def accounts_step():
     rows = _build_account_rows()
     return render_template("setup/accounts.html", rows=rows, has_collisions=any(r["collision"] for r in rows))
 
 
 @bp.route("/accounts/create", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def accounts_create():
     selected_ids = {int(x) for x in request.form.getlist("person_id")}
     overrides = {}

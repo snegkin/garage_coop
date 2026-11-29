@@ -84,7 +84,7 @@ def _login_board(db, client):
 
 
 def _login_chair(db, client):
-    make_user(db, "max_chair", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "max_chair", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "max_chair", "pass1234")
 

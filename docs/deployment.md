@@ -85,7 +85,7 @@ Debian/Ubuntu, на другой ОС пути и команды будут св
 3. `FORCE_HTTPS=1`, если есть HTTPS; `BEHIND_PROXY=1`, если перед
    приложением nginx.
 4. Cron для `update_key_rate.sh` и `backup_db.sh` настроен.
-5. Пароль `chairman` сменён с дефолтного `change-me-please`.
+5. Пароль `admin` сменён с дефолтного `change-me-please`.
 6. `pip install gunicorn` (или другой WSGI-сервер) — не `python run.py`.
 
 ### Журнал внешних API

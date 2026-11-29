@@ -41,7 +41,7 @@ def _setup(db):
 
 def test_chairman_deletes_person_with_everything(app, db, client):
     person, garage = _setup(db)
-    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair1", "pass12345")
 
@@ -82,7 +82,7 @@ def test_board_member_cannot_delete(app, db, client):
 
 def test_chairman_cannot_delete_himself(app, db, client):
     me = make_person(db, full_name="Председатель Сам")
-    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, person=me)
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, person=me, is_admin=True)
     db.commit()
     login(client, "chair1", "pass12345")
 

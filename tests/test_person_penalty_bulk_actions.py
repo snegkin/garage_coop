@@ -48,7 +48,7 @@ def _setup_person_with_penalties(db, unpaid=("100.00", "50.00"), paid=()):
 
 def test_write_off_person_penalties_writes_off_all_unpaid(app, db, client):
     person, accounts = _setup_person_with_penalties(db)
-    make_user(db, "chair80", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair80", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair80", "pass12345")
 
@@ -64,7 +64,7 @@ def test_write_off_person_penalties_writes_off_all_unpaid(app, db, client):
 
 def test_write_off_person_penalties_skips_already_paid_accounts(app, db, client):
     person, accounts = _setup_person_with_penalties(db, unpaid=("100.00",), paid=("30.00",))
-    make_user(db, "chair81", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair81", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair81", "pass12345")
 
@@ -94,7 +94,7 @@ def test_write_off_person_penalties_requires_privileged(app, db, client):
 
 def test_write_off_person_penalties_rejected_without_reason(app, db, client):
     person, accounts = _setup_person_with_penalties(db)
-    make_user(db, "chair82", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair82", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair82", "pass12345")
 
@@ -106,7 +106,7 @@ def test_write_off_person_penalties_rejected_without_reason(app, db, client):
 
 def test_delete_person_penalties_deletes_all_charges(app, db, client):
     person, accounts = _setup_person_with_penalties(db)
-    make_user(db, "chair83", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair83", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair83", "pass12345")
 
@@ -142,7 +142,7 @@ def test_delete_person_penalties_with_partial_payment_does_not_break_fk(app, db,
     db.add(Charge(account_id=account.id, year=2025, amount=Decimal("100.00")))
     db.add(Charge(account_id=account.id, year=2026, amount=Decimal("50.00")))
     db.add(Payment(account_id=account.id, date=dt.date(2026, 1, 1), amount=Decimal("30.00")))
-    make_user(db, "chair86", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair86", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair86", "pass12345")
 
@@ -186,7 +186,7 @@ def test_delete_person_penalties_skips_transfer_source_charge(app, db, client):
     db.add(other_account)
     db.flush()
     db.add(Payment(account_id=other_account.id, date=dt.date(2026, 1, 1), amount=Decimal("100.00"), offset_charge_id=linked_charge.id))
-    make_user(db, "chair84", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair84", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair84", "pass12345")
 
@@ -201,7 +201,7 @@ def test_delete_person_penalties_skips_transfer_source_charge(app, db, client):
 
 def test_persons_detail_shows_penalty_dropdown_only_when_unpaid(app, db, client):
     person, accounts = _setup_person_with_penalties(db)
-    make_user(db, "chair85", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair85", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair85", "pass12345")
 

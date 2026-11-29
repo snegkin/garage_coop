@@ -39,12 +39,19 @@ def is_privileged() -> bool:
     return g.user is not None and g.user.role in (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
 
 
-# Технические разделы, которые председатель может доверить члену правления
-# («Учётные записи» → права; председатель не всегда технически подкован, а
-# кто-то из правления — да). Решения председателя (финансы, голосования,
-# состав правления, реквизиты, мастер настройки — он назначает председателя)
-# сюда не входят и остаются только за ним.
-GRANTS = {
+def is_admin() -> bool:
+    """Администратор сайта (User.is_admin) — технические разделы, мастер
+    настройки, опасные массовые операции. Не зависит от роли: председатель
+    без этой отметки сюда не попадает."""
+    user = g.get("user")
+    return user is not None and bool(user.is_admin)
+
+
+# Технические разделы администратора (каждый — свой пункт «Мои разделы в
+# меню»: админ может убрать из своего меню то, что ведёт другой админ).
+# Решения председателя (финансы, голосования, состав правления, реквизиты)
+# сюда не входят.
+ADMIN_SECTIONS = {
     "messengers": "СМС и мессенджеры (Telegram, MAX)",
     "mail_login": "Почта правления и вход через Яндекс/VK",
     "equipment": "Оборудование и сервер (видеонаблюдение, eWeLink, журналы сервера)",
@@ -52,33 +59,21 @@ GRANTS = {
 }
 
 
-def user_grants(user) -> set[str]:
-    if user is None or not user.grants:
-        return set()
-    return {code for code in user.grants.split(",") if code in GRANTS}
-
-
 def can(code: str) -> bool:
-    """Председатель — всегда; член правления (бухгалтер) — если председатель
-    доверил ему этот раздел (User.grants). Рядовой член — никогда."""
-    user = g.get("user")
-    if user is None:
-        return False
-    if user.role == RoleEnum.CHAIRMAN:
-        return True
-    return ROLE_LEVEL[user.role] >= ROLE_LEVEL[RoleEnum.BOARD] and code in user_grants(user)
+    """Доступ к техническому разделу — только администратору."""
+    return code in ADMIN_SECTIONS and is_admin()
 
 
 def hidden_sections(user) -> set[str]:
     if user is None or not user.hidden_sections:
         return set()
-    return {code for code in user.hidden_sections.split(",") if code in GRANTS}
+    return {code for code in user.hidden_sections.split(",") if code in ADMIN_SECTIONS}
 
 
 def shows(code: str) -> bool:
     """Показывать ли пункты меню раздела: есть доступ и человек не убрал
-    раздел из своего меню (председатель передал его ответственному — в
-    профиле «Мои разделы в меню»). Доступ к самим страницам — по can()."""
+    раздел из своего меню (передал его другому админу — в профиле «Мои
+    разделы в меню»). Доступ к самим страницам — по can()."""
     return can(code) and code not in hidden_sections(g.get("user"))
 
 
@@ -86,7 +81,7 @@ def menu_sections() -> list[tuple[str, str, bool]]:
     """Для профиля: доступные человеку технические разделы — (код, название, показывается)."""
     user = g.get("user")
     hidden = hidden_sections(user)
-    return [(code, label, code not in hidden) for code, label in GRANTS.items() if can(code)]
+    return [(code, label, code not in hidden) for code, label in ADMIN_SECTIONS.items() if can(code)]
 
 
 # Раздел виден в меню, когда настроен; не настроен — только тому, кто может

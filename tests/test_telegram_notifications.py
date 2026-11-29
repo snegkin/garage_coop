@@ -119,7 +119,7 @@ def test_only_chairman_can_view_settings(db, client):
 
 
 def test_chairman_can_save_settings_token_encrypted(db, client):
-    make_user(db, "chair_tg", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_tg", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_tg", "pass1234")
 
@@ -133,7 +133,7 @@ def test_chairman_can_save_settings_token_encrypted(db, client):
 
 
 def test_empty_token_on_resave_keeps_existing(db, client):
-    make_user(db, "chair_tg2", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_tg2", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_tg2", "pass1234")
 

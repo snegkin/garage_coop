@@ -236,7 +236,7 @@ def test_link_refused_when_identity_belongs_to_other_user(client, db, configured
 
 
 def test_settings_page_saves(client, db):
-    make_user(db, "chair", "pw", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pw", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pw")
     assert "/auth/external/yandex/callback" in client.get("/auth/external/settings").get_data(as_text=True)

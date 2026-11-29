@@ -7,6 +7,8 @@
     <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#createMemberAccountModal">+ {{ _("Добавить счёт") }}</button>
     {% if is_chairman() %}
     <a class="btn btn-primary btn-sm" href="{{ url_for('finance.mass_charge') }}">{{ _("Массовое начисление") }}</a>
+    {% endif %}
+    {% if is_admin() %}
     <a class="btn btn-primary btn-sm" href="{{ url_for('finance.account_format') }}">{{ _("Формат номеров") }}</a>
     {% endif %}
     {% if is_privileged() and has_unpaid_penalty %}
@@ -18,7 +20,7 @@
         <li>
           <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#writeOffAllPenaltiesModal">{{ _("Списать") }}</button>
         </li>
-        {% if is_chairman() %}
+        {% if is_admin() %}
         <li>
           <form method="post" action="{{ url_for('finance.delete_all_penalties') }}"
                 onsubmit="return confirm('{{ _('Удалить ВСЕ начисления пени по ВСЕМ счетам кооператива? Без компенсирующего платежа — начисления пропадут без следа, в отличие от «Списать».') }}')">

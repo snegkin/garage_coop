@@ -120,12 +120,13 @@ def make_ownership(db_session, garage, person, share="1"):
     return ownership
 
 
-def make_user(db_session, username, password, role=RoleEnum.MEMBER, person=None):
+def make_user(db_session, username, password, role=RoleEnum.MEMBER, person=None, is_admin=False):
     user = User(
         username=username,
         password_hash=generate_password_hash(password),
         role=role,
         person_id=person.id if person else None,
+        is_admin=is_admin,
     )
     db_session.add(user)
     db_session.flush()

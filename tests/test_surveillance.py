@@ -96,7 +96,7 @@ def test_board_member_does_not_see_management_controls(app, db, client):
 
 
 def test_chairman_sees_management_controls(app, db, client):
-    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     recorder = make_recorder(db)
     db.commit()
     login(client, "chair1", "pass12345")
@@ -160,7 +160,7 @@ def test_login_page_has_surveillance_link_for_anonymous(client, db):
 # ---------------------------------------------------------------------------
 
 def test_chairman_creates_recorder_with_cameras(app, db, client):
-    make_user(db, "chair2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair2", "pass12345")
 
@@ -193,7 +193,7 @@ def test_chairman_creates_recorder_with_cameras(app, db, client):
 def test_create_recorder_skips_blank_camera_rows(app, db, client):
     """Строка камеры без номера канала (например, добавили кнопкой и тут же
     убрали, но само поле почему-то дошло пустым) пропускается, не падает."""
-    make_user(db, "chair3", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair3", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair3", "pass12345")
 
@@ -210,7 +210,7 @@ def test_create_recorder_skips_blank_camera_rows(app, db, client):
 
 
 def test_create_recorder_defaults_port_when_blank(app, db, client):
-    make_user(db, "chair4", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair4", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair4", "pass12345")
 
@@ -222,7 +222,7 @@ def test_create_recorder_defaults_port_when_blank(app, db, client):
 
 
 def test_create_recorder_requires_name_and_host(app, db, client):
-    make_user(db, "chair5", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair5", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair5", "pass12345")
 
@@ -256,7 +256,7 @@ def test_anonymous_cannot_create_recorder(client, db):
 
 def test_chairman_edits_recorder_fields(app, db, client):
     recorder = make_recorder(db, name="Старое имя", host="10.0.0.1", port=554, username="olduser")
-    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair10", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair10", "pass12345")
 
@@ -277,7 +277,7 @@ def test_chairman_edits_recorder_fields(app, db, client):
 
 def test_edit_recorder_empty_password_does_not_clear_existing_secret(app, db, client):
     recorder = make_recorder(db, password="original-secret")
-    make_user(db, "chair11", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair11", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair11", "pass12345")
 
@@ -291,7 +291,7 @@ def test_edit_recorder_empty_password_does_not_clear_existing_secret(app, db, cl
 
 def test_edit_recorder_nonempty_password_replaces_secret(app, db, client):
     recorder = make_recorder(db, password="original-secret")
-    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair12", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair12", "pass12345")
 
@@ -309,7 +309,7 @@ def test_edit_recorder_updates_existing_camera_by_id_without_recreating_it(app, 
     связь с уже снятым на диске кадром до следующего кадра раз в минуту)."""
     recorder = make_recorder(db)
     camera = make_camera(db, recorder, label="Старое название", channel=1, stream=0)
-    make_user(db, "chair13", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair13", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair13", "pass12345")
 
@@ -334,7 +334,7 @@ def test_edit_recorder_updates_existing_camera_by_id_without_recreating_it(app, 
 def test_edit_recorder_adds_new_camera_alongside_existing(app, db, client):
     recorder = make_recorder(db)
     camera = make_camera(db, recorder, label="Камера 1", channel=1)
-    make_user(db, "chair14", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair14", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair14", "pass12345")
 
@@ -359,7 +359,7 @@ def test_edit_recorder_removes_camera_missing_from_form_and_its_snapshot_file(ap
     recorder = make_recorder(db)
     kept = make_camera(db, recorder, label="Оставили", channel=1)
     removed = make_camera(db, recorder, label="Убрали", channel=2)
-    make_user(db, "chair15", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair15", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     snap_dir = os.path.join(str(tmp_path), str(recorder.id), "snapshots")
@@ -392,7 +392,7 @@ def test_edit_recorder_removes_camera_missing_from_form_and_its_snapshot_file(ap
 
 def test_edit_recorder_requires_name_and_host(app, db, client):
     recorder = make_recorder(db, name="Оставить как есть")
-    make_user(db, "chair16", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair16", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair16", "pass12345")
 
@@ -433,7 +433,7 @@ def test_chairman_deletes_recorder_and_its_cameras(app, db, client, tmp_path, mo
     monkeypatch.setitem(app.config, "DVR_SNAPSHOT_FOLDER", str(tmp_path))
     recorder = make_recorder(db)
     camera = make_camera(db, recorder)
-    make_user(db, "chair6", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair6", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair6", "pass12345")
 

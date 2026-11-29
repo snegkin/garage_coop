@@ -206,7 +206,7 @@ def test_max_message_from_linked_board_member(app, db, monkeypatch):
 
 def _chairman(db, client):
     person = make_person(db, full_name="Председатель")
-    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.commit()
     login(client, "chair", "pass1234")
 
@@ -286,7 +286,7 @@ def test_only_author_or_chairman_can_delete(db, client):
     _board_user(db, "board1")
     _board_user(db, "board2")
     chair = make_person(db, full_name="Председатель")
-    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=chair)
+    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=chair, is_admin=True)
     db.commit()
     login(client, "board1", "pass1234")
     message_id = _post(client)
@@ -375,7 +375,7 @@ def test_delete_message_from_telegram_deletes_original(app, db, client, monkeypa
     _bridges(db, max_=False)
     _board_user(db)
     chair = make_person(db, full_name="Председатель")
-    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=chair)
+    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=chair, is_admin=True)
     db.commit()
     _tg_updates(monkeypatch, [_tg_message("из телеги", message_id=55)])
     telegram_bot.poll_and_link_accounts()

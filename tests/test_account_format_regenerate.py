@@ -27,7 +27,7 @@ def test_regenerate_single_fee_type_renames_only_that_type(app, db, client):
     make_ownership(db, garage, person)
     land_tax = _fee_type(db, code="land_tax", name="Земельный налог", type_code="1")
     membership = _fee_type(db, code="membership", name="Членский взнос", type_code="2")
-    make_user(db, "chair_fmt1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt1", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
 
     # Заведены "не по формуле" — произвольные номера вручную.
     land_account = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=land_tax.id, account_number="LT-OLD")
@@ -60,7 +60,7 @@ def test_regenerate_electricity_scope_does_not_touch_member_accounts(app, db, cl
     personal_account = PersonalAccount(garage_id=garage.id, account_number="OLD-ELEC")
     db.add(member_account)
     db.add(personal_account)
-    make_user(db, "chair_fmt2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt2", "pass12345")
@@ -91,7 +91,7 @@ def test_regenerate_reports_conflict(app, db, client):
     to_fix = MemberAccount(person_id=person1.id, garage_id=garage1.id, fee_type_id=land_tax.id, account_number="WRONG")
     db.add(conflicting)
     db.add(to_fix)
-    make_user(db, "chair_fmt3", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt3", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt3", "pass12345")
@@ -106,7 +106,7 @@ def test_regenerate_reports_conflict(app, db, client):
 def test_account_format_page_shows_all_types_but_regenerate_only_with_type_code(app, db, client):
     land_tax = _fee_type(db, code="land_tax", name="Земельный налог", type_code="1")
     target = _fee_type(db, code="target", name="Целевой взнос", type_code=None)
-    make_user(db, "chair_fmt4", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt4", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt4", "pass12345")
@@ -129,7 +129,7 @@ def test_electricity_fee_type_merged_into_single_row(app, db, client):
     отдельной (бесполезной для неё) кнопки "Переименовать" по fee_type_id.
     """
     elec = _fee_type(db, code="electricity", name="Электричество", type_code=None)
-    make_user(db, "chair_fmt9", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt9", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt9", "pass12345")
@@ -150,7 +150,7 @@ def test_electricity_fee_type_merged_into_single_row(app, db, client):
 def test_bulk_update_fee_type_names_and_comments(app, db, client):
     land_tax = _fee_type(db, code="land_tax", name="Земельный налог", type_code="1")
     membership = _fee_type(db, code="membership", name="Членский взнос", type_code="2")
-    make_user(db, "chair_fmt6", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt6", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt6", "pass12345")
@@ -177,7 +177,7 @@ def test_bulk_update_fee_type_names_and_comments(app, db, client):
 
 
 def test_bulk_update_electricity_type_code(app, db, client):
-    make_user(db, "chair_fmt8", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt8", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt8", "pass12345")
@@ -194,7 +194,7 @@ def test_bulk_update_electricity_type_code(app, db, client):
 def test_bulk_update_skips_blank_name(app, db, client):
     """Пустое название не стирает существующее — пропускаем такой вид."""
     land_tax = _fee_type(db, code="land_tax", name="Земельный налог", type_code="1")
-    make_user(db, "chair_fmt7", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt7", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt7", "pass12345")
@@ -205,7 +205,7 @@ def test_bulk_update_skips_blank_name(app, db, client):
 
 
 def test_regenerate_invalid_scope_404(app, db, client):
-    make_user(db, "chair_fmt5", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt5", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_fmt5", "pass12345")
     resp = client.post("/finance/account-format/regenerate", data={"scope": "not-a-number"})
@@ -215,7 +215,7 @@ def test_regenerate_invalid_scope_404(app, db, client):
 def test_bulk_update_rejects_type_code_reserved_by_electricity(app, db, client):
     """Код "9" (дефолт для электричества) занять видом взноса нельзя."""
     membership = _fee_type(db, code="membership", name="Членский взнос", type_code="2")
-    make_user(db, "chair_fmt10", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt10", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt10", "pass12345")
@@ -235,7 +235,7 @@ def test_bulk_update_rejects_type_code_reserved_by_electricity(app, db, client):
 def test_bulk_update_rejects_electricity_code_used_by_fee_type(app, db, client):
     """И наоборот: электричеству нельзя занять код, уже занятый видом взноса."""
     _fee_type(db, code="membership", name="Членский взнос", type_code="2")
-    make_user(db, "chair_fmt11", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt11", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_fmt11", "pass12345")
@@ -248,7 +248,7 @@ def test_bulk_update_rejects_electricity_code_used_by_fee_type(app, db, client):
 
 
 def test_create_fee_type_rejects_reserved_type_code(app, db, client):
-    make_user(db, "chair_fmt12", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_fmt12", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair_fmt12", "pass12345")
     assert get_settings().type_code == "9"
@@ -277,7 +277,7 @@ def test_backfill_creates_missing_accounts_for_existing_owners(app, db, client):
     make_ownership(db, g1, p1)
     make_ownership(db, g2, p2)
     target = _fee_type(db, code="target", name="Целевой взнос", type_code="4")
-    make_user(db, "chair_bf1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bf1", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bf1", "pass12345")
@@ -302,7 +302,7 @@ def test_backfill_skips_existing_accounts(app, db, client):
     make_ownership(db, garage, person)
     target = _fee_type(db, code="target", name="Целевой взнос", type_code="4")
     db.add(MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=target.id, account_number="EXISTING"))
-    make_user(db, "chair_bf2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bf2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bf2", "pass12345")
@@ -323,7 +323,7 @@ def test_backfill_per_garage_false_one_account_per_person(app, db, client):
     make_ownership(db, g1, person)
     make_ownership(db, g2, person)
     disputes = _fee_type(db, code="disputes2", name="Споры", type_code="5", per_garage=False)
-    make_user(db, "chair_bf3", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bf3", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bf3", "pass12345")
@@ -338,7 +338,7 @@ def test_backfill_per_garage_false_one_account_per_person(app, db, client):
 
 def test_backfill_requires_type_code(app, db, client):
     target = _fee_type(db, code="target", name="Целевой взнос", type_code=None)
-    make_user(db, "chair_bf4", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bf4", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bf4", "pass12345")
@@ -362,7 +362,7 @@ def test_backfill_button_shown_only_with_type_code(app, db, client):
 
     land_tax = _fee_type(db, code="land_tax", name="Земельный налог", type_code="1")
     target = _fee_type(db, code="target", name="Целевой взнос", type_code=None)
-    make_user(db, "chair_bf5", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bf5", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bf5", "pass12345")
@@ -385,7 +385,7 @@ def test_bulk_delete_removes_accounts_without_history(app, db, client):
     a2 = MemberAccount(person_id=p2.id, garage_id=g2.id, fee_type_id=target.id, account_number="T2")
     db.add(a1)
     db.add(a2)
-    make_user(db, "chair_bd1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bd1", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bd1", "pass12345")
@@ -410,7 +410,7 @@ def test_bulk_delete_skips_accounts_with_history(app, db, client):
     db.add(account)
     db.flush()
     db.add(Charge(account_id=account.id, fee_type_id=target.id, year=2026, amount=Decimal("100")))
-    make_user(db, "chair_bd2", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair_bd2", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
 
     login(client, "chair_bd2", "pass12345")

@@ -108,7 +108,7 @@ def test_http_outside_window_is_not_traced(app, http_server):
 
 def _chairman(db, client):
     person = make_person(db, full_name="Chairman One")
-    make_user(db, "chair1", "pass1234", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, "chair1", "pass1234", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.commit()
     login(client, "chair1", "pass1234")
 

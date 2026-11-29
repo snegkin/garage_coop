@@ -1,5 +1,7 @@
 """
-Инициализация БД и создание первой учётной записи председателя.
+Инициализация БД и создание первой учётной записи — администратора сайта
+(«admin»): он проходит мастер настройки и заводит учётные записи
+председателю и правлению.
 Запуск: python seed.py
 """
 from werkzeug.security import generate_password_hash
@@ -12,17 +14,18 @@ def main():
     app = create_app()  # уже накатывает схему БД через Alembic (см. app/database.py:run_migrations)
 
     with app.app_context():
-        if database.db_session.query(User).filter_by(username="chairman").first():
-            print("Пользователь 'chairman' уже существует — пропускаю.")
+        if database.db_session.query(User).filter_by(username="admin").first():
+            print("Пользователь 'admin' уже существует — пропускаю.")
         else:
             user = User(
-                username="chairman",
+                username="admin",
                 password_hash=generate_password_hash("change-me-please"),
                 role=RoleEnum.CHAIRMAN,
+                is_admin=True,
                 is_active=True,
             )
             database.db_session.add(user)
-            print("Создан пользователь: chairman / change-me-please  (смените пароль после первого входа!)")
+            print("Создан пользователь: admin / change-me-please  (смените пароль после первого входа!)")
 
         if not database.db_session.query(Cooperative).first():
             database.db_session.add(Cooperative(full_name="", inn="", kpp="", ogrn=""))

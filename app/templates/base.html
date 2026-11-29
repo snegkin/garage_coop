@@ -227,18 +227,16 @@
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Коммуникации") }}</h6></li>
             {% if section_visible("mailbox") %}<li><a class="dropdown-item d-flex justify-content-between align-items-center" href="{{ url_for('mailbox.inbox') }}">{{ _("Почта") }}<span class="badge bg-primary rounded-pill {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span></a></li>{% endif %}
-            {% if shows("messengers") %}{# настройки СМС, Telegram, MAX — председателю и тому, кому он доверил (permissions.GRANTS); убранные из своего меню — нет #}
-            <li><a class="dropdown-item" href="{{ url_for('sms_settings.view') }}">{{ _("СМС и мессенджеры") }}</a></li>
-            {% endif %}
             <li><a class="dropdown-item" href="{{ url_for('notification_groups.view') }}">{{ _("Группы уведомлений") }}</a></li>
             {% endif %}
 
-            {% if is_chairman() or shows("accounts_bank") or shows("mail_login") or shows("equipment") %}
+            {% if is_admin() %}
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Администрирование") }}</h6></li>
-            {% if can("accounts_bank") and (is_chairman() or shows("accounts_bank")) %}<li><a class="dropdown-item" href="{{ url_for('persons.accounts_list') }}">{{ _("Учётные записи") }}</a></li>{% endif %}
+            {% if shows("accounts_bank") %}<li><a class="dropdown-item" href="{{ url_for('persons.accounts_list') }}">{{ _("Учётные записи") }}</a></li>{% endif %}
+            {% if shows("messengers") %}<li><a class="dropdown-item" href="{{ url_for('sms_settings.view') }}">{{ _("СМС и мессенджеры") }}</a></li>{% endif %}{# убранные из своего меню разделы (permissions.shows) — не показываются #}
             {% if shows("mail_login") %}<li><a class="dropdown-item" href="{{ url_for('external_login.settings_page') }}">{{ _("Вход через Яндекс и VK") }}</a></li>{% endif %}
-            {% if is_chairman() %}<li><a class="dropdown-item" href="{{ url_for('setup_wizard.index') }}">{{ _("Мастер первоначальной настройки") }}</a></li>{% endif %}
+            <li><a class="dropdown-item" href="{{ url_for('setup_wizard.index') }}">{{ _("Мастер первоначальной настройки") }}</a></li>
             {% if shows("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
             {% endif %}
           </ul>

@@ -24,9 +24,9 @@ from tests.test_bank_sync import _StubClient, make_bank_account, make_credential
 from tests.test_notifications import _mock_smtp, _make_mailbox_settings
 
 
-def _board_user(db, username, role=RoleEnum.BOARD, email=None):
+def _board_user(db, username, role=RoleEnum.BOARD, email=None, is_admin=False):
     person = make_person(db, full_name=f"Член правления {username}", email=email or f"{username}@example.com")
-    return make_user(db, username, "pass12345", role=role, person=person)
+    return make_user(db, username, "pass12345", role=role, person=person, is_admin=is_admin)
 
 
 def _set_group(db, code, roles=(), users=()):
@@ -108,7 +108,7 @@ def _sync_statement(db, client, monkeypatch, lines):
 def test_non_empty_statement_notifies_board_but_not_actor_or_member(app, db, client, monkeypatch):
     fake = _mock_smtp(monkeypatch)
     _make_mailbox_settings(db)
-    _board_user(db, "chair", role=RoleEnum.CHAIRMAN)
+    _board_user(db, "chair", role=RoleEnum.CHAIRMAN, is_admin=True)  # выписку загружает админ
     _board_user(db, "board1")
     _member(db)
     _sync_statement(db, client, monkeypatch, [

@@ -78,7 +78,7 @@
 <div class="card mb-4"><div class="card-body">
   <h5 class="card-title">{{ _("Виды взносов") }}</h5>
   <p class="small text-muted">{{ _("Цвета на диаграмме поступлений. Одинаковые по смыслу с тратами — тем же цветом: земельный налог, электроэнергия, пени и штрафы. Названия и коды видов взноса — в «Формате лицевых счетов».") }}
-    <a href="{{ url_for('finance.account_format') }}">{{ _("Формат лицевых счетов") }}</a></p>
+    {% if is_admin() %}<a href="{{ url_for('finance.account_format') }}">{{ _("Формат лицевых счетов") }}</a>{% endif %}</p>
   <div class="table-responsive">
   <table class="table table-sm align-middle">
     <thead><tr><th>{{ _("Вид взноса") }}</th><th>{{ _("Цвет") }}</th><th></th></tr></thead>

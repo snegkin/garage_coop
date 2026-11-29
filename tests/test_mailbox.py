@@ -31,7 +31,7 @@ def _make_board(db, username="board1"):
 
 def _make_chairman(db, username="chair1"):
     person = make_person(db, full_name="Chairman One")
-    make_user(db, username, "pass1234", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, username, "pass1234", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.commit()
 
 

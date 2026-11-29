@@ -43,7 +43,7 @@
     path: "{{ app_instance_dir }}/coop.db"
   register: db_now
 
-- name: БД нет и переносить нечего — новая (chairman / change-me-please)
+- name: БД нет и переносить нечего — новая (admin / change-me-please)
   ansible.builtin.shell: set -a && . ./.env && set +a && venv/bin/python seed.py
   args:
     chdir: "{{ app_dir }}"

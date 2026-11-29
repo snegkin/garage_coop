@@ -12,7 +12,7 @@ from tests.conftest import make_person, make_garage, make_ownership, make_user, 
 
 
 def _board_with_debtor(db, client):
-    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=make_person(db, full_name="Председатель П. П."))
+    make_user(db, "chair", "pass1234", role=RoleEnum.CHAIRMAN, person=make_person(db, full_name="Председатель П. П."), is_admin=True)
     person = make_person(db, full_name="Должников Д. Д.")
     garage = make_garage(db, number="5")
     make_ownership(db, garage, person)

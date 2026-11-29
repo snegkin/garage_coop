@@ -46,7 +46,7 @@ def _setup_two_persons_with_penalties(db):
 
 def test_write_off_all_penalties_across_persons(app, db, client):
     accounts = _setup_two_persons_with_penalties(db)
-    make_user(db, "chair90", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair90", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair90", "pass12345")
 
@@ -73,7 +73,7 @@ def test_write_off_all_penalties_requires_privileged(app, db, client):
 
 def test_write_off_all_penalties_rejected_without_reason(app, db, client):
     accounts = _setup_two_persons_with_penalties(db)
-    make_user(db, "chair91", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair91", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair91", "pass12345")
 
@@ -85,7 +85,7 @@ def test_write_off_all_penalties_rejected_without_reason(app, db, client):
 
 def test_delete_all_penalties_across_persons(app, db, client):
     accounts = _setup_two_persons_with_penalties(db)
-    make_user(db, "chair92", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair92", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair92", "pass12345")
 
@@ -115,7 +115,7 @@ def test_delete_all_penalties_requires_chairman(app, db, client):
 
 def test_member_accounts_page_shows_penalty_dropdown_only_when_unpaid(app, db, client):
     accounts = _setup_two_persons_with_penalties(db)
-    make_user(db, "chair93", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair93", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair93", "pass12345")
 

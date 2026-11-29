@@ -16,7 +16,7 @@ def test_toggle_unlinked_account_active(app, db, client):
     единственная кнопка, которая может её отключить/включить, теперь есть
     на /persons/accounts."""
     chairman_person = make_person(db, full_name="Chairman Person")
-    make_user(db, "chairman_actor", "pass1234", role=RoleEnum.CHAIRMAN, person=chairman_person)
+    make_user(db, "chairman_actor", "pass1234", role=RoleEnum.CHAIRMAN, person=chairman_person, is_admin=True)
     unlinked = User(username="chairman", password_hash="x", role=RoleEnum.CHAIRMAN, is_active=True, person_id=None)
     db.add(unlinked)
     db.commit()
@@ -49,7 +49,7 @@ def test_toggle_account_active_requires_chairman(app, db, client):
 
 
 def test_accounts_page_shows_toggle_button_for_unlinked_account(app, db, client):
-    make_user(db, "chairman_actor2", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chairman_actor2", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     unlinked = User(username="chairman", password_hash="x", role=RoleEnum.CHAIRMAN, is_active=True, person_id=None)
     db.add(unlinked)
     db.commit()
@@ -64,7 +64,7 @@ def test_accounts_page_toggle_and_link_forms_opted_into_ajax(app, db, client):
     """Кнопки на /persons/accounts — без модалки и без onsubmit=confirm(),
     поэтому единый AJAX-обработчик (см. base.html) их не подхватил бы сам
     по себе — нужен явный opt-in data-ajax на каждой такой форме."""
-    make_user(db, "chairman_actor3", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chairman_actor3", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     unlinked = User(username="chairman", password_hash="x", role=RoleEnum.CHAIRMAN, is_active=True, person_id=None)
     db.add(unlinked)
     db.commit()

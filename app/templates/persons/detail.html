@@ -133,6 +133,7 @@
       {% if account %}
         <p class="mb-2">
           <strong>{{ _("Логин") }}:</strong> {{ account.username }} ·
+          {% if account.is_admin %}<span class="badge bg-primary">{{ _("администратор") }}</span>{% endif %}
           {% if account.is_active %}<span class="badge bg-success">{{ _("доступ активен") }}</span>
           {% else %}<span class="badge bg-secondary">{{ _("доступ отключён") }}</span>{% endif %}
         </p>
@@ -176,7 +177,7 @@
       <li>
         <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#writeOffAllPenaltiesModal">{{ _("Списать") }}</button>
       </li>
-      {% if is_chairman() %}
+      {% if is_admin() %}
       <li>
         <form method="post" action="{{ url_for('finance.delete_person_penalties', person_id=person.id) }}"
               onsubmit="return confirm('{{ _('Удалить все начисления пени по этому человеку? Без компенсирующего платежа — начисления пропадут без следа, в отличие от «Списать».') }}')">

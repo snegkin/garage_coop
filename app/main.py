@@ -15,7 +15,7 @@ from .models import (
     PowerPhaseDevice, MailboxSettings, BankAccount, ChargeRegistryFile,
 )
 from .accounting import cooperative_balance
-from .permissions import is_chairman
+from .permissions import is_admin, is_chairman
 from .setup_wizard import wizard_status
 from . import mail_client
 from . import bank_sync
@@ -469,7 +469,7 @@ def dashboard():
         .all()
     )
 
-    setup_status = wizard_status() if is_chairman() else None
+    setup_status = wizard_status() if is_admin() else None
 
     # Напоминание председателю перезалить реестр начислений в СберБизнес
     # Онлайн — по счетам, где реестр уже формировали и он устарел (см.

@@ -482,9 +482,9 @@ def max_link_start():
 def save_menu_sections():
     """Какие доступные технические разделы показывать в своём меню
     (permissions.shows): председатель убирает переданные ответственному."""
-    from .permissions import GRANTS, can, hidden_sections
+    from .permissions import ADMIN_SECTIONS, can, hidden_sections
 
-    available = [code for code in GRANTS if can(code)]
+    available = [code for code in ADMIN_SECTIONS if can(code)]
     hidden = {code for code in hidden_sections(g.user) if code not in available}  # недоступные не трогаем
     hidden |= {code for code in available if request.form.get(f"show_{code}") != "1"}
     g.user.hidden_sections = ",".join(sorted(hidden)) or None

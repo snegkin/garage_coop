@@ -190,7 +190,7 @@ def test_password_reset_code_sms_includes_website(db, client, fake_sms):
 def test_settings_test_message_includes_website(db, client):
     _make_coop(db, website="https://mycoop.ru")
     person = make_person(db, full_name="Председателев Пред Предович")
-    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.commit()
     _configure_smsaero(db)
     db.commit()

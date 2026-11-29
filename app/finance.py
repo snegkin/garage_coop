@@ -11,7 +11,7 @@ from . import audit
 from . import notifications
 from . import gifts
 from .i18n import translate as _, fmt2, parse_decimal, format_date
-from .auth import login_required, roles_required
+from .auth import admin_required, login_required, roles_required
 from .permissions import can_view_member_account, is_board, is_chairman, is_privileged
 from .models import garage_sort_key
 from .models import (
@@ -1197,7 +1197,7 @@ def write_off_person_penalties(person_id):
 
 
 @bp.route("/persons/<int:person_id>/delete-penalties", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def delete_person_penalties(person_id):
     person = database.db_session.get(Person, person_id)
     if person is None:
@@ -1247,7 +1247,7 @@ def write_off_all_penalties():
 
 
 @bp.route("/member-accounts/delete-penalties", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def delete_all_penalties():
     """Как delete_person_penalties, но без фильтра по человеку — сразу по ВСЕМ
     пенным счетам кооператива."""
@@ -1534,7 +1534,7 @@ def _delete_member_accounts_bulk(fee_type: FeeType) -> tuple[int, int]:
 
 
 @bp.route("/account-format", methods=["GET", "POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def account_format():
     settings = get_settings()
 
@@ -1615,7 +1615,7 @@ def account_format():
 
 
 @bp.route("/account-format/regenerate", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def account_format_regenerate():
     """
     Переименовать по ТЕКУЩЕМУ (уже сохранённому) формату счета ОДНОГО вида
@@ -1660,7 +1660,7 @@ def account_format_regenerate():
 
 
 @bp.route("/account-format/backfill", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def account_format_backfill():
     """
     Завести недостающие счета этого вида взноса всем ТЕКУЩИМ собственникам
@@ -1703,7 +1703,7 @@ def account_format_backfill():
 
 
 @bp.route("/account-format/bulk-delete", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def account_format_bulk_delete():
     """
     Массово удалить счета этого вида взноса у ВСЕХ, у кого он сейчас
@@ -1740,7 +1740,7 @@ def account_format_bulk_delete():
 
 
 @bp.route("/account-format/fee-types", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@admin_required
 def account_format_update_fee_types():
     """
     Массовое редактирование видов взноса — прямо в таблице на

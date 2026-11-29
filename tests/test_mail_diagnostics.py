@@ -226,7 +226,7 @@ def test_tls_step_on_plain_port_says_no_ssl():
 
 def _chairman_with_settings(db, client):
     person = make_person(db, full_name="Chairman One")
-    make_user(db, "chair1", "pass1234", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, "chair1", "pass1234", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.add(_settings())
     db.commit()
     login(client, "chair1", "pass1234")
@@ -287,7 +287,7 @@ def test_route_without_js_flashes_result(db, client, monkeypatch):
 
 def test_route_not_configured_streams_message(db, client):
     person = make_person(db, full_name="Chairman One")
-    make_user(db, "chair1", "pass1234", role=RoleEnum.CHAIRMAN, person=person)
+    make_user(db, "chair1", "pass1234", role=RoleEnum.CHAIRMAN, person=person, is_admin=True)
     db.commit()
     login(client, "chair1", "pass1234")
 

@@ -260,7 +260,7 @@ def test_get_client_sandbox_works_without_token(app, db):
 def test_save_api_settings_stores_encrypted_token_and_keeps_on_blank(app, db, client):
     account = BankAccount(bank_name="Модульбанк", checking_account=ACC_NUMBER)
     db.add(account)
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
 
@@ -285,7 +285,7 @@ def test_save_api_settings_stores_encrypted_token_and_keeps_on_blank(app, db, cl
 def test_dropped_providers_not_accepted(app, db, client, provider):
     account = BankAccount(bank_name="ВТБ", checking_account=ACC_NUMBER)
     db.add(account)
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
     resp = client.post(f"/cooperative/bank-accounts/{account.id}/api-settings", data={"api_provider": provider})
@@ -294,7 +294,7 @@ def test_dropped_providers_not_accepted(app, db, client, provider):
 
 def test_bank_accounts_page_renders_modulbank_settings(app, db, client):
     make_account(db)
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
     resp = client.get("/finance/bank-accounts")

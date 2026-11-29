@@ -138,7 +138,7 @@ def test_chatid_command_replies_with_chat_id(app, db, monkeypatch):
 
 def test_chairman_saves_news_chat_id(db, client):
     _settings(db, news_chat_id=None)
-    make_user(db, "tg_chair", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "tg_chair", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "tg_chair", "pass1234")
     client.post("/telegram/settings", data={"bot_username": "coop_bot", "bot_token": "", "news_chat_id": " @coop_news "})
@@ -323,7 +323,7 @@ def test_get_requests_use_proxy(app, db, monkeypatch):
 
 
 def _login_chair(db, client):
-    make_user(db, "tg_chair2", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "tg_chair2", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "tg_chair2", "pass1234")
 
@@ -517,7 +517,7 @@ def test_outbox_page_and_actions(app, db, client, monkeypatch):
     _scripted_posts(monkeypatch, [_rq.ReadTimeout("read timed out")])
     _process(app)
 
-    make_user(db, "tg_chair_q", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "tg_chair_q", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "tg_chair_q", "pass1234")
     page = client.get("/telegram/").get_data(as_text=True)
@@ -639,7 +639,7 @@ def test_scheduled_shown_and_cancellable_on_settings_page(app, db, client, monke
     out = messenger_outbox.enqueue_news(item, "https://coop.example/news/1", silent=True,
                                        send_at=dt.datetime.utcnow() + dt.timedelta(hours=5))
     db.commit()
-    make_user(db, "tg_chair_s", "pass1234", role=RoleEnum.CHAIRMAN)
+    make_user(db, "tg_chair_s", "pass1234", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "tg_chair_s", "pass1234")
     page = client.get("/telegram/").get_data(as_text=True)

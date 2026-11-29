@@ -1798,13 +1798,17 @@ class User(Base):
     role: Mapped[RoleEnum] = mapped_column(Enum(RoleEnum), default=RoleEnum.MEMBER)
     person_id: Mapped[int | None] = mapped_column(ForeignKey("person.id", ondelete="SET NULL"), unique=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Технические разделы, которые председатель доверил этому члену правления
-    # (app/permissions.py: GRANTS, can()) — коды через запятую. Действуют,
-    # только пока роль не ниже правления; председателю не нужны — он может всё.
-    grants: Mapped[str | None] = mapped_column(String(200))
-    # Технические разделы, которые человек сам убрал из своего меню (председатель
-    # передал их ответственному) — доступ остаётся, пропадают только пункты меню
-    # (permissions.shows). Коды через запятую, как grants.
+    # Администратор сайта: технические разделы (permissions.ADMIN_SECTIONS),
+    # мастер настройки и опасные массовые операции — только у него, не у
+    # председателя. Не роль (role выводится из должности в карточке человека,
+    # permissions.sync_user_role), а отметка на учётной записи: админом может
+    # быть кто угодно, в т.ч. служебная запись без карточки. Админов может
+    # быть несколько; последнего снимают только командой на сервере
+    # (scripts/set_admin.py).
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Технические разделы, которые админ сам убрал из своего меню (передал их
+    # другому админу) — доступ остаётся, пропадают только пункты меню
+    # (permissions.shows). Коды через запятую.
     hidden_sections: Mapped[str | None] = mapped_column(String(200))
     # Принудительная смена пароля при следующем входе — выставляется при
     # массовом создании учётных записей (setup_wizard.accounts_create),

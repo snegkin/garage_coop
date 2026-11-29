@@ -111,7 +111,7 @@ def test_settings_modal_shows_webhook_url(app, db, client):
     from tests.conftest import make_user, login
     from app.models import RoleEnum
     make_account(db, token=TOKEN)
-    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair", "pass12345")
     html = client.get("/finance/bank-accounts").get_data(as_text=True)

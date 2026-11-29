@@ -134,6 +134,9 @@
   }
   input.addEventListener("input", applyFilter);
   applyFilter();
+  // Сразу можно набирать строку поиска; на телефоне — нет: фокус открыл бы
+  // клавиатуру на пол-экрана поверх списка.
+  if (window.matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
 })();
 </script>
 

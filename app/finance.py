@@ -255,28 +255,10 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
 @bp.route("/member-accounts")
 @roles_required(RoleEnum.BOARD)
 def member_accounts():
-    accs = (
-        database.db_session.query(MemberAccount)
-        .join(Person)
-        .order_by(Person.full_name, MemberAccount.account_number)
-        .all()
-    )
-    rows = [(a, _balance(a)) for a in accs]
-    # Кнопка «Пеня» (Удалить/Списать) над таблицей — только если есть что
-    # удалять/списывать, см. write_off_all_penalties/delete_all_penalties.
-    has_unpaid_penalty = any(a.fee_type.is_penalty and bal < 0 for a, bal in rows)
-    all_persons = database.db_session.query(Person).order_by(Person.full_name).all()
-    all_garages = sorted(database.db_session.query(Garage).all(), key=garage_sort_key)
-    # per_garage=False (напр. "telecom_disputes") сюда не попадают — у них
-    # ровно один счёт на человека, заводится автоматически (см.
-    # accounting.ensure_personal_member_accounts), эта форма всегда просит
-    # выбрать гараж и для них не подходит.
-    all_fee_types = database.db_session.query(FeeType).filter(FeeType.per_garage.is_(True)).order_by(FeeType.name).all()
-
-    return render_template(
-        "finance/member_accounts.html", rows=rows, has_unpaid_penalty=has_unpaid_penalty,
-        all_persons=all_persons, all_garages=all_garages, all_fee_types=all_fee_types,
-    )
+    """Общего списка лицевых счетов больше нет: счета видны в карточке
+    человека (там же «+ Счёт»), долги — в «Должниках», списание пени по
+    всем счетам — на странице «Пеня». Старые ссылки ведут к «Людям»."""
+    return redirect(url_for("persons.list_persons"))
 
 
 @bp.route("/member-accounts/stats")
@@ -471,7 +453,7 @@ def member_account_detail(account_id):
     account = database.db_session.get(MemberAccount, account_id)
     if account is None:
         flash(_("Лицевой счёт не найден."), "danger")
-        return redirect(url_for("finance.member_accounts"))
+        return redirect(url_for("persons.list_persons"))
     if not can_view_member_account(account):
         abort(403)
 
@@ -1225,25 +1207,25 @@ def delete_person_penalties(person_id):
 @login_required
 def write_off_all_penalties():
     """Как write_off_person_penalties, но без фильтра по человеку — сразу по
-    ВСЕМ пенным счетам кооператива. Кнопка на общем списке лицевых счетов
-    (finance/member_accounts.html)."""
+    ВСЕМ пенным счетам кооператива. Кнопка на странице «Пеня»
+    (finance/penalty.html)."""
     if not is_privileged():
         abort(403)
 
     reason = (request.form.get("reason") or "").strip()
     if not reason:
         flash(_("Укажите причину списания (мировое соглашение, отказ от взыскания и т.п.)."), "danger")
-        return redirect(url_for("finance.member_accounts"))
+        return redirect(url_for("penalty.view"))
 
     accounts = _penalty_accounts_query().all()
     written_off, total = _write_off_penalties_bulk(accounts, reason)
     if written_off == 0:
         flash(_("Непогашенной пени не найдено — списывать нечего."), "warning")
-        return redirect(url_for("finance.member_accounts"))
+        return redirect(url_for("penalty.view"))
 
     database.db_session.commit()
     flash(_("Списана пеня по {n} счетам на сумму {total} ₽.", n=written_off, total=total), "success")
-    return redirect(url_for("finance.member_accounts"))
+    return redirect(url_for("penalty.view"))
 
 
 @bp.route("/member-accounts/delete-penalties", methods=["POST"])
@@ -1255,7 +1237,7 @@ def delete_all_penalties():
     deleted, skipped = _delete_penalties_bulk(accounts)
     if deleted == 0:
         flash(_("Начисленной пени не найдено — удалять нечего."), "warning")
-        return redirect(url_for("finance.member_accounts"))
+        return redirect(url_for("penalty.view"))
 
     audit.record(
         "penalty.delete_all", entity_type="cooperative",
@@ -1266,7 +1248,7 @@ def delete_all_penalties():
     if skipped:
         msg += " " + _("Пропущено (часть зачёта между счетами): {n}.", n=skipped)
     flash(msg, "success")
-    return redirect(url_for("finance.member_accounts"))
+    return redirect(url_for("penalty.view"))
 
 
 @bp.route("/member-accounts/new", methods=["POST"])
@@ -1283,9 +1265,9 @@ def create_member_account():
         # к гаражу (см. FeeType.per_garage), заводится автоматически
         # (accounting.ensure_personal_member_accounts) — эта форма всегда
         # с конкретным гаражом, для таких видов взноса не годится (и не
-        # должна предлагаться в выпадающем списке, см. finance.member_accounts).
+        # должна предлагаться в выпадающем списке, см. persons.detail).
         flash(_("Этот вид взноса не привязан к гаражу — отдельный счёт заводится автоматически."), "danger")
-        return redirect(url_for("finance.member_accounts"))
+        return redirect(url_for("persons.detail", person_id=person_id))
 
     existing = database.db_session.query(MemberAccount).filter_by(
         person_id=person_id, garage_id=garage_id, fee_type_id=fee_type_id, is_archived=False,
@@ -1300,7 +1282,7 @@ def create_member_account():
         fee_type = database.db_session.get(FeeType, fee_type_id)
         if not fee_type.type_code:
             flash(_("У этого вида взноса нет кода счёта — укажите номер счёта вручную."), "danger")
-            return redirect(url_for("finance.member_accounts"))
+            return redirect(url_for("persons.detail", person_id=person_id))
         owner_index = owner_index_for(garage_id, person_id)
         account_number = member_account_number(fee_type.type_code, garage.id, owner_index, fee_type.is_penalty)
 
@@ -1319,7 +1301,7 @@ def create_member_account():
     except Exception:
         database.db_session.rollback()
         flash(_("Такой номер счёта уже используется."), "danger")
-        return redirect(url_for("finance.member_accounts"))
+        return redirect(url_for("persons.detail", person_id=person_id))
     flash(_("Счёт создан."), "success")
     return redirect(url_for("finance.member_account_detail", account_id=account.id))
 
@@ -1340,10 +1322,11 @@ def delete_member_account(account_id):
     # расход остался бы без погашенного им взноса и занимал бы лимит).
     for payment in [p for p in account.payments if p.gift_expense_id is not None]:
         gifts.cancel_dues_gift(payment)
+    person_id = account.person_id
     database.db_session.delete(account)
     database.db_session.commit()
     flash(_("Счёт удалён."), "success")
-    return redirect(url_for("finance.member_accounts"))
+    return redirect(url_for("persons.detail", person_id=person_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1980,7 +1963,7 @@ def mass_charge():
                 f"По итогам массового начисления «{fee_type.name}» за {year} год на ваши счета "
                 f"начислено {fmt2(total_amount)} ₽: {details}.",
                 url=notifications.path_for("finance.member_account_detail", account_id=next(iter(account_ids)))
-                if len(account_ids) == 1 else notifications.path_for("finance.member_accounts"),
+                if len(account_ids) == 1 else notifications.path_for("persons.detail", person_id=person_id),
             )
         results = {
             "fee_type_name": fee_type.name,

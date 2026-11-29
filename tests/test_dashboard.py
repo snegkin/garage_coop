@@ -126,14 +126,14 @@ def test_dashboard_hides_pending_section_when_nothing_pending(app, db, client):
     assert 'card-title">Требует внимания' not in resp.get_data(as_text=True)
 
 
-def test_dashboard_debt_card_links_to_member_accounts(app, db, client):
+def test_dashboard_debt_card_links_to_debtors(app, db, client):
     make_user(db, "board104", "pass12345", role=RoleEnum.BOARD)
     db.commit()
     login(client, "board104", "pass12345")
 
     resp = client.get("/dashboard")
     assert resp.status_code == 200
-    assert 'href="/finance/member-accounts"' in resp.get_data(as_text=True)
+    assert 'href="/legal-docs/debtors"' in resp.get_data(as_text=True)
 
 
 def test_dashboard_balance_card_links_to_bank_accounts(app, db, client):

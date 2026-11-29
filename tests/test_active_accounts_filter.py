@@ -138,7 +138,9 @@ def test_zero_balance_non_core_fee_type_is_marked_noncore(app, db, client):
     assert 'data-zero-noncore="1"' in html
 
 
-def test_finance_member_accounts_has_active_only_checkbox(app, db, client):
+def test_old_member_accounts_page_redirects_to_persons(app, db, client):
+    """Общего списка лицевых счетов нет — старая ссылка ведёт к «Людям»,
+    где ищется и по номеру лицевого счёта."""
     person = make_person(db, full_name="Финансовая Проверка")
     garage = make_garage(db, number="302")
     make_ownership(db, garage, person)
@@ -149,7 +151,8 @@ def test_finance_member_accounts_has_active_only_checkbox(app, db, client):
     login(client, "board_filter3", "pass12345")
 
     resp = client.get("/finance/member-accounts")
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert 'id="memberAccountsActiveOnly"' in html
-    assert 'data-archived="0"' in html
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/persons/")
+    html = client.get("/persons/").get_data(as_text=True)
+    assert "13020" in html
+

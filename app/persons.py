@@ -81,6 +81,8 @@ def list_persons():
         "persons/list.html",
         persons=persons,
         balances=balances,
+        # Поиск в списке и по номеру лицевого счёта (из выписки/квитанции).
+        account_numbers={pid: " ".join(a.account_number for a in accs) for pid, accs in accounts_by_person.items()},
         notify_channels=_notify_channels_by_person(persons),
         pending_by_person=pending_by_person,
         show_pending_only=show_pending_only,
@@ -409,6 +411,12 @@ def detail(person_id):
     from .documents import visible_documents
     return render_template(
         "persons/detail.html", person=person, account=account, member_accounts=member_accounts,
+        # «+ Счёт» — только виды взноса по гаражу: прочие (per_garage=False)
+        # заводятся сами (accounting.ensure_personal_member_accounts).
+        account_fee_types=(
+            database.db_session.query(FeeType).filter(FeeType.per_garage.is_(True)).order_by(FeeType.name).all()
+            if is_board() and ownerships else []
+        ),
         has_unpaid_penalty=has_unpaid_penalty, ownerships=ownerships, contact_links=contact_links,
         electricity_garages=electricity_garages, garage_suggestions=garage_suggestions,
         revision_rows=revision_rows, revertable_revision_id=revertable_revision_id, court_sections=court_sections, today=dt.date.today(),

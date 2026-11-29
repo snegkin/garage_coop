@@ -113,13 +113,13 @@ def test_delete_all_penalties_requires_chairman(app, db, client):
     assert remaining == 2  # не удалено
 
 
-def test_member_accounts_page_shows_penalty_dropdown_only_when_unpaid(app, db, client):
+def test_penalty_page_shows_bulk_penalty_actions_only_when_unpaid(app, db, client):
     accounts = _setup_two_persons_with_penalties(db)
     make_user(db, "chair93", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "chair93", "pass12345")
 
-    resp = client.get("/finance/member-accounts")
+    resp = client.get("/finance/penalty/")
     assert resp.status_code == 200
     assert "writeOffAllPenaltiesModal" in resp.get_data(as_text=True)
 
@@ -131,6 +131,6 @@ def test_member_accounts_page_shows_penalty_dropdown_only_when_unpaid(app, db, c
         reallocate_member_charges(acc)
     db.commit()
 
-    resp = client.get("/finance/member-accounts")
+    resp = client.get("/finance/penalty/")
     assert resp.status_code == 200
     assert "writeOffAllPenaltiesModal" not in resp.get_data(as_text=True)

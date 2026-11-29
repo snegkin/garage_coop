@@ -165,9 +165,12 @@
   </div>
 </div>
 
-{% if is_board() and (member_accounts or electricity_garages) %}
-<div class="d-flex justify-content-between align-items-center mt-4">
-  <h5 class="mb-0">{{ _("Лицевые счета") }}</h5>
+{% if is_board() and (member_accounts or electricity_garages or ownerships) %}
+<div class="d-flex justify-content-between align-items-center gap-2 mt-4">
+  <h5 class="mb-0 me-auto">{{ _("Лицевые счета") }}</h5>
+  {% if account_fee_types %}
+  <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#createMemberAccountModal" title="{{ _('Добавить лицевой счёт') }}">+ {{ _("Счёт") }}</button>
+  {% endif %}
   {% if is_privileged() and has_unpaid_penalty %}
   <div class="btn-group">
     <button class="btn btn-sm btn-outline-danger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -231,6 +234,43 @@
 {% for acc in member_accounts %}
 {% include "finance/_quick_transaction_modals.html" %}
 {% endfor %}
+{% if account_fee_types %}
+<div class="modal fade" id="createMemberAccountModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('finance.create_member_account') }}">
+        <input type="hidden" name="person_id" value="{{ person.id }}">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Новый лицевой счёт") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label">{{ _("Гараж") }}</label>
+            <select class="form-select" name="garage_id" required>
+              {% for o in ownerships %}<option value="{{ o.garage.id }}">№{{ o.garage.number }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">{{ _("Вид взноса") }}</label>
+            <select class="form-select" name="fee_type_id" required>
+              {% for ft in account_fee_types %}<option value="{{ ft.id }}">{{ ft.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">{{ _("Номер счёта") }}</label>
+            <input class="form-control" name="account_number" placeholder="{{ _('оставьте пустым — сформируется автоматически') }}">
+          </div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Создать") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% if is_privileged() and has_unpaid_penalty %}
 <div class="modal fade" id="writeOffAllPenaltiesModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">

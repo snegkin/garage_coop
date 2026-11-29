@@ -3,7 +3,7 @@
 человека, не привязанный к гаражу (см. accounting.ensure_personal_member_accounts):
 - заводится автоматически при появлении человека собственником гаража
   (garages.add_owner), один на человека сразу за все его гаражи;
-- страницы со списком лицевых счетов (finance.member_accounts,
+- страницы с лицевыми счетами (карточка человека,
   persons.detail, cabinet.garages) не падают на account.garage is None;
 - legal_docs.state_duty_charge вручную начисляет госпошлину на этот счёт.
 """
@@ -51,26 +51,6 @@ def test_add_owner_does_not_duplicate_existing_personal_account(app, db, client)
 
     accounts = db.query(MemberAccount).filter_by(person_id=person.id, fee_type_id=fee_type.id).all()
     assert len(accounts) == 1
-
-
-def test_member_accounts_list_renders_personal_account(app, db, client):
-    """finance/member_accounts.html не падает на account.garage is None."""
-    person = make_person(db, full_name="Связной Сидор Сидорович")
-    garage = make_garage(db, number="204")
-    make_ownership(db, garage, person)
-    make_user(db, "board_t3", "pass12345", role=RoleEnum.BOARD)
-    db.commit()
-    login(client, "board_t3", "pass12345")
-
-    fee_type = _telecom_fee_type(db)
-    from app import database
-    from app.accounting import ensure_personal_member_accounts
-    ensure_personal_member_accounts(person.id)
-    database.db_session.commit()
-
-    resp = client.get("/finance/member-accounts")
-    assert resp.status_code == 200
-    assert "Телекоммуникационные услуги и споры".encode() in resp.data
 
 
 def test_persons_detail_renders_personal_account(app, db, client):

@@ -523,11 +523,24 @@ def view():
         for a in database.db_session.query(PenaltyAmnesty).order_by(PenaltyAmnesty.year.desc()).all()
     ]
 
+    # Непогашенная пеня по всем счетам кооператива — карточка со «Списать»/
+    # «Удалить» (finance.write_off_all_penalties/delete_all_penalties);
+    # нечего гасить — карточки нет.
+    from .accounting import balance
+    unpaid = [
+        -bal for bal in (
+            balance(a) for a in database.db_session.query(MemberAccount)
+            .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
+            .filter(FeeType.is_penalty.is_(True)).all()
+        ) if bal < 0
+    ]
+
     return render_template(
         "finance/penalty.html",
         coop=coop, due_date_this_year=due_date_this_year, rates=rates,
         today=dt.date.today(), suggested_from_date=suggested_from_date,
         amnesties=amnesties, can_manage_amnesty=is_privileged(),
+        unpaid_penalty_total=sum(unpaid, Decimal("0")), unpaid_penalty_accounts=len(unpaid),
     )
 
 

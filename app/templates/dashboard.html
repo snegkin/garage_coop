@@ -31,7 +31,7 @@
   </div>
   {% endif %}
   <div class="col-md-3">
-    <a class="text-decoration-none" href="{{ url_for('finance.member_accounts') }}">
+    <a class="text-decoration-none" href="{{ url_for('legal_docs.debtors') }}">
       <div class="card h-100"><div class="card-body">
         <div class="text-muted">{{ _("Долги перед кооперативом") }}</div>
         <div class="fs-2 {{ 'text-danger' if stats.total_debt < 0 else '' }}">{{ fmt2(-stats.total_debt) }} ₽</div>

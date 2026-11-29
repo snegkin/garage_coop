@@ -47,7 +47,7 @@
 ], active=group, base_url=(url_for('persons.list_persons') if show_archived or show_pending_only else "")) }}
 
 <div class="mb-3">
-  <input class="form-control" id="personFilterInput" placeholder="{{ _('Поиск по ФИО, телефону, email...') }}">
+  <input class="form-control" id="personFilterInput" placeholder="{{ _('Поиск по ФИО, телефону, email, лицевому счёту...') }}">
 </div>
 
 {% if pending_by_person or persons|selectattr("comment")|list %}
@@ -76,7 +76,7 @@
     {% if p.id in pending_by_person %}{% set _x = row_classes.append("table-warning") %}{% endif %}
     <tr onclick="window.location='{{ url_for('persons.detail', person_id=p.id) }}'" style="cursor:pointer"
         data-groups="{{ (person_groups.get(p.id) or [])|join(' ') }}"
-        data-filter-text="{{ (p.full_name ~ ' ' ~ p.phones|map(attribute='number')|join(' ') ~ ' ' ~ (p.email or '') ~ ' ' ~ (balances[p.id]|string))|lower }}"
+        data-filter-text="{{ (p.full_name ~ ' ' ~ p.phones|map(attribute='number')|join(' ') ~ ' ' ~ (p.email or '') ~ ' ' ~ (balances[p.id]|string) ~ ' ' ~ account_numbers.get(p.id, ''))|lower }}"
         class="{{ row_classes|join(' ') }}">
       <td>
         {{ p.full_name }}

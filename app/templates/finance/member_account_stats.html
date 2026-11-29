@@ -3,7 +3,6 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3>{{ _("Статистика взносов") }}</h3>
-  <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('finance.member_accounts') }}">{{ _("Счета членов кооператива") }}</a>
 </div>
 
 {% if not account_stats.by_type and not collection_years %}

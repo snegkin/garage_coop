@@ -2858,7 +2858,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # search placeholders
         "Поиск по ФИО, гаражу или счёту...": "Search by name, garage, or account...",
-        "Поиск по ФИО, телефону, email...": "Search by name, phone, email...",
+        "Поиск по ФИО, телефону, email, лицевому счёту...": "Search by name, phone, email, account...",
+        "Непогашенная пеня": "Unpaid penalties",
+        "счетов: {n}": "accounts: {n}",
+        "По всем счетам": "All accounts",
+        "Добавить лицевой счёт": "Add account",
         "Поиск по логину, ФИО, роли...": "Search by username, name, role...",
         "Поиск по названию, ИНН, комментарию...": "Search by name, tax ID, comment...",
 

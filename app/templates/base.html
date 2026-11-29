@@ -208,15 +208,18 @@
             <li><h6 class="dropdown-header">{{ _("Финансы") }}</h6></li>
             <li><a class="dropdown-item" href="{{ url_for('finance.bank_accounts') }}">{{ _("Расчётные счета") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('penalty.view') }}">{{ _("Пеня") }}</a></li>
+            {% if is_chairman() %}
+            <li><a class="dropdown-item" href="{{ url_for('finance.mass_charge') }}">{{ _("Массовое начисление") }}</a></li>
+            {% endif %}
             {% if is_privileged() %}
-            <li><a class="dropdown-item" href="{{ url_for('finance.member_accounts') }}">{{ _("Счета членов кооператива") }}</a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><h6 class="dropdown-header">{{ _("Отчёты") }}</h6></li>
             <li><a class="dropdown-item" href="{{ url_for('finance.member_account_stats') }}">{{ _("Статистика взносов") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('finance.dues_by_garage') }}">{{ _("Оплата взносов по гаражам") }}</a></li>
-            {% endif %}
             {% if is_chairman() %}
             <li><a class="dropdown-item" href="{{ url_for('year_report.view') }}">{{ _("Финансы за год") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('year_report.categories_view') }}">{{ _("Статьи доходов и расходов") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('finance.mass_charge') }}">{{ _("Массовое начисление") }}</a></li>
+            {% endif %}
             {% endif %}
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Делопроизводство") }}</h6></li>
@@ -237,6 +240,7 @@
             {% if shows("messengers") %}<li><a class="dropdown-item" href="{{ url_for('sms_settings.view') }}">{{ _("СМС и мессенджеры") }}</a></li>{% endif %}{# убранные из своего меню разделы (permissions.shows) — не показываются #}
             {% if shows("mail_login") %}<li><a class="dropdown-item" href="{{ url_for('external_login.settings_page') }}">{{ _("Вход через Яндекс и VK") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('setup_wizard.index') }}">{{ _("Мастер первоначальной настройки") }}</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('finance.account_format') }}">{{ _("Формат лицевых счетов") }}</a></li>
             {% if shows("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
             {% endif %}
           </ul>

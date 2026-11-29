@@ -33,7 +33,7 @@
             {% for row in amnesties %}
             <tr>
               <td>{{ row.amnesty.year }}</td>
-              <td>{% if row.start %}{{ fmt_date(row.start) }}{% else %}?{% endif %} — {{ fmt_date(row.amnesty.end_date) }}</td>
+              <td class="text-nowrap">{% if row.start %}{{ fmt_date(row.start) }}{% else %}?{% endif %} — {{ fmt_date(row.amnesty.end_date) }}</td>
               <td>{{ row.amnesty.comment or "" }}</td>
               {% if can_manage_amnesty %}
               <td>

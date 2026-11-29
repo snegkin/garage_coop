@@ -122,7 +122,7 @@
     <tbody>
       {% for p in entry.periods %}
       <tr>
-        <td>{{ fmt_date(p.start) }} — {{ fmt_date(p.end) }}</td>
+        <td class="text-nowrap">{{ fmt_date(p.start) }} — {{ fmt_date(p.end) }}</td>
         <td class="num">{{ p.days }}</td>
         <td class="num">{{ fmt2(p.unpaid) }}</td>
         <td class="num">{{ fmt2(p.rate) }}</td>

@@ -350,7 +350,7 @@
   <tbody>
     {% for a in acts %}
     <tr data-filter-text="{{ ((a.our_balance|string if a.our_balance is not none else '') ~ ' ' ~ (a.counterparty_balance|string if a.counterparty_balance is not none else '') ~ ' ' ~ (a.comment or ''))|lower }}">
-      <td data-sort-value="{{ a.period_end.isoformat() }}">{{ fmt_date(a.period_start) }} — {{ fmt_date(a.period_end) }}</td>
+      <td class="text-nowrap" data-sort-value="{{ a.period_end.isoformat() }}">{{ fmt_date(a.period_start) }} — {{ fmt_date(a.period_end) }}</td>
       <td>
         {{ (fmt2(a.our_balance) ~ " ₽") if a.our_balance is not none else "—" }}
         {% set ledger = act_ledger_balance[a.id] %}

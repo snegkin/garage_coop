@@ -37,7 +37,9 @@ from .uploads import WIKI_ATTACHMENT_ALLOWED_EXT, save_upload
 
 bp = Blueprint("garage_map", __name__, url_prefix="/garages/map")
 
-SHAPE_KINDS = ("garage", "road", "building", "area", "cable")  # cable — линия электропитания (ломаная)
+SHAPE_KINDS = ("garage", "road", "building", "area", "cable", "utility")
+# cable — линия электропитания (ломаная), utility — подземная сеть (кабель 6 кВ, трубы; ломаная с подписью)
+LINE_KINDS = ("cable", "utility")
 # switch — рубильник; сетевой коммутатор — netswitch
 OBJECT_KINDS = ("panel", "lamp", "meter", "switch", "wifi", "netswitch", "dvr", "camera", "mark")
 METER_KINDS = ("panel", "meter", "switch")  # у них бывает привязка к счётчику в учёте
@@ -526,7 +528,7 @@ def save():
         if not isinstance(item, dict):
             return jsonify(ok=False, error=_("Неверные данные схемы.")), 400
         kind = item.get("kind") if item.get("kind") in SHAPE_KINDS else "garage"
-        points = _clean_points(item.get("points"), min_points=2 if kind == "cable" else 3)
+        points = _clean_points(item.get("points"), min_points=2 if kind in LINE_KINDS else 3)
         if points is None:
             return jsonify(ok=False, error=_("У фигуры неверный контур.")), 400
         phases = _clean_phases(item.get("phases")) if kind == "cable" else None

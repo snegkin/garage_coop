@@ -3177,6 +3177,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "К моим гаражам": "Back to my garages",
         "Собственник, доля": "Owner, share",
         "Лицо для связи": "Contact person",
+        # схема территории: подземные сети
+        "Подземная сеть (кабель, труба)": "Underground line (cable, pipe)",
+        "Подземные сети": "Underground lines",
+        "Подземная сеть": "Underground line",
         # схема территории: фаза через фотореле
         "Через фотореле": "Via photo relay",
         "через фотореле": "via photo relay",

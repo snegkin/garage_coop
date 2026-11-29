@@ -50,6 +50,8 @@
   #gmSvg .gm-cable-B { stroke: #2e9e44; }
   #gmSvg .gm-cable-C { stroke: #d93025; }
   #gmSvg .gm-cable-relay { stroke-dasharray: 7 5; }
+  #gmSvg .gm-utility { fill: none; stroke: #9c5a1c; stroke-width: 2.5; stroke-dasharray: 12 4 2 4; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  #gmSvg .gm-utility-label { fill: #9c5a1c; font-family: var(--bs-body-font-family); font-style: italic; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--bs-body-bg); stroke-width: 3px; }
   #gmSvg .gm-cable-none { stroke: var(--bs-secondary-color); stroke-dasharray: 6 4; }
   #gmSvg .gm-cable-hit { fill: none; stroke: transparent; stroke-width: 14; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
   #gmSvg .gm-cable-hit.gm-selected { stroke: var(--bs-primary); stroke-opacity: .25; }
@@ -158,6 +160,7 @@
             <option value="building">{{ _("Здание") }}</option>
             <option value="area">{{ _("Граница участка") }}</option>
             <option value="cable">{{ _("Линия электропитания") }}</option>
+            <option value="utility">{{ _("Подземная сеть (кабель, труба)") }}</option>
           </select>
         </div>
         <div class="mb-2 d-none" id="gmFPhasesRow">
@@ -319,7 +322,7 @@
     confirmDeletePhoto: {{ _("Удалить это фото?")|tojson }}, confirmDeleteFile: {{ _("Удалить этот файл?")|tojson }},
     saveFirst: {{ _("Фото и бэкапы можно добавить после сохранения схемы.")|tojson }},
     offline: {{ _("не в сети")|tojson }}, online: {{ _("в сети")|tojson }}, netSummary: {{ _("в сети {up} из {total}")|tojson }},
-    phase: {{ _("Фаза")|tojson }}, viaRelay: {{ _("через фотореле")|tojson }}, threePhase: {{ _("Три фазы")|tojson }}, noPhase: {{ _("Линия, фазы не указаны")|tojson }},
+    utility: {{ _("Подземная сеть")|tojson }}, phase: {{ _("Фаза")|tojson }}, viaRelay: {{ _("через фотореле")|tojson }}, threePhase: {{ _("Три фазы")|tojson }}, noPhase: {{ _("Линия, фазы не указаны")|tojson }},
     noUplink: {{ _("— никуда / вне схемы —")|tojson }}, noWiki: {{ _("— нет —")|tojson }},
     noMeter: {{ _("— не привязан —")|tojson }}, masterMeter: {{ _("Главный счётчик кооператива")|tojson }},
     controlGroup: {{ _("Контрольные счётчики")|tojson }}, photoError: {{ _("Не удалось загрузить фото.")|tojson }},
@@ -362,13 +365,15 @@
   var LAYER_LIST = [
     ["garages", {{ _("Боксы")|tojson }}], ["labels", {{ _("Номера боксов")|tojson }}],
     ["roads", {{ _("Проезды, здания, границы")|tojson }}], ["cables", {{ _("Линии и фазы")|tojson }}],
+    ["underground", {{ _("Подземные сети")|tojson }}],
     ["power", {{ _("Электрика: щиты, счётчики, рубильники")|tojson }}], ["lamps", {{ _("Фонари")|tojson }}],
     ["network", {{ _("Сеть: Wi-Fi, коммутаторы")|tojson }}], ["video", {{ _("Видеонаблюдение")|tojson }}],
     ["links", {{ _("Связи сети")|tojson }}], ["marks", {{ _("Отметки")|tojson }}]
   ];
   var OBJ_LAYER = { panel: "power", meter: "power", "switch": "power", lamp: "lamps", wifi: "network", netswitch: "network",
     dvr: "video", camera: "video", mark: "marks" };
-  var SHAPE_LAYER = { garage: "garages", road: "roads", building: "roads", area: "roads", cable: "cables" };
+  var SHAPE_LAYER = { garage: "garages", road: "roads", building: "roads", area: "roads", cable: "cables", utility: "underground" };
+  function isLine(kind) { return kind === "cable" || kind === "utility"; }  // незамкнутая ломаная
   var layers = {};
   LAYER_LIST.forEach(function (l) { layers[l[0]] = true; });
   try {
@@ -489,7 +494,7 @@
       var img = el("image", { href: BG, x: 0, y: 0, width: W, height: H, preserveAspectRatio: "none" }, g);
       if (rotated) img.setAttribute("transform", "translate(0 " + W + ") rotate(-90)");
     }
-    var order = { area: 0, road: 1, building: 2, garage: 3, cable: 4 };
+    var order = { area: 0, road: 1, building: 2, garage: 3, utility: 4, cable: 5 };
     var phaseGap = 3.5 * frame[2] / (parseFloat(svg.getAttribute("width")) || frame[2]);  // ~3,5 px на экране при любом масштабе
     var sorted = shapes.slice().sort(function (a, b) { return order[a.kind] - order[b.kind]; });
     var labels = [];
@@ -502,6 +507,10 @@
       if (!layerOn(SHAPE_LAYER[shape.kind]) && !isSel(shape)) return;
       if (shape.kind === "cable") {
         drawCable(shape, pts, phaseGap);
+        return;
+      }
+      if (shape.kind === "utility") {
+        drawUtility(shape, pts);
         return;
       }
       var cls = "gm-shape gm-" + shape.kind;
@@ -519,6 +528,27 @@
       var text = labelOf(shape);
       if (text && layerOn("labels")) labels.push([shape, pts, text]);
     });
+    // Подземная сеть: штрихпунктир, подпись вдоль самого длинного отрезка; поверх — широкая прозрачная для клика.
+    function drawUtility(shape, pts) {
+      var line = pts.map(function (p) { return p.join(","); }).join(" ");
+      el("polyline", { points: line, "class": "gm-utility" }, svg);
+      var hit = el("polyline", { points: line, "class": "gm-cable-hit" + (isSel(shape) ? " gm-selected" : "") }, svg);
+      hit.__shape = shape;
+      shape.__el = hit;
+      el("title", {}, hit).textContent = T.utility + (shape.label ? ": " + shape.label : "");
+      if (!shape.label) return;
+      var best = 0, a = pts[0], b = pts[1];
+      for (var i = 0; i < pts.length - 1; i++) {
+        var d = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+        if (d > best) { best = d; a = pts[i]; b = pts[i + 1]; }
+      }
+      var ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+      if (ang > 90) ang -= 180; else if (ang < -90) ang += 180;  // текст не вверх ногами
+      var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, size = Math.max(common * 0.8, 8);
+      var t = el("text", { x: mx, y: my - size * 0.45, "font-size": size.toFixed(1), "class": "gm-utility-label",
+        transform: "rotate(" + ang.toFixed(1) + " " + mx + " " + my + ")" }, svg);
+      t.textContent = shape.label;
+    }
     // Линия электропитания: по цветной линии на каждую фазу, параллельно; поверх — широкая прозрачная для клика.
     function drawCable(shape, pts, gap) {
       // строчная буква — фаза через фотореле: тем же цветом, пунктиром
@@ -867,7 +897,7 @@
       var p = s.points;
       p.forEach(function (q, i) {
         verts.push(q);
-        if (s.kind !== "cable" || i < p.length - 1) edges.push([q, p[(i + 1) % p.length]]);  // линия не замкнута
+        if (!isLine(s.kind) || i < p.length - 1) edges.push([q, p[(i + 1) % p.length]]);  // линия не замкнута
       });
     });
     return { verts: verts, edges: edges };
@@ -1128,6 +1158,10 @@
     if (!selected) return;
     selected.kind = this.value;
     if (selected.kind !== "garage") selected.garage_id = null;
+    if (!isLine(selected.kind) && selected.points.length < 3) {  // из линии в контур — нужен третий угол
+      var p0 = selected.points[0], p1 = selected.points[1];
+      selected.points.push([p1[0] + (p1[1] - p0[1]) * 0.2, p1[1] - (p1[0] - p0[0]) * 0.2]);
+    }
     document.getElementById("gmFGarageRow").classList.toggle("d-none", selected.kind !== "garage");
     document.getElementById("gmFPhasesRow").classList.toggle("d-none", selected.kind !== "cable");
     document.getElementById("gmFGate").classList.toggle("d-none", selected.kind !== "garage");
@@ -1365,7 +1399,7 @@
   document.getElementById("gmFAddVertex").addEventListener("click", function () {
     if (!selected) return;
     checkpoint();
-    var p = selected.points, i = selVertex, open = selected.kind === "cable";
+    var p = selected.points, i = selVertex, open = isLine(selected.kind);
     if (i === null || i === undefined) {  // без выбранного угла — середина самой длинной стороны
       var best = -1;
       p.forEach(function (q, k) {
@@ -1387,7 +1421,7 @@
     markDirty(); render();
   });
   document.getElementById("gmFDelVertex").addEventListener("click", function () {
-    if (!selected || selVertex === null || selected.points.length <= (selected.kind === "cable" ? 2 : 3)) return;
+    if (!selected || selVertex === null || selected.points.length <= (isLine(selected.kind) ? 2 : 3)) return;
     checkpoint();
     selected.points.splice(selVertex, 1);
     selVertex = null;

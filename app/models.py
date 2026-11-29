@@ -2356,7 +2356,7 @@ class GarageMapShape(Base):
     __tablename__ = "garage_map_shape"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20), default="garage")  # garage / road / building / area / cable
+    kind: Mapped[str] = mapped_column(String(20), default="garage")  # garage / road / building / area / cable / utility
     garage_id: Mapped[int | None] = mapped_column(
         ForeignKey("garage.id", ondelete="SET NULL"), unique=True, index=True,
     )

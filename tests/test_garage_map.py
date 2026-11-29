@@ -317,6 +317,11 @@ def test_save_power_cables_with_phases(db, client):
     three, one, road, mixed = db.query(GarageMapShape).order_by(GarageMapShape.sort_order).all()
     assert three.phases == "ABC" and three.label == "ряд 34–63" and three.point_list() == line
     assert one.phases == "b" and road.phases is None and mixed.phases == "ac"
+    # подземная сеть — тоже ломаная из двух и более точек, с подписью, без фаз
+    resp = _save(client, [{"kind": "utility", "label": "КЛ 6 кВ", "phases": "ABC", "points": [[0, 0], [5, 5]]}])
+    assert resp.get_json() == {"ok": True}
+    [utility] = db.query(GarageMapShape).all()
+    assert utility.kind == "utility" and utility.label == "КЛ 6 кВ" and utility.phases is None
     # у контура (не линии) двух точек мало
     assert _save(client, [{"kind": "garage", "points": [[0, 0], [5, 5]]}]).status_code == 400
 

@@ -424,3 +424,63 @@ def test_archive_button_hidden_for_already_archived_owner(app, db, client):
     body = resp.get_data(as_text=True)
     assert owner.full_name in body
     assert f'action="/persons/{owner.id}/archive"' not in body
+
+
+# ---------------------------------------------------------------------------
+# Доступ к сайту при архивации
+# ---------------------------------------------------------------------------
+
+def test_archiving_disables_account_and_kills_open_session(app, db, client):
+    from app.models import User
+    person = make_person(db, full_name="Выбывший Пользователь")
+    user_id = make_user(db, "gone1", "pass12345", role=RoleEnum.MEMBER, person=person).id
+    make_user(db, "chair_acc", "pass12345", role=RoleEnum.CHAIRMAN)
+    db.commit()
+
+    member_client = app.test_client()
+    login(member_client, "gone1", "pass12345")
+    with member_client.session_transaction() as sess:
+        assert sess.get("user_id") == user_id
+
+    login(client, "chair_acc", "pass12345")
+    client.post(f"/persons/{person.id}/archive", data={"reason": "продал гараж"})
+
+    db.expire_all()
+    user = database.db_session.query(User).filter_by(username="gone1").one()
+    assert user.is_active is False
+
+    # открытая сессия больше не действует, повторный вход — тоже
+    member_client.get("/")
+    with member_client.session_transaction() as sess:
+        assert "user_id" not in sess
+    login(member_client, "gone1", "pass12345")
+    with member_client.session_transaction() as sess:
+        assert "user_id" not in sess
+
+    # возврат из архива доступ сам не включает
+    client.post(f"/persons/{person.id}/unarchive")
+    db.expire_all()
+    assert database.db_session.query(User).filter_by(username="gone1").one().is_active is False
+
+
+def test_cannot_archive_yourself(app, db, client):
+    person = make_person(db, full_name="Сам Себя")
+    make_user(db, "self_board", "pass12345", role=RoleEnum.BOARD, person=person)
+    db.commit()
+    login(client, "self_board", "pass12345")
+
+    client.post(f"/persons/{person.id}/archive", data={"reason": "выбыл"})
+    db.expire_all()
+    assert database.db_session.get(Person, person.id).is_archived is False
+
+
+def test_board_cannot_archive_chairman(app, db, client):
+    chair = make_person(db, full_name="Председатель Архивный", is_chairman=True)
+    make_user(db, "chair_x", "pass12345", role=RoleEnum.CHAIRMAN, person=chair)
+    make_user(db, "board_x", "pass12345", role=RoleEnum.BOARD)
+    db.commit()
+    login(client, "board_x", "pass12345")
+
+    client.post(f"/persons/{chair.id}/archive", data={"reason": "выбыл"})
+    db.expire_all()
+    assert database.db_session.get(Person, chair.id).is_archived is False

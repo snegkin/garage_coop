@@ -50,7 +50,7 @@ from .auth import (
 from .bank_api import crypto
 from .i18n import translate as _
 from .login_generation import generate_unique_login
-from .models import ExternalIdentity, ExternalLoginSettings, Phone, RoleEnum, User
+from .models import ExternalIdentity, ExternalLoginSettings, Person, Phone, RoleEnum, User
 from .rate_limit import limiter
 
 bp = Blueprint("external_login", __name__, url_prefix="/auth/external")
@@ -252,7 +252,8 @@ def _persons_by_phone_digits(digits: str) -> set[int]:
     «номер в нескольких карточках» (auth._person_by_phone_digits в обоих
     случаях отдаёт None)."""
     return {
-        p.person_id for p in database.db_session.query(Phone)
+        p.person_id for p in database.db_session.query(Phone).join(Person, Phone.person_id == Person.id)
+        .filter(Person.is_archived.is_(False))
         if _normalize_phone_digits(p.number) == digits
     }
 

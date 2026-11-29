@@ -92,6 +92,7 @@ def _person_by_phone_digits(digits: str) -> "Person | None":
     candidates = (
         database.db_session.query(Phone)
         .join(Person, Phone.person_id == Person.id)
+        .filter(Person.is_archived.is_(False))  # архив — без доступа, и номер не делает вход неоднозначным
         .all()
     )
     matched_person_ids = {p.person_id for p in candidates if _normalize_phone_digits(p.number) == digits}
@@ -107,7 +108,7 @@ def _person_by_email(email_lower: str) -> "Person | None":
     не угадываем."""
     matches = (
         database.db_session.query(Person)
-        .filter(func.lower(Person.email) == email_lower)
+        .filter(func.lower(Person.email) == email_lower, Person.is_archived.is_(False))
         .all()
     )
     if len(matches) != 1:
@@ -151,6 +152,11 @@ def load_logged_in_user():
     """Вызывается перед каждым запросом (см. app/__init__.py) — кладёт текущего пользователя в g.user."""
     user_id = session.get("user_id")
     g.user = database.db_session.get(User, user_id) if user_id else None
+    if g.user is not None and not g.user.is_active:
+        # Доступ отключили (вручную или архивацией человека) — уже открытая
+        # сессия тоже перестаёт действовать, а не живёт до выхода.
+        session.pop("user_id", None)
+        g.user = None
 
 
 def login_required(view):

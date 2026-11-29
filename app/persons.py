@@ -614,6 +614,10 @@ def archive_person(person_id):
     Если он был ЕДИНСТВЕННЫМ собственником — гараж и его лицевые счета не
     трогаются вовсе (см. docstring _remove_owner_and_redistribute) —
     остаются как есть до появления нового собственника.
+    Учётная запись человека (если есть) отключается — вход на сайт и уже
+    открытые сессии перестают работать (auth.load_logged_in_user). Себя и
+    (не-председателю) председателя/бухгалтера в архив не отправить — те же
+    правила, что у отключения доступа (_account_forbidden).
     """
     from .garages import _remove_owner_and_redistribute  # локальный импорт: избегаем цикла persons<->garages
 
@@ -629,6 +633,14 @@ def archive_person(person_id):
         flash(_("Этот человек уже в архиве."), "warning")
         return redirect(redirect_url)
 
+    user = database.db_session.query(User).filter_by(person_id=person.id).first()
+    if user is not None:
+        problem = (_("Себя в архив отправить нельзя.") if user.id == g.user.id
+                   else _account_forbidden(user, person))
+        if problem:
+            flash(problem, "danger")
+            return redirect(redirect_url)
+
     reason = (request.form.get("reason") or "").strip() or None
 
     ownerships = database.db_session.query(GarageOwnership).filter_by(person_id=person.id).all()
@@ -639,9 +651,13 @@ def archive_person(person_id):
     person.archived_at = dt.datetime.utcnow()
     person.archived_reason = reason
     person.archived_by_user_id = g.user.id
+    access_note = ""
+    if user is not None and user.is_active:
+        user.is_active = False
+        access_note = f", доступ учётной записи «{user.username}» отключён"
     audit.record(
         "person.archive", entity_type="person", entity_id=person.id,
-        summary=f"Человек «{person.short_name}» отправлен в архив" + (f": {reason}" if reason else ""),
+        summary=f"Человек «{person.short_name}» отправлен в архив" + (f": {reason}" if reason else "") + access_note,
     )
     database.db_session.commit()
     flash(_("Человек отправлен в архив."), "success")
@@ -653,7 +669,8 @@ def archive_person(person_id):
 def unarchive_person(person_id):
     """
     Возврат из архива — только снимает пометку, НЕ восстанавливает
-    собственников гаражей автоматически (решить, с какой долей и на каких
+    доступ к сайту (отключённый при архивации — включается кнопкой на
+    карточке) и собственников гаражей автоматически (решить, с какой долей и на каких
     условиях — дело председателя, автоматика тут гадать не должна;
     добавить обратно можно обычной формой «Добавить собственника» на
     странице гаража).

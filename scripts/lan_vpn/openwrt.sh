@@ -4,7 +4,7 @@
 #   sh openwrt.sh <ключ сервера> <IP или домен сервера> [адрес в туннеле, по умолчанию 10.77.0.2]
 # Адрес в туннеле у каждого роутера свой (10.77.0.2, .3, …) — тот же, что
 # в lan_vpn_peers (deployment/ansible) или в server.sh peer.
-# Ничего существующего не меняет: добавляет интерфейс wgcoop, зону vpn с
+# Ничего существующего не меняет: добавляет интерфейс wgcoop, зону coop_site с
 # доступом в lan и подмену адреса (устройства видят запросы сервера как от
 # роутера — так ответ дойдёт даже у камер со странным шлюзом).
 # Копии настроек: /etc/config/{network,firewall}.bak-<дата>.
@@ -36,16 +36,16 @@ if ! uci -q get network.wgcoop >/dev/null; then
     uci commit network
 
     z=$(uci add firewall zone)
-    uci set firewall.$z.name=vpn
+    uci set firewall.$z.name=coop_site
     uci set firewall.$z.input=ACCEPT
     uci set firewall.$z.output=ACCEPT
     uci set firewall.$z.forward=REJECT
     uci add_list firewall.$z.network=wgcoop
     f=$(uci add firewall forwarding)
-    uci set firewall.$f.src=vpn
+    uci set firewall.$f.src=coop_site
     uci set firewall.$f.dest=lan
     n=$(uci add firewall nat)
-    uci set firewall.$n.name=VPN-to-LAN
+    uci set firewall.$n.name=CoopSite-to-LAN
     uci set firewall.$n.src=lan
     uci set firewall.$n.src_ip=10.77.0.0/24
     uci set firewall.$n.target=MASQUERADE

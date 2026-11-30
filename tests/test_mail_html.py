@@ -105,6 +105,14 @@ def test_plain_text_only_message_is_escaped_and_wrapped():
     assert had_blocked is False
 
 
+def test_plain_text_only_message_keeps_line_breaks():
+    """Регресс: <pre> вырезался bleach (не было в whitelist) — text/plain-письмо
+    с цитатами «> » показывалось одним сплошным абзацем."""
+    html, _ = render_email_body(_detail(body_html=None, body_text="Строка 1\n> цитата\n> ещё"), allow_remote_images=False)
+    assert "<pre" in html and "pre-wrap" in html
+    assert "Строка 1\n&gt; цитата\n&gt; ещё" in html
+
+
 def test_srcdoc_output_is_plain_str_not_markup():
     """Регресс: если html_для_srcdoc окажется Markup, Jinja перестанет его
     экранировать при вставке в атрибут srcdoc="{{ ... }}" — письмо с

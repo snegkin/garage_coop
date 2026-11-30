@@ -54,7 +54,7 @@ from .mail_client import MessageDetail
 
 ALLOWED_MAIL_TAGS = [
     "p", "br", "div", "span", "a", "b", "i", "u", "strong", "em",
-    "ul", "ol", "li", "blockquote", "hr",
+    "ul", "ol", "li", "blockquote", "hr", "pre",
     "h1", "h2", "h3", "h4", "h5", "h6",
     "table", "thead", "tbody", "tr", "td", "th", "img",
 ]
@@ -171,7 +171,14 @@ def sanitize_email_body(detail: MessageDetail, allow_remote_images: bool) -> tup
         raw_html = _substitute_cid_images(raw_html, detail.inline_images)
         raw_html = _strip_head_and_rawtext_blocks(raw_html)
     else:
-        raw_html = f"<pre>{html_module.escape(detail.body_text or '')}</pre>"
+        # pre-wrap: переносы строк письма сохраняются, а длинные строки
+        # (абзац одной строкой — обычное дело) переносятся по ширине окна.
+        # Без "pre" в ALLOWED_MAIL_TAGS bleach вырезал тег, и text/plain-письмо
+        # схлопывалось в один абзац.
+        raw_html = (
+            '<pre style="white-space: pre-wrap; font-family: inherit;">'
+            f"{html_module.escape(detail.body_text or '')}</pre>"
+        )
         had_blocked = False
 
     # http/https разрешены всегда (для обычных ссылок <a href> — см.

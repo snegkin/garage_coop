@@ -71,9 +71,16 @@
   </thead>
   <tbody>
     {% for entry in entries %}
-    <tr id="registry-entry-{{ entry.id }}" data-year="{{ entry.operation_date.year }}" data-status="{{ 'allocated' if entry.matched_payment_id else 'pending' }}" data-filter-text="{{ (fmt_date(entry.operation_date) ~ ' ' ~ (entry.account_number or '') ~ ' ' ~ (entry.payer_name or '') ~ ' ' ~ fmt2(entry.amount) ~ ' ' ~ (entry.payment_purpose or '') ~ ' ' ~ (_('разнесён') if entry.matched_payment_id else _('не разнесён')))|lower }}">
+    <tr id="registry-entry-{{ entry.id }}" data-year="{{ entry.operation_date.year }}" data-status="{{ 'allocated' if entry.matched_payment_id else 'pending' }}" data-filter-text="{{ (fmt_date(entry.operation_date) ~ ' ' ~ (entry.account_number or '') ~ ' ' ~ (allocation_targets[entry.id][1] if entry.id in allocation_targets else '') ~ ' ' ~ (entry.payer_name or '') ~ ' ' ~ fmt2(entry.amount) ~ ' ' ~ (entry.payment_purpose or '') ~ ' ' ~ (_('разнесён') if entry.matched_payment_id else _('не разнесён')))|lower }}">
       <td data-sort-value="{{ entry.operation_date.isoformat() }}">{{ fmt_date(entry.operation_date) }}</td>
-      <td class="text-end js-account-number">{{ entry.account_number or "—" }}</td>
+      {% set target = allocation_targets.get(entry.id) %}
+      <td class="text-end js-account-number">
+        {%- if target -%}
+          <a href="{{ target[0] }}" title="{{ target[1] }}">{{ entry.account_number or "—" }}</a>
+        {%- else -%}
+          {{ entry.account_number or "—" }}
+        {%- endif -%}
+      </td>
       <td>{{ entry.payer_name or "—" }}</td>
       <td data-sort-value="{{ entry.amount }}">{{ fmt2(entry.amount) }} ₽</td>
       <td>
@@ -145,8 +152,17 @@
           if (data.success) {
             var row = form.closest("tr");
             row.querySelector(".js-settlement-status").innerHTML = '<span class="badge bg-success">{{ _("разнесён") }}</span>';
-            if (data.account_number) {
-              row.querySelector(".js-account-number").textContent = data.account_number;
+            var accountCell = row.querySelector(".js-account-number");
+            var accountText = data.account_number || accountCell.textContent.trim();
+            if (data.target_url) {
+              // ссылка на того, кому разнесён платёж: по номеру ЛС не видно, чей он
+              var link = document.createElement("a");
+              link.href = data.target_url;
+              link.title = data.target_title || "";
+              link.textContent = accountText;
+              accountCell.replaceChildren(link);
+            } else if (data.account_number) {
+              accountCell.textContent = data.account_number;
             }
             form.remove();
             row.querySelector(".js-unallocate-form").classList.remove("d-none");

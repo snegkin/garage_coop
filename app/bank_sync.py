@@ -180,6 +180,22 @@ def _get_or_create_registry_format_row(account: BankAccount) -> BankRegistryForm
     return account.registry_format
 
 
+
+def _allocation_target(payment):
+    """Куда разнесён платёж — (адрес карточки, подпись) для ссылки на номере
+    лицевого счёта в выписке: по одному номеру не видно, чей это счёт, когда
+    плательщик не указал ФИО. Счёт члена — карточка человека, платёж на гараж
+    без счёта — карточка гаража."""
+    if payment is None:
+        return None
+    if payment.account is not None and payment.account.person is not None:
+        person = payment.account.person
+        return url_for("persons.detail", person_id=person.id), person.full_name
+    if payment.garage is not None:
+        return url_for("garages.detail", garage_id=payment.garage.id), _("Гараж {number}").format(number=payment.garage.number)
+    return None
+
+
 @bp.route("/registry/format")
 @roles_required(RoleEnum.BOARD)
 def registry_format_settings(account_id):
@@ -426,10 +442,15 @@ def statement(account_id):
         c.inn: c for c in database.db_session.query(Counterparty).filter(Counterparty.inn.in_(inns)).all()
     } if inns else {}
 
+    allocation_targets = {
+        line.id: target for line in lines
+        if line.matched_payment_id and (target := _allocation_target(line.matched_payment))
+    }
+
     return render_template(
         "cooperative/bank_statement.html", account=account, lines=lines, date_from=date_from, date_to=date_to,
         is_aggregate_registry_payment=is_aggregate_registry_payment, suggested_numbers=suggested_numbers,
-        counterparties_by_inn=counterparties_by_inn,
+        counterparties_by_inn=counterparties_by_inn, allocation_targets=allocation_targets,
         pending_credits=sum(
             1 for line in lines
             if line.direction == "credit" and not line.matched_payment_id
@@ -690,7 +711,11 @@ def allocate_statement_line(account_id, line_id):
                 f"от {audit.format_date(line.operation_date)}) разнесена платежом вручную",
     )
     database.db_session.commit()
-    return respond(True, _("Платёж разнесён."), account_number=resolved_number)
+    target = _allocation_target(payment)
+    return respond(
+        True, _("Платёж разнесён."), account_number=resolved_number,
+        target_url=target[0] if target else None, target_title=target[1] if target else None,
+    )
 
 
 @bp.route("/statement/<int:line_id>/unallocate", methods=["POST"])
@@ -1749,9 +1774,14 @@ def payment_registry(account_id):
         query = query.filter(PaymentRegistryEntry.operation_date <= date_to)
     entries = query.order_by(PaymentRegistryEntry.operation_date.desc(), PaymentRegistryEntry.id.desc()).all()
 
+    allocation_targets = {
+        entry.id: target for entry in entries
+        if entry.matched_payment_id and (target := _allocation_target(entry.matched_payment))
+    }
+
     return render_template(
         "cooperative/payment_registry.html", account=account, entries=entries,
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, allocation_targets=allocation_targets,
         pending_entries=sum(1 for entry in entries if not entry.matched_payment_id),
     )
 
@@ -1885,7 +1915,11 @@ def allocate_payment_registry_entry(account_id, entry_id):
         summary=f"Запись реестра платежей ({resolved_number}, {audit.format_amount(entry.amount)}) разнесена платежом",
     )
     database.db_session.commit()
-    return respond(True, _("Платёж разнесён."), account_number=resolved_number)
+    target = _allocation_target(payment)
+    return respond(
+        True, _("Платёж разнесён."), account_number=resolved_number,
+        target_url=target[0] if target else None, target_title=target[1] if target else None,
+    )
 
 
 @bp.route("/registry/payments/<int:entry_id>/unallocate", methods=["POST"])

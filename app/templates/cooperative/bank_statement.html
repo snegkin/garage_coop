@@ -71,10 +71,17 @@
        остаются рабочими "из коробки" через var(--bs-success)/var(--bs-danger). #}
     {% for line in lines %}
     {% set status_text = (_('разнесён') if line.matched_payment_id else (_('реестр платежей') if is_aggregate_registry_payment(line.payment_purpose) else _('не разнесён'))) if line.direction == 'credit' else '' %}
-    <tr id="stmt-line-{{ line.id }}" data-filter-text="{{ (fmt_date(line.operation_date) ~ ' ' ~ fmt2(line.amount) ~ ' ' ~ (line.account_number or '') ~ ' ' ~ (line.counterparty_name or '') ~ ' ' ~ (line.counterparty_inn or '') ~ ' ' ~ (counterparties_by_inn[line.counterparty_inn].name if line.counterparty_inn in counterparties_by_inn else '') ~ ' ' ~ (line.payment_purpose or '') ~ ' ' ~ (line.document_number or '') ~ ' ' ~ status_text)|lower }}" style="--bs-table-color: var({{ '--bs-success' if line.direction == 'credit' else '--bs-danger' }});">
+    <tr id="stmt-line-{{ line.id }}" data-filter-text="{{ (fmt_date(line.operation_date) ~ ' ' ~ fmt2(line.amount) ~ ' ' ~ (line.account_number or '') ~ ' ' ~ (allocation_targets[line.id][1] if line.id in allocation_targets else '') ~ ' ' ~ (line.counterparty_name or '') ~ ' ' ~ (line.counterparty_inn or '') ~ ' ' ~ (counterparties_by_inn[line.counterparty_inn].name if line.counterparty_inn in counterparties_by_inn else '') ~ ' ' ~ (line.payment_purpose or '') ~ ' ' ~ (line.document_number or '') ~ ' ' ~ status_text)|lower }}" style="--bs-table-color: var({{ '--bs-success' if line.direction == 'credit' else '--bs-danger' }});">
       <td data-sort-value="{{ line.operation_date.isoformat() }}">{{ fmt_date(line.operation_date) }}</td>
       <td data-sort-value="{{ line.amount }}">{{ fmt2(line.amount) }} ₽</td>
-      <td class="text-end js-account-number">{{ line.account_number or "—" }}</td>
+      {% set target = allocation_targets.get(line.id) %}
+      <td class="text-end js-account-number">
+        {%- if target -%}
+          <a href="{{ target[0] }}" title="{{ target[1] }}">{{ line.account_number or "—" }}</a>
+        {%- else -%}
+          {{ line.account_number or "—" }}
+        {%- endif -%}
+      </td>
       {% set known_counterparty = counterparties_by_inn.get(line.counterparty_inn) if line.counterparty_inn else none %}
       <td>
         {% if known_counterparty %}
@@ -159,8 +166,17 @@
             var row = form.closest("tr");
             var statusCell = row.querySelector(".js-settlement-status");
             statusCell.innerHTML = '<span class="badge bg-success">{{ _("разнесён") }}</span>';
-            if (data.account_number) {
-              row.querySelector(".js-account-number").textContent = data.account_number;
+            var accountCell = row.querySelector(".js-account-number");
+            var accountText = data.account_number || accountCell.textContent.trim();
+            if (data.target_url) {
+              // ссылка на того, кому разнесён платёж: по номеру ЛС не видно, чей он
+              var link = document.createElement("a");
+              link.href = data.target_url;
+              link.title = data.target_title || "";
+              link.textContent = accountText;
+              accountCell.replaceChildren(link);
+            } else if (data.account_number) {
+              accountCell.textContent = data.account_number;
             }
             form.remove();
             row.querySelector(".js-unallocate-form").classList.remove("d-none");

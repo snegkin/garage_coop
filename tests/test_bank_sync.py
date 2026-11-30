@@ -871,6 +871,48 @@ def test_allocate_statement_line_rejects_debit(app, db, client):
     assert updated_line.matched_payment_id is None
 
 
+def test_statement_allocated_account_number_links_to_person(app, db, client):
+    """Номер ЛС разнесённой операции — ссылка на карточку того, кому разнесён
+    платёж (ФИО в подсказке): без ФИО в назначении по одному номеру не видно,
+    чей это счёт."""
+    bank_account, line, payment, member_account = _allocated_statement_line(db, "chair_link")
+    login(client, "chair_link", "pass12345")
+
+    resp = client.get(
+        f"/cooperative/bank-accounts/{bank_account.id}/statement?date_from=2026-08-01&date_to=2026-08-31"
+    )
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    person = member_account.person
+    assert f'href="/persons/{person.id}" title="{person.full_name}">60077</a>' in body
+
+
+def test_allocate_statement_line_ajax_returns_target_link(app, db, client):
+    person = make_person(db)
+    fee_type = FeeType(code="10", name="Членский взнос")
+    db.add(fee_type)
+    db.flush()
+    db.add(MemberAccount(person_id=person.id, fee_type_id=fee_type.id, account_number="60078"))
+    bank_account = make_bank_account(db)
+    line = BankStatementLine(
+        bank_account_id=bank_account.id, external_uid="op-ajax-link", operation_date=dt.date(2026, 8, 20),
+        direction="credit", amount=Decimal("500.00"), payment_purpose="Взнос",
+    )
+    db.add(line)
+    make_user(db, "chair_ajax", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
+    db.commit()
+    login(client, "chair_ajax", "pass12345")
+
+    resp = client.post(
+        f"/cooperative/bank-accounts/{bank_account.id}/statement/{line.id}/allocate",
+        data={"account_number": "60078"}, headers={"X-Requested-With": "XMLHttpRequest"},
+    )
+    data = resp.get_json()
+    assert data["success"]
+    assert data["target_url"] == f"/persons/{person.id}"
+    assert data["target_title"] == person.full_name
+
+
 def test_statement_filter_text_includes_settlement_status(app, db, client):
     """Поиск по таблице выписки (data-filter-text, см. base.html) должен
     находить операции по статусу разнесения — не только по счёту/сумме/

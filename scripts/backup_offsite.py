@@ -53,7 +53,10 @@ STAGING_NAME = "backup_staging"
 # Каталоги INSTANCE_DIR, которые уходят в бэкап, если существуют. dvr/ нет
 # умышленно: кадры с камер — поток, а не данные кооператива. Переопределённые
 # в .env UPLOAD_FOLDER/BANK_CERTS_FOLDER вне INSTANCE_DIR сюда не попадут.
-DATA_DIRS = ("uploads", "bank_certs", "bundles", "mail_backup")
+# garage_map/ — раскладки схемы и ssh-ключ сайта для копий настроек сетевого
+# оборудования (без него после восстановления устройства пришлось бы
+# подключать заново, с паролем root каждого).
+DATA_DIRS = ("uploads", "bank_certs", "bundles", "mail_backup", "garage_map")
 RESTIC_TIMEOUT = 6 * 3600
 
 

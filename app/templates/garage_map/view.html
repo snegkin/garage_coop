@@ -758,6 +758,7 @@
           dbtn.disabled = false;
           if (!res.ok) { alert(res.error || T.saveError); return; }
           if (res.message) alert(res.message);
+          if (dform.classList.contains("gm-reload-card")) { reloadObjectCard(dform.closest("#gmObjectCard")); return; }
           var box = dform.closest(".gm-device");
           if (box && !/reboot/.test(dform.getAttribute("data-url"))) loadDevice(box);
         })

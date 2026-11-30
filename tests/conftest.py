@@ -52,11 +52,13 @@ def app(_migrated_db_template):
     # Иначе тесты загрузки сертификата банка пишут ключи в настоящий
     # instance/bank_certs разработчика.
     certs_dir = tempfile.mkdtemp()
+    net_backup_dir = tempfile.mkdtemp()  # ssh-ключ сайта (app/net_backup.py) — не в настоящий instance
 
     class _Config(TestConfig):
         SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_path}"
         UPLOAD_FOLDER = upload_dir
         BANK_CERTS_FOLDER = certs_dir
+        NET_BACKUP_FOLDER = net_backup_dir
 
     application = create_app(_Config)
     application.testing = True
@@ -66,6 +68,7 @@ def app(_migrated_db_template):
     os.close(db_fd)
     os.unlink(db_path)
     shutil.rmtree(certs_dir, ignore_errors=True)
+    shutil.rmtree(net_backup_dir, ignore_errors=True)
 
 
 @pytest.fixture()

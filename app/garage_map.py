@@ -27,8 +27,9 @@ from sqlalchemy.orm import joinedload
 
 from . import database
 from .accounting import balance
-from .auth import roles_required
+from .auth import admin_required, roles_required
 from .i18n import translate as _
+from .permissions import is_admin
 from .models import (
     ControlMeter, DvrCamera, DvrRecorder, Garage, GarageMapObject, PowerPhaseDevice, PowerPhaseReading, GarageMapObjectFile, GarageMapObjectPhoto, GarageMapShape,
     GarageMapSettings, GarageOwnership, MasterMeterReading, MemberAccount, RoleEnum, WikiPage, garage_sort_key,
@@ -240,9 +241,13 @@ def object_card(object_id):
             .order_by(PowerPhaseReading.ts.desc())
             .first()
         )
+    nb = None
+    if obj.kind == "wifi" and is_admin():
+        from .net_backup import card_context  # net_backup сам импортирует этот модуль
+        nb = card_context(obj)
     return render_template(
         "garage_map/_object_card.html", obj=obj, last_master=last_master, last_control=last_control,
-        last_power=last_power,
+        last_power=last_power, nb=nb,
         # показания POWCT пишутся в UTC — в карточке местное время сервера
         power_at=last_power.ts.replace(tzinfo=dt.timezone.utc).astimezone() if last_power else None,
         snapshot_version=int(dt.datetime.now().timestamp()),  # кадр камеры перезаписывается — без кэша
@@ -290,7 +295,7 @@ def object_photo_file(photo_id):
 
 
 @bp.route("/object/<int:object_id>/files", methods=["POST"])
-@roles_required(RoleEnum.BOARD)
+@admin_required
 def object_add_files(object_id):
     obj = _get_object(object_id)
     uploads = [f for f in request.files.getlist("file") if f and f.filename]
@@ -309,7 +314,7 @@ def object_add_files(object_id):
 
 
 @bp.route("/object/files/<int:file_id>/remove", methods=["POST"])
-@roles_required(RoleEnum.BOARD)
+@admin_required
 def object_remove_file(file_id):
     item = database.db_session.get(GarageMapObjectFile, file_id)
     if item is None:
@@ -322,7 +327,7 @@ def object_remove_file(file_id):
 
 
 @bp.route("/object/files/<int:file_id>/download")
-@roles_required(RoleEnum.BOARD)
+@admin_required
 def object_file_download(file_id):
     item = database.db_session.get(GarageMapObjectFile, file_id)
     if item is None:

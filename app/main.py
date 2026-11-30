@@ -16,6 +16,7 @@ from .models import (
 )
 from .accounting import cooperative_balance
 from .permissions import is_admin, is_chairman
+from .i18n import translate as _
 from .setup_wizard import wizard_status
 from . import mail_client
 from . import bank_sync
@@ -516,6 +517,18 @@ def dashboard():
         log_dir = current_app.config["LOG_FOLDER"]
         backup_dir = os.environ.get("BACKUP_DIR") or os.path.join(os.path.dirname(log_dir), "backups")
         backup_warnings = backup_status.backup_warnings(log_dir, backup_dir)
+    # Копии настроек сетевого оборудования (app/net_backup.py) — администратору.
+    if is_admin():
+        from .net_backup import stale_devices
+        for obj in stale_devices():
+            name = obj.title or obj.hostname or obj.ip_address or str(obj.id)
+            backup_warnings.append(
+                _("Копия настроек «{name}» не снималась с {date}: {error}", name=name,
+                  date=obj.backup_ok_at.strftime("%d.%m.%Y") if obj.backup_ok_at else "—",
+                  error=obj.backup_error or _("проверьте cron backup_network"))
+                if obj.backup_ok_at else
+                _("Копия настроек «{name}» ни разу не снялась: {error}", name=name,
+                  error=obj.backup_error or _("проверьте cron backup_network")))
 
     return render_template(
         "dashboard.html", stats=stats, recent_activity=recent_activity, setup_status=setup_status,

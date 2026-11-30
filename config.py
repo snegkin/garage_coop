@@ -149,6 +149,9 @@ class Config:
     # территории проверяет, в сети ли устройства, и даёт настраивать камеры
     # (app/garage_map.py, app/dvrip.py). Пусто — сайт локальную сеть не видит.
     GARAGE_MAP_LAN_SUBNETS = os.environ.get("GARAGE_MAP_LAN_SUBNETS", "")
+    # ssh-ключ сайта и отпечатки ключей устройств для копий настроек OpenWrt
+    # (app/net_backup.py). Сами копии — в UPLOAD_FOLDER, как прочие файлы схемы.
+    NET_BACKUP_FOLDER = os.environ.get("NET_BACKUP_FOLDER") or os.path.join(INSTANCE_DIR, "garage_map")
 
     # Ограничение размера входящего запроса (загрузка файлов и т.д.) —
     # без этого анонимный/залогиненный пользователь может положить сервер

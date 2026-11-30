@@ -144,6 +144,7 @@ cron_jobs:
   - {name: sync_bank_accounts,         minute: "0",   hour: "7", weekday: "1-5"}
   - {name: sync_counterparty_balances, minute: "10",  hour: "7"}
   - {name: backup_mailbox,             minute: "50",  hour: "2"}
+  - {name: backup_network,             minute: "30",  hour: "2"}
   - {name: backup_db,                  minute: "0",   hour: "3"}
   - {name: backup_offsite,             minute: "20",  hour: "3"}
   - {name: cleanup_orphan_attachments, minute: "40",  hour: "3"}

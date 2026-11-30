@@ -320,6 +320,7 @@ def create_app(config_class=Config):
     from .max_router import bp as max_route_bp
     from .garage_map import bp as garage_map_bp
     from . import garage_map_devices  # noqa: F401 — связь с устройствами сети на том же blueprint
+    from . import net_backup  # noqa: F401 — копии настроек OpenWrt, тот же blueprint
 
     app.register_blueprint(main_bp)
     app.register_blueprint(garages_bp)

@@ -244,9 +244,20 @@ def test_object_backup_files_and_network_card(db, client, app):
 
     card = client.get(f"/garages/map/object/{obj.id}").get_data(as_text=True)
     assert "Раздача Wi-Fi" in card and "Xiaomi MiWiFi Nano" in card and "192.168.2.151/24" in card
-    assert "F0:B4:29:5D:79:16" in card and "Link1" in card and "Бэкапы настроек" in card
+    assert "F0:B4:29:5D:79:16" in card and "Link1" in card
     assert "Подключены" in client.get(f"/garages/map/object/{up.id}").get_data(as_text=True)
     assert "190,50" in client.get(f"/garages/map/object/{meter.id}").get_data(as_text=True)
+    # в копиях пароли Wi-Fi и ключи VPN — правлению без прав администратора их не видно
+    assert "Копии настроек" not in card
+    assert client.post(f"/garages/map/object/{obj.id}/files",
+                       data={"file": (io.BytesIO(b"config"), "backup_2026.bin")}, content_type="multipart/form-data").status_code == 302
+    assert db.query(GarageMapObjectFile).count() == 0
+
+    client.get("/logout")
+    make_user(db, "map_admin", "pass12345", role=RoleEnum.BOARD, is_admin=True)
+    db.commit()
+    login(client, "map_admin", "pass12345")
+    assert "Копии настроек" in client.get(f"/garages/map/object/{obj.id}").get_data(as_text=True)
 
     resp = client.post(f"/garages/map/object/{obj.id}/files",
                        data={"file": (io.BytesIO(b"config"), "backup_2026.bin")}, content_type="multipart/form-data")

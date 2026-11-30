@@ -85,25 +85,79 @@
     </div>
     {% endif %}
 
-    {% if obj.kind == "wifi" or obj.files %}
-    <div class="small fw-semibold mb-1">{{ _("Бэкапы настроек") }}</div>
+    {% if is_admin() and (obj.kind == "wifi" or obj.files) %}
+    <div class="small fw-semibold mb-1">{{ _("Копии настроек") }}
+      {% if obj.net_backup %}{% if obj.backup_error %}<i class="bi bi-exclamation-triangle text-danger" title="{{ _('Последняя копия не снялась') }}"></i>
+      {% elif obj.backup_ok_at %}<i class="bi bi-check-circle text-success" title="{{ _('Копия снимается раз в сутки') }}"></i>{% endif %}{% endif %}
+    </div>
+    {% if nb %}
+    <div class="small mb-2">
+      {% if obj.net_backup %}
+      <div class="text-muted">
+        {% if obj.firmware %}{{ obj.firmware }} · {% endif %}{% if obj.backup_ok_at %}{{ _("копия") }} {{ obj.backup_ok_at.strftime("%d.%m.%Y %H:%M") }}{% else %}{{ _("копии ещё нет") }}{% endif %}
+        {% if nb.jump %}· {{ _("через") }} <a href="#" class="gm-object-link" data-object-id="{{ nb.jump.id }}">{{ obj_name(nb.jump) }}</a>{% endif %}
+      </div>
+      {% if obj.backup_error %}<div class="text-danger">{{ obj.backup_error }}{% if obj.backup_checked_at %} <span class="text-muted">({{ obj.backup_checked_at.strftime("%d.%m.%Y %H:%M") }})</span>{% endif %}</div>{% endif %}
+      {% if nb.forwarded %}<div class="text-muted">{{ _("пускает к") }} {{ nb.forwarded|join(", ") }}</div>{% endif %}
+      {% if nb.missing %}<div class="text-warning-emphasis">{{ _("Ключ на этом устройстве не пускает к {names}: подключите его заново и отметьте их.", names=nb.missing|map(attribute="title")|map("default", "?", true)|join(", ")) }}</div>{% endif %}
+      <form class="gm-device-form gm-reload-card d-inline" data-url="{{ url_for('garage_map.net_backup_run', object_id=obj.id) }}">
+        <button class="btn btn-sm btn-outline-secondary mt-1" type="submit"><i class="bi bi-arrow-repeat"></i> {{ _("Снять копию сейчас") }}</button>
+      </form>
+      {% elif nb.route_error %}
+      <div class="text-muted mb-1">{{ nb.route_error }}</div>
+      {% endif %}
+      {% if not nb.route_error %}
+      <details class="mt-1" {{ 'open' if not obj.net_backup }}>
+        <summary>{{ _("Подключить заново") if obj.net_backup else _("Снимать копии автоматически") }}</summary>
+        <form class="gm-device-form gm-reload-card mt-1" data-url="{{ url_for('garage_map.net_backup_connect', object_id=obj.id) }}">
+          <input type="password" class="form-control form-control-sm" name="password" autocomplete="off" placeholder="{{ _('Пароль root на устройстве') }}" aria-label="{{ _('Пароль root на устройстве') }}">
+          <div class="form-text mt-0">{{ _("Пароль нужен один раз и не сохраняется: сайт поставит на устройство свой ключ, которым можно только снять копию настроек.") }}</div>
+          {% if nb.candidates %}
+          <div class="mt-1">{{ _("Через это устройство пускать к:") }}</div>
+          {% for c in nb.candidates %}{% set cip = c.ip_address.split("/")[0] %}
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="forward" value="{{ cip }}" id="gmFwd{{ obj.id }}_{{ c.id }}"
+                   {{ 'checked' if (cip in nb.forwarded) or (not obj.net_backup and c.net_role != "router") or (c.net_backup) }}>
+            <label class="form-check-label" for="gmFwd{{ obj.id }}_{{ c.id }}">{{ obj_name(c) }} <span class="text-muted">{{ cip }}</span></label>
+          </div>
+          {% endfor %}
+          <div class="form-text mt-0">{{ _("Только ssh, только для копии настроек; в остальную сеть через устройство не пройти.") }}</div>
+          {% endif %}
+          <button class="btn btn-sm btn-outline-primary mt-1" type="submit"><i class="bi bi-key"></i> {{ _("Подключить") }}</button>
+        </form>
+      </details>
+      {% endif %}
+      {% if obj.net_backup %}
+      <form class="gm-device-form gm-reload-card" data-url="{{ url_for('garage_map.net_backup_disable', object_id=obj.id) }}"
+            data-confirm="{{ _('Перестать снимать копии этого устройства? Сохранённые копии останутся.') }}">
+        <button class="btn btn-sm btn-link text-muted p-0" type="submit">{{ _("Отключить копии") }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if obj.files %}
     <ul class="list-unstyled small mb-1">
-      {% for f in obj.files %}
-      <li class="d-flex align-items-center gap-1">
-        <i class="bi bi-file-earmark-arrow-down"></i>
-        <a href="{{ url_for('garage_map.object_file_download', file_id=f.id) }}" class="text-truncate">{{ f.original_name }}</a>
-        <span class="text-muted text-nowrap">{{ f.uploaded_at.strftime("%d.%m.%Y") }}</span>
-        <button type="button" class="btn btn-sm btn-link text-danger p-0 ms-auto gm-file-remove" title="{{ _('Удалить файл') }}"
-                data-url="{{ url_for('garage_map.object_remove_file', file_id=f.id) }}">&times;</button>
+      {% for f in obj.files|sort(attribute="uploaded_at", reverse=True) %}
+      <li>
+        <div class="d-flex align-items-center gap-1">
+          <i class="bi {{ 'bi-hdd-network' if f.auto else 'bi-file-earmark-arrow-down' }}" title="{{ _('снята сайтом') if f.auto else _('загружена') }}"></i>
+          <a href="{{ url_for('garage_map.object_file_download', file_id=f.id) }}" class="text-truncate">{{ f.original_name }}</a>
+          <span class="text-muted text-nowrap">{{ f.uploaded_at.strftime("%d.%m.%Y") }}</span>
+          <button type="button" class="btn btn-sm btn-link text-danger p-0 ms-auto gm-file-remove" title="{{ _('Удалить файл') }}"
+                  data-url="{{ url_for('garage_map.object_remove_file', file_id=f.id) }}">&times;</button>
+        </div>
+        {% if f.changes %}<div class="text-muted text-break ms-3">{{ f.changes }}</div>{% endif %}
       </li>
       {% endfor %}
     </ul>
     {% endif %}
-    <form class="gm-upload-form mb-2" data-url="{{ url_for('garage_map.object_add_files', object_id=obj.id) }}">
-      <input type="file" name="file" class="form-control form-control-sm" multiple aria-label="{{ _('Файл бэкапа') }}">
-      <button class="btn btn-sm btn-outline-secondary mt-1" type="submit"><i class="bi bi-upload"></i> {{ _("Прикрепить бэкап") }}</button>
-    </form>
+    <details class="small mb-2">
+      <summary>{{ _("Прикрепить файл копии") }}</summary>
+      <form class="gm-upload-form mt-1" data-url="{{ url_for('garage_map.object_add_files', object_id=obj.id) }}">
+        <input type="file" name="file" class="form-control form-control-sm" multiple aria-label="{{ _('Файл бэкапа') }}">
+        <button class="btn btn-sm btn-outline-secondary mt-1" type="submit"><i class="bi bi-upload"></i> {{ _("Прикрепить") }}</button>
+      </form>
+    </details>
     {% endif %}
 
     <div class="small fw-semibold mb-1">{{ _("Фото") }}</div>

@@ -282,6 +282,7 @@ sudo -u coop /home/coop/garage_coop/scripts/shrink_uploads.sh
 ```bash
 # crontab -e (ansible ставит эти строки сам, см. cron_jobs в defaults.yml)
 50 2 * * * /путь/к/проекту/scripts/backup_mailbox.sh
+30 2 * * * /путь/к/проекту/scripts/backup_network.sh
 20 3 * * * /путь/к/проекту/scripts/backup_offsite.sh
 ```
 
@@ -291,6 +292,14 @@ sudo -u coop /home/coop/garage_coop/scripts/shrink_uploads.sh
 «прочитано» не меняется). POP3: по UIDL. Работает только на добавление:
 удалённое на сервере письмо в архиве остаётся. Почта не настроена — скрипт
 просто выходит.
+
+**`backup_network`** снимает копии настроек сетевого оборудования на OpenWrt
+(точки доступа, мосты), подключённого в карточке схемы территории, по ssh
+через VPN до роутера кооператива ([`app/net_backup.py`](../app/net_backup.py)).
+Ключ сайта и отпечатки устройств лежат в `instance/garage_map/`, копии лежат в
+`uploads/`, поэтому попадают во внешние бэкапы. Новая версия сохраняется,
+только если настройки изменились. Нужен `ssh` (пакет `openssh-client`).
+Без `GARAGE_MAP_LAN_SUBNETS` скрипт просто выходит.
 
 **`backup_offsite`** каждый раз обновляет `instance/backup_staging/`
 (консистентный снимок БД, копия `.env`, `MANIFEST.json`), который забирает

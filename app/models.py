@@ -2431,7 +2431,8 @@ class GarageMapObject(Base):
     hotspot — раздача Wi-Fi, bridge — Wi-Fi мост, repeater — репитер),
     uplink — устройство, к которому подключено (по этим связям схема рисует
     топологию сети), wiki_page — страница вики об устройстве, files —
-    бэкапы настроек.
+    бэкапы настроек (загруженные руками и снятые сайтом с OpenWrt по ssh,
+    app/net_backup.py).
     """
     __tablename__ = "garage_map_object"
 
@@ -2477,6 +2478,17 @@ class GarageMapObject(Base):
     device_password_encrypted: Mapped[str | None] = mapped_column(Text)
     device_port: Mapped[int | None] = mapped_column(Integer)
 
+    # Копии настроек OpenWrt (app/net_backup.py): net_backup — ключ сайта стоит
+    # на устройстве, копия снимается раз в сутки; firmware — «OpenWrt 24.10.5»
+    # на момент подключения; backup_forward — IP устройств, к которым ключ на
+    # этом устройстве пускает дальше (permitopen, через запятую).
+    net_backup: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    firmware: Mapped[str | None] = mapped_column(String(100))
+    backup_forward: Mapped[str | None] = mapped_column(String(500))
+    backup_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    backup_ok_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    backup_error: Mapped[str | None] = mapped_column(Text)
+
     dvr_recorder: Mapped["DvrRecorder | None"] = relationship()
     dvr_camera: Mapped["DvrCamera | None"] = relationship()
     uplink: Mapped["GarageMapObject | None"] = relationship(remote_side=[id], back_populates="downlinks")
@@ -2512,6 +2524,12 @@ class GarageMapObjectFile(Base):
     file_path: Mapped[str] = mapped_column(String(500))
     original_name: Mapped[str] = mapped_column(String(255))
     uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.now)
+    # Снята сайтом (app/net_backup.py), а не загружена руками; content_hash —
+    # отпечаток содержимого файлов архива (не самого архива), changes — что
+    # поменялось с прошлой копии.
+    auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+    changes: Mapped[str | None] = mapped_column(Text)
 
     object: Mapped["GarageMapObject"] = relationship(back_populates="files")
 

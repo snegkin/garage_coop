@@ -98,6 +98,34 @@ COOP_VARS=vars.yml ansible-playbook -i inventory.ini site.yml
 и тестовые письма (`agents/ezp/README.md`, шаги 6 и «Проверка») остаются
 ручными.
 
+## Варианты запуска
+
+Из каталога `deployment/ansible` — `ansible-playbook site.yml …`, или из
+любого места `deployment/setup.sh …` с теми же аргументами (сам найдёт
+настройки и спросит пароль sudo для агентов). Проверки настроек (теги
+`always`) выполняются при любом наборе тегов.
+
+| Задача | Команда |
+|---|---|
+| Посмотреть, что изменится, ничего не меняя | `site.yml --check --diff` (можно с `--tags …`) |
+| Новый сервер или переезд целиком | `site.yml` — раздел «Переезд» выше |
+| Поменять `vars.yml`: переменные `.env`, cron, домены | `site.yml --tags app` |
+| Включить или выключить задачу cron (`cron_enable`, `cron_disable`) | `site.yml --tags system,app` — `system` нужен, если задаче нужен пакет (`dvr_snapshot` → `ffmpeg`) |
+| Пакеты, обновления безопасности, swap, файрвол | `site.yml --tags system` |
+| nginx, сертификаты, HTTPS (например, после смены DNS) | `site.yml --tags nginx` |
+| Добавить или изменить дополнительный кооператив | `deployment/add-coop.sh` (сам запустит `--tags instances`) |
+| Убрать дополнительный кооператив | `deployment/remove-coop.sh` — раздел «Удаление кооператива» |
+| Лендинг на свободном домене | `site.yml --tags landing` — раздел ниже |
+| Роутер кооператива в VPN или смена его подсети | `site.yml --tags vpn,app` — `vpn` пишет конфиг WireGuard (туннель перезапускается на пару секунд, если конфиг изменился), `app` — `GARAGE_MAP_LAN_SUBNETS` в `.env` |
+| Перезалить локальную БД и файлы поверх серверных | `site.yml --tags restore -e restore_force=true` при заданном `restore_db_file` — прежняя БД остаётся в `instance/backups/pre_restore_*.db` |
+| Агенты на этом компьютере (бэкап, ЭЗП) | `setup.sh --tags local` |
+| Обновить код сайта | не плейбуком — `deployment/deploy.sh` ([deploy/README.md](../deploy/README.md)) |
+
+Плейбук собирает `.env`, `/etc/wireguard/wg-coop.conf` и vhost nginx
+целиком из `vars.yml`, свои строки cron тоже ставит по нему. Что поправлено на сервере руками, пропадёт при
+следующем прогоне с соответствующим тегом. Поэтому сначала правится
+`vars.yml`, потом запускается плейбук.
+
 ## Лендинг на свободном домене
 
 На домен, который не занят ни одним кооперативом (например, освободился

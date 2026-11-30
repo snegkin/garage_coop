@@ -136,6 +136,13 @@
             <form method="post" action="{{ url_for('finance.cancel_dues_gift', account_id=account.id, payment_id=p.id) }}" onsubmit="return confirm('{{ _('Отменить подарок? Взнос снова станет к оплате, расход «Поощрения» будет удалён.') }}')">
               <button class="btn btn-sm btn-outline-danger" title="{{ _('Подарок в счёт взносов — удаляет и платёж, и расход') }}">{{ _("Отменить подарок") }}</button>
             </form>
+            {% elif p.offset_settlement_id is not none %}
+            {% if is_privileged() %}
+            <form method="post" action="{{ url_for('finance.cancel_offset', settlement_id=p.offset_settlement_id) }}" onsubmit="return confirm('{{ _('Отменить зачёт встречных требований? Он отменится целиком: долги по всем его счетам снова к оплате, долг кооператива перед человеком восстановится.') }}')">
+              <input type="hidden" name="next" value="{{ request.path }}">
+              <button class="btn btn-sm btn-outline-danger" title="{{ _('Зачёт встречных требований — отменяется целиком') }}">{{ _("Отменить зачёт") }}</button>
+            </form>
+            {% endif %}
             {% elif p.offset_charge_id is not none %}
             <form method="post" action="{{ url_for('finance.cancel_transfer', account_id=account.id, payment_id=p.id) }}" onsubmit="return confirm('{{ _('Отменить зачёт? Начисление на счёте-источнике тоже будет удалено — обе стороны вернутся к исходному состоянию.') }}')">
               <button class="btn btn-sm btn-outline-danger" title="{{ _('Это часть зачёта между счетами — удаляет обе половины') }}">{{ _("Отменить зачёт") }}</button>

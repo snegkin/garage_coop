@@ -8,6 +8,7 @@ from werkzeug.utils import secure_filename
 from . import database
 from . import audit
 from . import gifts
+from . import offsets
 from .i18n import translate as _, parse_decimal, parse_optional_decimal as _parse_decimal
 from .auth import roles_required
 from .models import (
@@ -637,6 +638,9 @@ def edit_payment(counterparty_id, payment_id):
     if payment is not None and gifts.is_gift_settlement(payment):
         flash(_("Это зачёт подарка в счёт взносов — отменяется на лицевом счёте члена («Отменить подарок»)."), "danger")
         return redirect(url_for("counterparties.detail", counterparty_id=counterparty_id))
+    if offsets.is_offset_settlement(payment):
+        flash(_("Это зачёт встречных требований — отменяется целиком («Отменить зачёт»)."), "danger")
+        return redirect(url_for("counterparties.detail", counterparty_id=counterparty_id))
     if payment.reverses_payment_id is not None:
         flash(_("Это отменяющая проводка (сторно) — её нельзя редактировать."), "danger")
         return redirect(url_for("counterparties.detail", counterparty_id=counterparty.id))
@@ -714,6 +718,9 @@ def reverse_payment(counterparty_id, payment_id):
         abort(404)
     if payment is not None and gifts.is_gift_settlement(payment):
         flash(_("Это зачёт подарка в счёт взносов — отменяется на лицевом счёте члена («Отменить подарок»)."), "danger")
+        return redirect(url_for("counterparties.detail", counterparty_id=counterparty_id))
+    if offsets.is_offset_settlement(payment):
+        flash(_("Это зачёт встречных требований — отменяется целиком («Отменить зачёт»)."), "danger")
         return redirect(url_for("counterparties.detail", counterparty_id=counterparty_id))
     if payment.reverses_payment_id is not None:
         flash(_("Это уже отменяющая проводка (сторно) — сторнировать сторно нельзя."), "danger")

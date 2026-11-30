@@ -10,6 +10,7 @@ from . import database
 from . import audit
 from . import notifications
 from . import gifts
+from . import offsets
 from .i18n import translate as _, fmt2, parse_decimal, format_date
 from .auth import admin_required, login_required, roles_required
 from .permissions import can_view_member_account, is_board, is_chairman, is_privileged
@@ -17,7 +18,7 @@ from .models import garage_sort_key
 from .models import (
     GarageOwnership, Charge, Payment, ChargeAllocation, Garage, PersonalAccount,
     FeeType, MemberAccount, Person, RoleEnum,
-    Cooperative, BankAccount, BankStatementLine, Counterparty, BudgetItem,
+    Cooperative, BankAccount, BankStatementLine, Counterparty, CounterpartyPayment, BudgetItem,
 )
 from .bank_sync import is_aggregate_registry_payment
 from .accounting import (
@@ -811,6 +812,9 @@ def delete_member_payment(account_id, payment_id):
     if payment.gift_expense_id is not None:
         flash(_("Этот платёж — подарок в счёт взносов. Используйте «Отменить подарок»."), "danger")
         return redirect(url_for("finance.member_account_detail", account_id=account.id))
+    if payment.offset_settlement_id is not None:
+        flash(_("Этот платёж — часть зачёта встречных требований. Используйте «Отменить зачёт»."), "danger")
+        return redirect(url_for("finance.member_account_detail", account_id=account.id))
 
     audit.record(
         "payment.delete", entity_type="member_account", entity_id=account.id,
@@ -927,6 +931,84 @@ def cancel_dues_gift(account_id, payment_id):
     database.db_session.commit()
     flash(_("Подарок отменён: взнос снова к оплате, расход удалён."), "success")
     return redirect(url_for("finance.member_account_detail", account_id=account.id))
+
+
+# ---------------------------------------------------------------------------
+# Зачёт встречных требований (см. app/offsets.py): кооператив должен
+# человеку, человек — кооперативу; долги гасятся друг другом, без денег.
+# Председатель или бухгалтер.
+# ---------------------------------------------------------------------------
+
+@bp.route("/persons/<int:person_id>/offset", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def create_offset(person_id):
+    if not is_privileged():
+        abort(403)
+    person = database.db_session.get(Person, person_id)
+    if person is None:
+        abort(404)
+    f = request.form
+    back = redirect(url_for("persons.detail", person_id=person.id))
+    counterparty = database.db_session.get(Counterparty, f.get("counterparty_id", type=int) or 0)
+    try:
+        date = dt.date.fromisoformat(f.get("date") or "")
+    except ValueError:
+        date = dt.date.today()
+    items = []
+    for row in offsets.debts(person):
+        raw = (f.get(f"amount-{row['key']}") or "").strip()
+        if not raw:
+            continue
+        try:
+            items.append((row["target"], parse_decimal(raw)))
+        except (ValueError, InvalidOperation):
+            flash(_("Проверьте сумму по счёту {number}.").format(number=row["number"]), "danger")
+            return back
+    if counterparty is None:
+        flash(_("Кооператив сейчас ничего не должен {name}.").format(name=person.short_name), "danger")
+        return back
+    try:
+        settlement = offsets.create_offset(person, counterparty, date, items, f.get("basis"))
+    except offsets.OffsetError as exc:
+        database.db_session.rollback()
+        flash(str(exc), "danger")
+        return back
+    parts = ", ".join(
+        f"{p.account.account_number if p.account else p.garage.account.account_number} — {audit.format_amount(p.amount)}"
+        for p in settlement.offset_payments)
+    basis = (f.get("basis") or "").strip()
+    audit.record(
+        "person.offset", entity_type="person", entity_id=person.id,
+        summary=f"Зачёт встречных требований с {person.short_name} на {audit.format_amount(settlement.amount)} "
+                f"от {audit.format_date(settlement.date)}: {parts}" + (f" ({basis})" if basis else ""),
+    )
+    database.db_session.commit()
+    flash(_("Зачёт проведён: долги {name} погашены на {amount} ₽, долг кооператива перед ним уменьшен на столько же.").format(
+        name=person.short_name, amount=fmt2(settlement.amount)), "success")
+    return back
+
+
+@bp.route("/offsets/<int:settlement_id>/cancel", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def cancel_offset(settlement_id):
+    if not is_privileged():
+        abort(403)
+    settlement = database.db_session.get(CounterpartyPayment, settlement_id)
+    if settlement is None or not offsets.is_offset_settlement(settlement):
+        abort(404)
+    payer = next((p.payer for p in settlement.offset_payments if p.payer is not None), None)
+    audit.record(
+        "person.offset_cancel", entity_type="person", entity_id=payer.id if payer else None,
+        summary=f"Отменён зачёт встречных требований на {audit.format_amount(settlement.amount)} "
+                f"от {audit.format_date(settlement.date)} ({settlement.counterparty.name})",
+    )
+    offsets.cancel_offset(settlement)
+    database.db_session.commit()
+    flash(_("Зачёт отменён: долги снова к оплате, долг кооператива восстановлен."), "success")
+    next_url = request.form.get("next") or ""
+    if next_url.startswith("/") and not next_url.startswith("//"):
+        return redirect(next_url)
+    return redirect(url_for("persons.detail", person_id=payer.id) if payer else url_for("year_report.view"))
 
 
 # ---------------------------------------------------------------------------
@@ -1322,6 +1404,11 @@ def delete_member_account(account_id):
     # расход остался бы без погашенного им взноса и занимал бы лимит).
     for payment in [p for p in account.payments if p.gift_expense_id is not None]:
         gifts.cancel_dues_gift(payment)
+    # Зачёт встречных требований — доля этого счёта убирается из зачёта
+    # (иначе долг кооператива перед человеком остался бы погашенным впустую).
+    for payment in [p for p in account.payments if p.offset_settlement_id is not None]:
+        offsets.drop_offset_payment(payment)
+    database.db_session.expire(account)  # коллекции платежей/разнесений устарели после удаления
     person_id = account.person_id
     database.db_session.delete(account)
     database.db_session.commit()

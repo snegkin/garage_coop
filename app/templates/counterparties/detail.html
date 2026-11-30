@@ -278,7 +278,14 @@
         {% else %}—{% endif %}
       </td>
       <td class="text-nowrap text-end">
-        {% if p.reverses_payment_id is none %}
+        {% if p.offset_payments %}
+          {% if is_privileged() %}
+          <form method="post" action="{{ url_for('finance.cancel_offset', settlement_id=p.id) }}" onsubmit="return confirm('{{ _('Отменить зачёт встречных требований? Он отменится целиком: долги по всем его счетам снова к оплате, долг кооператива перед человеком восстановится.') }}')">
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <button class="btn btn-sm btn-outline-danger" title="{{ _('Зачёт встречных требований — отменяется целиком') }}">{{ _("Отменить зачёт") }}</button>
+          </form>
+          {% endif %}
+        {% elif p.reverses_payment_id is none %}
           {% if p.id == last_payment_id %}
           <button class="btn btn-sm btn-primary btn-icon-square" data-bs-toggle="modal" data-bs-target="#editPaymentModal{{ p.id }}" title="{{ _('Изменить') }}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
           {% elif not p.reversed_by %}

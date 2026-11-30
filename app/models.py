@@ -794,6 +794,10 @@ class CounterpartyPayment(Base):
     allocations: Mapped[list["ExpenseAllocation"]] = relationship(
         back_populates="payment", cascade="all, delete-orphan"
     )
+    # Платежи на счета человека, погашенные этим зачётом встречных
+    # требований (Payment.offset_settlement_id, см. app/offsets.py).
+    offset_payments: Mapped[list["Payment"]] = relationship(
+        foreign_keys="Payment.offset_settlement_id", back_populates="offset_settlement")
 
 
 class ExpenseAllocation(Base):
@@ -3133,6 +3137,13 @@ class Payment(Base):
     # платёж гасит взнос, расход идёт в смету; удаляются только вместе
     # (gifts.cancel_dues_gift).
     gift_expense_id: Mapped[int | None] = mapped_column(ForeignKey("expense.id", ondelete="SET NULL"), index=True)
+    # Только для зачёта встречных требований (см. app/offsets.py): кооператив
+    # должен человеку (оплата труда, возмещение), человек — кооперативу
+    # (взносы, электричество, налог, пеня). Денег нет: этот платёж гасит его
+    # долг, а парная оплата «зачётом» (CounterpartyPayment без банка) —
+    # долг кооператива перед ним. Отменяются только вместе (offsets.cancel_offset).
+    offset_settlement_id: Mapped[int | None] = mapped_column(
+        ForeignKey("counterparty_payment.id", ondelete="SET NULL"), index=True)
 
     garage: Mapped["Garage | None"] = relationship(back_populates="payments")
     account: Mapped["MemberAccount | None"] = relationship(back_populates="payments")
@@ -3141,6 +3152,8 @@ class Payment(Base):
     offset_charge: Mapped["Charge | None"] = relationship(foreign_keys=[offset_charge_id])
     amnesty_for_charge: Mapped["Charge | None"] = relationship(foreign_keys=[amnesty_for_charge_id])
     gift_expense: Mapped["Expense | None"] = relationship(foreign_keys=[gift_expense_id])
+    offset_settlement: Mapped["CounterpartyPayment | None"] = relationship(
+        foreign_keys=[offset_settlement_id], back_populates="offset_payments")
     allocations: Mapped[list["ChargeAllocation"]] = relationship(
         back_populates="payment", cascade="all, delete-orphan"
     )

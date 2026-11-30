@@ -171,6 +171,10 @@
   {% if account_fee_types %}
   <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#createMemberAccountModal" title="{{ _('Добавить лицевой счёт') }}">+ {{ _("Счёт") }}</button>
   {% endif %}
+  {% if offset_creditors and offset_debts %}
+  <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#offsetModal"
+          title="{{ _('Погасить долги человека в счёт того, что ему должен кооператив') }}"><i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>{{ _("Зачесть долг кооператива") }}</button>
+  {% endif %}
   {% if is_privileged() and has_unpaid_penalty %}
   <div class="btn-group">
     <button class="btn btn-sm btn-outline-danger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -265,6 +269,70 @@
         <div class="modal-footer d-flex justify-content-end">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
           <button class="btn btn-primary">{{ _("Создать") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% if offset_creditors and offset_debts %}
+{% set creditor = offset_creditors[0] %}
+<div class="modal fade" id="offsetModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('finance.create_offset', person_id=person.id) }}"
+            oninput="var t=0;this.querySelectorAll('.js-offset-amount').forEach(function(i){var v=parseFloat((i.value||'').replace(/\s/g,'').replace(',','.'));if(!isNaN(v))t+=v;});this.querySelector('.js-offset-total').textContent=t.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Зачёт встречных требований: {name}", name=person.full_name) }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="text-muted small">{{ _("Кооператив должен человеку, человек должен кооперативу — долги гасятся друг другом, без перевода денег (ст. 410 ГК РФ). На выбранные счета записываются платежи «зачётом», долг кооператива перед ним уменьшается на ту же сумму.") }}</p>
+          {% if offset_creditors|length > 1 %}
+          <div class="mb-3">
+            <label class="form-label">{{ _("Чей долг кооператива зачесть") }}</label>
+            <select class="form-select form-select-sm" name="counterparty_id">
+              {% for c in offset_creditors %}<option value="{{ c.counterparty.id }}">{{ c.counterparty.name }} · {{ fmt2(c.owed) }} ₽</option>{% endfor %}
+            </select>
+          </div>
+          {% else %}
+          <input type="hidden" name="counterparty_id" value="{{ creditor.counterparty.id }}">
+          <p>{{ _("Кооператив должен") }}: <strong>{{ fmt2(creditor.owed) }} ₽</strong>
+            <a class="small ms-1" href="{{ url_for('counterparties.detail', counterparty_id=creditor.counterparty.id) }}">{{ _("расчёты с ним") }}</a></p>
+          {% endif %}
+          <table class="table table-sm align-middle">
+            <thead class="small text-muted"><tr><th>{{ _("Счёт") }}</th><th></th><th class="text-end">{{ _("Долг") }}</th><th class="text-end" style="width:9rem">{{ _("Зачесть") }}</th></tr></thead>
+            <tbody>
+              {% set left = namespace(v=creditor.owed) %}
+              {% for d in offset_debts %}
+              {% set take = [d.debt, left.v]|min %}
+              {% set left.v = left.v - take %}
+              <tr>
+                <td class="text-nowrap">{{ d.number }}</td>
+                <td>{{ d.label }}</td>
+                <td class="text-end text-nowrap text-danger">{{ fmt2(d.debt) }} ₽</td>
+                <td><input class="form-control form-control-sm text-end js-offset-amount" inputmode="decimal" name="amount-{{ d.key }}"
+                           value="{{ fmt2(take) if take > 0 else '' }}" aria-label="{{ _('Зачесть по счёту {number}', number=d.number) }}"></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><th colspan="3" class="text-end">{{ _("Итого") }}</th>
+              <th class="text-end text-nowrap"><span class="js-offset-total">{{ fmt2([creditor.owed, offset_debts|sum(attribute="debt")]|min) }}</span> ₽</th></tr></tfoot>
+          </table>
+          <div class="row g-2">
+            <div class="col-sm-4">
+              <label class="form-label">{{ _("Дата") }}</label>
+              <input class="form-control form-control-sm" type="date" name="date" value="{{ today.isoformat() }}" required>
+            </div>
+            <div class="col-sm-8">
+              <label class="form-label">{{ _("Основание") }}</label>
+              <input class="form-control form-control-sm" name="basis" placeholder="{{ _('например: заявление о зачёте от 30.11.2026') }}">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Зачесть") }}</button>
         </div>
       </form>
     </div>

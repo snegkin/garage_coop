@@ -774,7 +774,8 @@ def _income(year: int) -> dict:
         if payment.id not in via_bank:
             # Подарок в счёт взносов (app/gifts.py) — взнос погашен, но денег
             # не было: в «принято не через банк» не входит.
-            if payment.gift_expense_id is None:
+            # Зачёт встречных требований (app/offsets.py) — тоже без денег.
+            if payment.gift_expense_id is None and payment.offset_settlement_id is None:
                 cash_received += payment.amount
             if bank_only:
                 continue
@@ -785,7 +786,7 @@ def _income(year: int) -> dict:
         # Для раскрытия строки: кто и когда заплатил (гараж, счёт, плательщик).
         account = payment.account
         row["payments"].append({
-            "payment": payment, "cash": payment.id not in via_bank, "gift": payment.gift_expense_id is not None,
+            "payment": payment, "cash": payment.id not in via_bank, "gift": payment.gift_expense_id is not None, "offset": payment.offset_settlement_id is not None,
             "garage": payment.garage or (account.garage if account is not None else None),
             "person": payment.payer or (account.person if account is not None else None),
         })
@@ -2420,8 +2421,11 @@ def _drop_cash_payment(expense: Expense) -> None:
         # пересчитано (reallocate), коллекция в сессии могла устареть.
         allocations = database.db_session.query(ExpenseAllocation).filter(
             ExpenseAllocation.expense_id == expense.id).all()
+        # Оплата зачётом встречных требований (app/offsets.py) — не трогать:
+        # её половина на лицевых счетах осталась бы без пары.
         parts = [(a.payment, a.amount) for a in allocations
-                 if a.payment.bank_account_id is None and a.payment.bank_statement_line_id is None]
+                 if a.payment.bank_account_id is None and a.payment.bank_statement_line_id is None
+                 and not a.payment.offset_payments]
     for pay, amount in parts:
         if amount is None or pay.amount <= amount:
             database.db_session.delete(pay)

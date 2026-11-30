@@ -230,7 +230,8 @@
     <tbody>
       <tr class="table-light">
         <th colspan="3">{% if row.person %}<a href="{{ url_for('persons.detail', person_id=row.person.id) }}">{{ row.person.full_name }}</a>{% else %}{{ row.counterparty.name }}{% endif %}
-          <a class="small fw-normal ms-2" href="{{ url_for('counterparties.detail', counterparty_id=row.counterparty.id) }}">{{ _("расчёты с ним (выплата наличными — платёж там)") }}</a></th>
+          <a class="small fw-normal ms-2" href="{{ url_for('counterparties.detail', counterparty_id=row.counterparty.id) }}">{{ _("расчёты с ним (выплата наличными — платёж там)") }}</a>
+          {% if row.person and is_privileged() %}<a class="small fw-normal ms-2" href="{{ url_for('persons.detail', person_id=row.person.id) }}" title="{{ _('Если он должен кооперативу (взносы, электроэнергия, налог), долги можно погасить друг другом: на карточке «Зачесть долг кооператива»') }}">{{ _("зачесть в его долги") }}</a>{% endif %}</th>
         <th class="text-end text-nowrap">{{ fmt2(row.owed) }} ₽</th>
       </tr>
       {% for u in row.unpaid %}
@@ -309,7 +310,7 @@
                         <span class="yr-exp-text">
                           <span class="yr-exp-head">{{ fmt_date(pay.date) }}{% if p.garage %} · <a href="{{ url_for('garages.detail', garage_id=p.garage.id) }}">№{{ p.garage.number }}</a>{% endif %}{% if pay.account %} · <a href="{{ url_for('finance.member_account_detail', account_id=pay.account_id) }}">{{ pay.account.account_number }}</a>{% endif %}</span>
                           {% if p.person %}<span class="yr-exp-desc" title="{{ p.person.full_name }}">{{ p.person.full_name }}</span>{% endif %}
-                          {% if p.gift %}<span class="badge text-bg-light border fw-normal" title="{{ _('Подарок: освобождение от уплаты взносов, денег не было') }}">{{ _("подарком") }}</span>{% elif p.cash %}<span class="badge text-bg-light border fw-normal" title="{{ _('Не через банк: вписан вручную') }}">{{ _("наличными") }}</span>{% endif %}
+                          {% if p.gift %}<span class="badge text-bg-light border fw-normal" title="{{ _('Подарок: освобождение от уплаты взносов, денег не было') }}">{{ _("подарком") }}</span>{% elif p.offset %}<span class="badge text-bg-light border fw-normal" title="{{ _('Зачёт встречных требований: в счёт долга кооператива перед человеком, денег не было') }}">{{ _("зачётом") }}</span>{% elif p.cash %}<span class="badge text-bg-light border fw-normal" title="{{ _('Не через банк: вписан вручную') }}">{{ _("наличными") }}</span>{% endif %}
                         </span>
                         <span class="yr-num">{{ fmt2(pay.amount) }}</span>
                       </li>

@@ -14,7 +14,7 @@ from . import person_revisions
 from .i18n import translate as _
 from .auth import admin_required, login_required, roles_required, is_safe_next_url, login_taken, grant_required
 from .login_generation import generate_password, generate_unique_login
-from .permissions import is_admin, is_board, is_chairman, sync_user_role
+from .permissions import is_admin, is_board, is_chairman, is_privileged, sync_user_role
 from .models import garage_number_key, garage_sort_key
 from .models import (
     Person, Phone, User, RoleEnum, MemberAccount, PersonDataRevision, PersonDataRevisionStatus,
@@ -406,6 +406,13 @@ def detail(person_id):
         garage_link_suggestions(person, owned_ids | {c.garage_id for c in contact_links})
         if is_board() else []
     )
+    # Зачёт встречных требований (app/offsets.py): кооператив должен
+    # человеку и человек — кооперативу. Кнопка — когда есть и то, и другое.
+    offset_creditors, offset_debts = [], []
+    if is_privileged():
+        from . import offsets
+        offset_creditors = offsets.creditors(person)
+        offset_debts = offsets.debts(person) if offset_creditors else []
     # Локальный импорт: applications тянет legal_docs, а тот — persons.
     from .applications import visible_applications
     from .documents import visible_documents
@@ -418,6 +425,7 @@ def detail(person_id):
             if is_board() and ownerships else []
         ),
         has_unpaid_penalty=has_unpaid_penalty, ownerships=ownerships, contact_links=contact_links,
+        offset_creditors=offset_creditors, offset_debts=offset_debts,
         electricity_garages=electricity_garages, garage_suggestions=garage_suggestions,
         revision_rows=revision_rows, revertable_revision_id=revertable_revision_id, court_sections=court_sections, today=dt.date.today(),
         applications=visible_applications(person_id=person.id),

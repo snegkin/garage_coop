@@ -96,6 +96,7 @@
       {{ (server_hostkey.content | b64decode).split()[:2] | join(' ') }}
     # Читает ssh под coop-backup: недоступный файл ssh молча пропускает.
     mode: "0644"
+  register: backup_known_hosts
 
 # --- репозиторий -------------------------------------------------------------
 
@@ -191,7 +192,8 @@
   failed_when: false
 
 # Первый проход — сразу, а не завтра в 12:00; и повторно, пока последний
-# проход неудачный или в конфиге появился кооператив (конфиг изменился).
+# проход неудачный, в конфиге появился кооператив (конфиг изменился) или
+# сменился ключ сервера (переезд на другой VPS под тем же доменом).
 # Удачный — дальше только таймер.
 - name: "[бэкап] Проход агента (первый — несколько минут)"
   ansible.builtin.command: systemctl start coop-backup.service
@@ -201,6 +203,7 @@
     backup_status_old.content is not defined
     or not ((backup_status_old.content | b64decode | from_json).ok | default(false))
     or backup_config is changed
+    or backup_known_hosts is changed
 
 - name: "[бэкап] Итог прохода"
   ansible.builtin.slurp:

@@ -124,7 +124,7 @@
   vars:
     # retired — задача удалена из проекта: строку снимаем, даже если она
     # осталась в cron_enable.
-    job_on: "{{ not item.retired | default(false) and (item.enabled | default(true) or item.name in cron_enable) and item.name not in cron_disable }}"
+    job_on: "{{ not item.retired | default(false) and (item.enabled | default(true) or item.name in cron_enable) and item.name not in cron_disable and not cron_paused | bool }}"
   loop: "{{ cron_jobs }}"
   loop_control:
     label: "{{ item.name }}{{ ' (удалена)' if item.retired | default(false) else ('' if job_on else ' (выкл.)') }}"

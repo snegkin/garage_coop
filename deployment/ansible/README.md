@@ -1,8 +1,8 @@
 # Сервер с нуля (Ansible)
 
-Плейбук `site.yml` поднимает сайт кооператива на чистом VPS: Ubuntu 24.04 или Debian 13 (Debian 12 не подходит: Python 3.11),
+Плейбук `site.yml` поднимает сайт кооператива на чистом VPS: Ubuntu 24.04 или 26.04, Debian 13 (Debian 12 не подходит: Python 3.11),
 gunicorn за nginx, HTTPS от Let's Encrypt, cron, файрвол. БД и файлы
-(`instance/uploads`, `bank_certs`, `bundles`, `dvr`) переносятся с вашего
+(`instance/uploads`, `bank_certs`, `bundles`, `dvr`, `garage_map`, `mail_backup`) переносятся с вашего
 компьютера. Дальнейшие обновления кода делает
 [`deployment/deploy.sh`](../deploy/README.md): с заглушкой
 «Ведутся технические работы», бэкапом и проверкой. Плейбук код только
@@ -77,6 +77,88 @@ COOP_VARS=vars.yml ansible-playbook -i inventory.ini site.yml
 4. **Проверка:** вход, баланс банка, почта, кадры камер. Затем по списку
    в [docs/deployment.md](../../docs/deployment.md#деплой-в-проде).
 
+### Переезд с работающего сервера
+
+Если старый сервер ещё работает, новый можно подготовить заранее и
+переключиться с простоем в несколько минут. Так 30.11.2026 переезжали
+с временного VPS обратно на Beget (Ubuntu 26.04).
+
+**Подготовка (сайты работают на старом сервере):**
+
+1. **Отдельные настройки нового сервера.** Скопируйте `vars.yml` и
+   `inventory.ini`, в копии inventory укажите IP нового сервера, в копии
+   vars — `cron_paused: true`. Иначе оба сервера будут опрашивать банк,
+   MAX/Telegram и eWeLink, и Telegram ответит конфликтом `getUpdates`.
+   Агента бэкапа пока выключите (`local_backup_agent: false`), чтобы он
+   продолжал ходить на старый сервер.
+2. **Данные — со старого сервера, а не с этого компьютера.** Локальная
+   БД — только копия. Снимите БД каждого кооператива на старом сервере
+   через backup API (живая база в WAL, простое копирование файла может
+   дать несогласованный снимок), например:
+
+   ```bash
+   python3 -c "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); t=sqlite3.connect(sys.argv[2]); s.backup(t); t.close()" \
+       /home/coop/garage_coop/instance/coop.db /root/migrate/coop.db
+   ```
+
+   Затем `rsync` снимков и каталогов из `restore_instance_dirs` на этот
+   компьютер, и пути к ним в `restore_db_file` и
+   `restore_source_instance_dir` (у дополнительных кооперативов — те же
+   поля в `coop_extra_instances`). `backups/` переносить не обязательно:
+   история есть в `coop-backup`.
+3. **Что перенести со старого сервера до первого прогона** (root → root,
+   например `ssh старый 'tar -C / -czf - etc/letsencrypt' | ssh новый 'tar -C / -xzpf -'`):
+   - `/etc/letsencrypt` целиком. Пока DNS смотрит на старый сервер,
+     certbot `--webroot` на новом сертификат не получит. С перенесёнными
+     сертификатами плейбук сразу включает HTTPS, а продление заработает
+     после смены DNS.
+   - `/etc/wireguard/wg-coop.key`. Плейбук создаёт ключ, только если
+     файла нет; с прежним ключом роутеры перенастраивать не нужно.
+   - Deploy key `/home/coop/.ssh/id_ed25519{,.pub}`: тогда не нужно
+     добавлять новый в GitHub. Пользователя `coop` создайте заранее
+     (`useradd -m -s /bin/bash coop`), плейбук его примет.
+4. **Прогон** с настройками нового сервера:
+   `COOP_VARS=… ansible-playbook -i … site.yml`. Проверка до смены DNS:
+   `curl --resolve гм-восход.рф:443:<новый IP> https://гм-восход.рф/`
+   (в punycode) — для каждого домена.
+5. TTL A-записей — 600 или меньше.
+
+**Переключение:**
+
+1. На старом сервере сохранить crontab и остановить cron и сайты:
+   ```bash
+   mkdir -p /root/migrate
+   for u in coop coop-auto-moto-2 coop-auto-moto-4; do crontab -u $u -l > /root/migrate/crontab-$u.txt; done
+   systemctl disable --now cron garage-coop garage-coop-coop-auto-moto-2 garage-coop-coop-auto-moto-4
+   ```
+   (имена пользователей и служб — ваших кооперативов). Вернуть —
+   `systemctl enable --now …` теми же именами.
+2. Снять БД заново (шаг 2 подготовки, теперь база не меняется), `rsync`
+   каталогов ещё раз.
+3. На новом сервере `cron_paused: false` и
+   `site.yml -e restore_force=true`: БД и файлы заменятся снятыми,
+   прежние БД останутся в `instance/backups/pre_restore_*.db`, cron
+   включится.
+4. A-записи всех доменов (основных, `aliases`, дополнительных
+   кооперативов, лендингов) — на новый IP. Пока у кого-то в кэше старый
+   адрес, nginx старого сервера показывает ему заглушку «Технические
+   работы» (сайт за ним остановлен). Сбросить кэш у себя:
+   `resolvectl flush-caches`, в Chrome — `chrome://net-internals/#dns`.
+5. `deploy.conf`: `DEPLOY_HOST` — новый адрес. Плейбук этот файл не
+   перезаписывает.
+6. Роутеры кооперативов в VPN — раздел «VPN до роутера кооператива»,
+   «Переезд сервера».
+7. `local_backup_agent: true` и `setup.sh --tags local`: ключ агента
+   ляжет на новый сервер, `known_hosts` обновится, и агент сразу сделает
+   проход. Снимки restic продолжаются с прежними `--host`.
+8. Настройки нового сервера — на место основных (`vars.yml`,
+   `inventory.ini`), прежние удобно оставить как `*.bak` (в `.gitignore`).
+   В них `restore_db_file` лучше очистить: данные уже на сервере.
+
+Старый сервер с остановленными службами — резерв на случай, если новый
+упадёт. Вернуться: залить на старый свежие БД с нового (или из
+`coop-backup`), включить службы и cron, вернуть DNS.
+
 Что делает плейбук:
 
 | Шаг | Теги |
@@ -88,7 +170,7 @@ COOP_VARS=vars.yml ansible-playbook -i inventory.ini site.yml
 | nginx (статика, заглушка, прокси), certbot `--webroot`, HTTPS + HSTS после получения сертификата, reload при продлении | `nginx` |
 | `.env`, systemd-юнит (`repair_db.sh` перед стартом), проверка ответа, cron; при `backup_agent_pubkeys` — первый запуск `backup_offsite`, если `instance/backup_staging/` ещё нет: агент председателя сразу находит, что забрать | `app` |
 | Конфиг `deploy.sh` (`deploy_conf_path`: по умолчанию `~/.config/garage-coop/deploy.conf`, можно `deployment/deploy/deploy.conf`), если его ещё нет | `app` |
-| **На этом компьютере**, если `local_backup_agent: true`: агент бэкапа целиком, для основного кооператива и всех `coop_extra_instances`. Ключ агента сам попадает на сервер (каждому пользователю кооператива), `known_hosts` заполняется ключом сервера из его `/etc/ssh` (без `ssh-keyscan`), пароль restic создаётся один раз. Затем первый проход и таймер | `local` |
+| **На этом компьютере**, если `local_backup_agent: true`: агент бэкапа целиком, для основного кооператива и всех `coop_extra_instances`. Ключ агента сам попадает на сервер (каждому пользователю кооператива), `known_hosts` заполняется ключом сервера из его `/etc/ssh` (без `ssh-keyscan`), пароль restic создаётся один раз. Затем проход (первый; после неудачного; при новом кооперативе или смене ключа сервера, например переезд под тем же доменом) и таймер | `local` |
 | **На этом компьютере**, если `local_ezp_agent: true`: КриптоПро CSP из `agents/ezp/cryptopro/*.deb`, цепочка ФНС в `mRoot`/`mCA`, сертификат КЭП с Рутокена в хранилище `ezp-agent` (токен должен быть вставлен), конфиги, службы и `check`. Пока чего-то не хватает, службы не запускаются, а плейбук пишет, чего именно | `local` |
 
 Агенты ставятся вторым play на `localhost` через sudo, поэтому нужен
@@ -110,6 +192,7 @@ COOP_VARS=vars.yml ansible-playbook -i inventory.ini site.yml
 | Посмотреть, что изменится, ничего не меняя | `site.yml --check --diff` (можно с `--tags …`) |
 | Новый сервер или переезд целиком | `site.yml` — раздел «Переезд» выше |
 | Поменять `vars.yml`: переменные `.env`, cron, домены | `site.yml --tags app` |
+| Выключить весь cron (новый сервер, пока работает старый) | `cron_paused: true`, затем `site.yml --tags app,instances` |
 | Включить или выключить задачу cron (`cron_enable`, `cron_disable`) | `site.yml --tags system,app` — `system` нужен, если задаче нужен пакет (`dvr_snapshot` → `ffmpeg`) |
 | Пакеты, обновления безопасности, swap, файрвол | `site.yml --tags system` |
 | nginx, сертификаты, HTTPS (например, после смены DNS) | `site.yml --tags nginx` |
@@ -282,8 +365,27 @@ IP у кооператива не нужен.
 роутера нет в `lan_vpn_peers`. Туннель при этом работает, но сайт перестаёт
 видеть устройства.
 
+**Переезд сервера.** Если `/etc/wireguard/wg-coop.key` перенесён со
+старого сервера, ключ тот же и роутер менять не нужно, но адрес сервера
+роутер разрешает только при подъёме интерфейса. Поэтому в `openwrt.sh`
+лучше передавать домен, а не IP (подойдёт и латинский `.ru`-алиас: туннелю
+нужен только адрес). На роутере после смены DNS:
+
+```sh
+uci get network.wgserver.endpoint_host        # IP — заменить на домен:
+uci set network.wgserver.endpoint_host=gm-voshod.ru && uci commit network
+/etc/init.d/dnsmasq restart                    # dnsmasq кэширует старый адрес
+ifdown wgcoop; ifup wgcoop
+wg show                                        # endpoint — новый IP, свежий handshake
+```
+
+Если у DNS провайдера ещё старый адрес (`nslookup домен ns1.<DNS-хостинг>`
+уже новый, а через роутер — нет), временно укажите IP и верните домен
+позже. Домен в `endpoint_host` надо переводить на новый сервер вместе с
+сайтами.
+
 На VPS с OpenVZ/LXC модуля ядра WireGuard может не быть. На KVM (Ubuntu
-24.04, Debian 13) он встроен.
+24.04 и 26.04, Debian 13) он встроен.
 
 ## Повторные прогоны
 

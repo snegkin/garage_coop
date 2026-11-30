@@ -131,7 +131,7 @@ app_env_extra: {}                  # любые другие переменны�
 # прежняя сохраняется в instance/backups/pre_restore_*.db).
 restore_db_file: ""                # локальный coop.db; пусто — новая БД через seed.py
 restore_source_instance_dir: ""    # локальный instance/, откуда брать каталоги ниже
-restore_instance_dirs: [uploads, bank_certs, dvr, bundles]
+restore_instance_dirs: [uploads, bank_certs, dvr, bundles, garage_map, mail_backup]
 restore_force: false
 
 # cron пользователя app_user (docs/deployment.md, «Автоматизация»).
@@ -163,6 +163,11 @@ cron_jobs:
 #   cron_disable: [poll_mailbox]
 cron_enable: []
 cron_disable: []
+# Все задачи cron выключены (основной и дополнительные кооперативы), строки
+# снимаются с сервера. Для нового сервера, пока сайты ещё работают на старом:
+# иначе оба опрашивают банк и мессенджеры (README.md, «Переезд с работающего
+# сервера»). Вернуть false и прогнать --tags app,instances.
+cron_paused: false
 
 # --- Агенты на ЭТОМ компьютере (компьютер председателя) -------------------
 # Второй play в site.yml, тег local: deployment/setup.sh --tags local. Нужен sudo на

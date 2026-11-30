@@ -244,7 +244,7 @@ sudo chown -R "$USER" /tmp/coop-restore           # чтобы файлы отк
 |---|---|
 | `backup_staging/coop.db` | `instance/coop.db` |
 | `backup_staging/env` | `.env` проекта |
-| `uploads/`, `bank_certs/`, `bundles/` | `instance/` |
+| `uploads/`, `bank_certs/`, `bundles/`, `garage_map/` | `instance/` |
 | `mail_backup/` | архив писем `.eml`, открывается любым почтовым клиентом; импорт в новый ящик — например `imapsync` или перетаскиванием в Thunderbird |
 
 Новый сервер удобнее всего поднять ansible-плейбуком

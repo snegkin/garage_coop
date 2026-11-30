@@ -204,7 +204,7 @@
     job: "{{ app_dir }}/scripts/{{ job.name }}.sh"
     state: "{{ 'present' if job_on else 'absent' }}"
   vars:
-    job_on: "{{ not job.retired | default(false) and (job.enabled | default(true) or job.name in inst.cron_enable) and job.name not in inst.cron_disable }}"
+    job_on: "{{ not job.retired | default(false) and (job.enabled | default(true) or job.name in inst.cron_enable) and job.name not in inst.cron_disable and not cron_paused | bool }}"
   loop: "{{ cron_jobs }}"
   loop_control:
     loop_var: job

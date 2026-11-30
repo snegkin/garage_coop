@@ -107,3 +107,5 @@ cron_enable: [dvr_snapshot, poll_messengers, poll_ewelink]
 #     public_key: "CzFsCwZsLXmhb165ZCqfj2sHmBOqWrG4/6Cu3wvs6QI="
 #     address: 10.77.0.2
 #     subnets: [192.168.2.0/24]
+#     coop: ""        # чей роутер: "" — основной кооператив, иначе name из
+#                     # coop_extra_instances (подсеть уйдёт в его .env)

@@ -106,6 +106,26 @@ def test_debtor_picker_has_sort_and_age_filter_controls(db, client):
     assert "data-oldest-unpaid-year=" in body
 
 
+def test_debtor_picker_includes_archived_deceased_debtor(db, client):
+    """Умерший должник в архиве (и его счёт тоже в архиве) остаётся в выборе
+    должников — для иска к наследникам; рядом пометка с причиной архива."""
+    _make_coop(db)
+    person = make_person(db, full_name="Умершев Пётр Петрович")
+    garage = make_garage(db, number="17")
+    make_ownership(db, garage, person)
+    _make_debt(db, person, garage, amount="3000.00")
+    person.is_archived = True
+    person.archived_reason = "умер"
+    for ma in db.query(MemberAccount).filter_by(person_id=person.id):
+        ma.is_archived = True
+    db.commit()
+    _board_login(db, client)
+
+    body = client.get("/legal-docs/debtors").get_data(as_text=True)
+    assert f'value="{person.id}"' in body
+    assert '<span class="badge bg-secondary" title="В архиве: умер">умер</span>' in body
+
+
 def test_board_member_cannot_access_court_sections(db, client):
     _make_coop(db)
     _board_login(db, client)

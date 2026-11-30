@@ -43,6 +43,7 @@ deployment/deploy/maintenance.on
 # Локальные конфиги Ansible (секреты, адреса серверов)
 deployment/ansible/inventory.ini
 deployment/ansible/vars.yml
+deployment/ansible/*.bak
 deployment/deploy/deploy.conf
 # Корневые сертификаты УЦ для API банков — deploy.sh кладёт их на сервер
 # в instance/bundles/ (deployment/deploy/README.md, «Сертификаты»), в git не храним

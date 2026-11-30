@@ -154,7 +154,8 @@
     that: staging_manifest.stat.exists
     fail_msg: "backup_offsite не создал backup_staging/MANIFEST.json — см. {{ app_instance_dir }}/logs/backup_offsite.log"
     quiet: true
-  when: backup_agent_pubkeys | length > 0 or local_backup_agent | bool
+  # В --check первый backup_offsite не запускается — проверять нечего.
+  when: (backup_agent_pubkeys | length > 0 or local_backup_agent | bool) and not ansible_check_mode
 
 - name: Внешний бэкап при первом запуске не прошёл (staging для агента готов)
   ansible.builtin.debug:

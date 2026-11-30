@@ -419,3 +419,55 @@ def test_member_can_download_attachment_of_public_page(app, db, client):
     resp = client.get(f"/wiki/attachments/{att.id}/public.conf")
     assert resp.status_code == 200
     assert resp.data == b"config contents"
+
+
+# ---------------------------------------------------------------------------
+# Пароли ||…|| на внутренних страницах — только администратору (app/wiki_secrets.py)
+# ---------------------------------------------------------------------------
+
+SECRET_BODY = "Link1, 192.168.2.1\n\nLogin: root\nPassword: ||s3cr3t-pw||\n\nWi-Fi: ||wifi-key||"
+
+
+def test_board_sees_page_but_not_passwords(db, client):
+    page = _make_page(db, is_internal=True, title="Link1", body=SECRET_BODY)
+    public = _make_page(db, title="Wi-Fi для всех", body="PASS: ||member-wifi||")
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    html = client.get(f"/wiki/{page.slug}").get_data(as_text=True)
+    assert "192.168.2.1" in html and "Login: root" in html
+    assert "s3cr3t-pw" not in html and "wifi-key" not in html and html.count("🔒") >= 2
+    # на открытой странице скрытый текст — для всех
+    assert "member-wifi" in client.get(f"/wiki/{public.slug}").get_data(as_text=True)
+
+
+def test_admin_sees_passwords(db, client):
+    page = _make_page(db, is_internal=True, title="Link1", body=SECRET_BODY)
+    make_user(db, "wadmin", "pass1234", role=RoleEnum.BOARD, is_admin=True)
+    db.commit()
+    login(client, "wadmin", "pass1234")
+    html = client.get(f"/wiki/{page.slug}").get_data(as_text=True)
+    assert "s3cr3t-pw" in html and "wifi-key" in html
+    assert "s3cr3t-pw" in client.get(f"/wiki/{page.id}/edit").get_data(as_text=True)
+
+
+def test_board_edit_keeps_passwords_without_seeing_them(db, client):
+    page = _make_page(db, is_internal=True, title="Link1", body=SECRET_BODY)
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    form = client.get(f"/wiki/{page.id}/edit").get_data(as_text=True)
+    assert "s3cr3t-pw" not in form and "||🔒 скрыто 1||" in form and "||🔒 скрыто 2||" in form
+    # правка текста: первый пароль оставили, второй удалили, добавили свой; галку «внутренняя» сняли
+    new_body = "Link1, 192.168.2.1 (штанга)\n\nPassword: ||🔒 скрыто 1||\n\nНовый: ||mine||\n\nЧужая метка: ||🔒 скрыто 9||"
+    client.post(f"/wiki/{page.id}/edit", data={"title": "Link1", "body": new_body, "parent_id": ""})
+    db.expire_all()
+    page = db.get(WikiPage, page.id)
+    assert page.body == "Link1, 192.168.2.1 (штанга)\n\nPassword: ||s3cr3t-pw||\n\nНовый: ||mine||\n\nЧужая метка: "
+    assert page.is_internal  # с паролями страница не становится открытой
+
+
+def test_offline_snapshot_hides_passwords_for_board(db, client):
+    _make_page(db, is_internal=True, title="Link1", body=SECRET_BODY)
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    raw = client.get("/offline/snapshot.json").get_data(as_text=True)
+    assert "192.168.2.1" in raw and "s3cr3t-pw" not in raw

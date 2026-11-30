@@ -31,7 +31,7 @@
         </div>
       </div>
     </div>
-    <div class="card-text card-text--always-tiled">{{ render_wiki_html(page.body) }}</div>
+    <div class="card-text card-text--always-tiled">{{ render_wiki_html(page.body, page) }}</div>
 
     {% set gallery_attachments = page.attachments | rejectattr("is_inline") | list %}
     {% set gallery_images = gallery_attachments | selectattr("is_image") | list %}

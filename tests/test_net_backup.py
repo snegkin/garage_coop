@@ -65,7 +65,7 @@ def test_key_and_authorized_line(app):
         pub = net_backup.public_key()
         assert pub.startswith("ssh-ed25519 ") and pub.endswith(net_backup.KEY_COMMENT)
         plain = net_backup.authorized_line([])
-        assert plain.startswith('command="sysupgrade -b -",no-pty,') and "no-port-forwarding" in plain
+        assert plain.startswith('command="sysupgrade -k -b -",no-pty,') and "no-port-forwarding" in plain
         jump = net_backup.authorized_line(["192.168.1.8"])
         assert 'permitopen="192.168.1.8:22"' in jump and "no-port-forwarding" not in jump
         assert jump.endswith(pub)
@@ -78,10 +78,10 @@ def test_route_through_neighbor(db, app, lan):
     assert ip == "192.168.1.8" and jump.id == link1.id
     assert [o.title for o in net_backup.forward_candidates(link1)] == ["Link0"]
     assert net_backup.forward_candidates(hot) == []
-    cmd = net_backup.ssh_command(link0, ip, jump, "sysupgrade -b -")
+    cmd = net_backup.ssh_command(link0, ip, jump, net_backup.BACKUP_CMD)
     proxy = next(c for c in cmd if c.startswith("ProxyCommand="))
     assert "-W %h:%p" in proxy and "root@192.168.2.1" in proxy and "HostKeyAlias=coop-net-%d" % link1.id in proxy
-    assert cmd[-2:] == ["root@192.168.1.8", "sysupgrade -b -"] and "BatchMode=yes" in cmd
+    assert cmd[-2:] == ["root@192.168.1.8", "sysupgrade -k -b -"] and "BatchMode=yes" in cmd
     assert f"HostKeyAlias=coop-net-{link0.id}" in cmd
 
 
@@ -247,3 +247,66 @@ def test_run_ssh_passes_password_via_askpass(app, tmp_path):
         fail.chmod(0o700)
         with pytest.raises(net_backup.NetBackupError, match="не пустило"):
             net_backup.run_ssh([str(fail)])
+
+
+def test_archive_gets_restore_script_and_packages_summary(db, app):
+    _l0, _l1, hot = _topology(db)
+    pkgs = b"wireguard-tools\toverlay\nkmod-wireguard\toverlay\nbusybox\trom\n"
+    item = net_backup.store_backup(hot, make_archive(dict(BASE, **{net_backup.PACKAGES_FILE: pkgs})), dt.datetime(2026, 11, 1))
+    db.commit()
+    summary = net_backup.archive_summary(item)
+    assert summary["packages"] == ["kmod-wireguard", "wireguard-tools"] and summary["restore"]
+    assert summary["configs"] == ["network", "wireless"] and "/etc/shadow" in summary["other"]
+    with tarfile.open(os.path.join(app.config["UPLOAD_FOLDER"], item.file_path)) as tar:
+        script = tar.getmember(net_backup.RESTORE_SCRIPT)
+        assert script.mode == 0o755 and b"apk add" in tar.extractfile(script).read()
+    # тот же список в другом порядке — та же версия; дописанный скрипт в сравнении не участвует
+    reordered = b"kmod-wireguard\toverlay\nbusybox\trom\nwireguard-tools\toverlay\n"
+    assert net_backup.store_backup(hot, make_archive(dict(BASE, **{net_backup.PACKAGES_FILE: reordered})),
+                                   dt.datetime(2026, 11, 2)) is None
+
+
+def _restore_worker(tmp_path, pm, installed):
+    """Внутренний скрипт доустановки — с подменёнными путями и командами."""
+    body = net_backup.RESTORE_SCRIPT_BODY
+    worker = body.split("<<'EOS'\n", 1)[1].split("\nEOS\n", 1)[0]
+    lst = tmp_path / "installed_packages.txt"
+    lst.write_text("wireguard-tools\toverlay\nkmod-wireguard\toverlay\nbusybox\trom\n")
+    log = tmp_path / "calls"
+    worker = worker.replace("/etc/backup/installed_packages.txt", str(lst)).replace("/tmp/coop-restore-packages.log", str(tmp_path / "log"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    have = " ".join(installed)
+    fakes = {
+        "apk": f'echo "apk $*" >> {log}\n[ "$1 $2" = "info -e" ] && case " {have} " in *" $3 "*) exit 0;; *) exit 1;; esac\nexit 0',
+        "opkg": f'echo "opkg $*" >> {log}\n[ "$1" = status ] && case " {have} " in *" $2 "*) echo "Package: $2";; esac\nexit 0',
+        "logger": f'echo "logger $*" >> {log}',
+        "reboot": f'echo reboot >> {log}',
+        "sync": "true",
+    }
+    for name, text in fakes.items():
+        if name == "apk" and pm != "apk":
+            continue
+        f = bin_dir / name
+        f.write_text("#!/bin/sh\n" + text + "\n")
+        f.chmod(0o755)
+    script = tmp_path / "worker.sh"
+    script.write_text(worker)
+    import subprocess
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    subprocess.run(["sh", str(script)], env=env, check=True, timeout=10)
+    return log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("pm", ["apk", "opkg"])
+def test_restore_script_installs_missing_packages(tmp_path, pm):
+    calls = _restore_worker(tmp_path, pm, installed=["kmod-wireguard"])
+    add = "apk add" if pm == "apk" else "opkg install"
+    assert f"{add} wireguard-tools" in calls and f"{add} kmod-wireguard" not in calls
+    assert "busybox" not in calls.replace("info -e busybox", "")  # пакеты прошивки не трогает
+    assert f"{pm} update" in calls and calls.strip().endswith("reboot")
+
+
+def test_restore_script_nothing_missing_no_reboot(tmp_path):
+    calls = _restore_worker(tmp_path, "opkg", installed=["kmod-wireguard", "wireguard-tools"])
+    assert "reboot" not in calls and "update" not in calls

@@ -100,6 +100,15 @@
       {% if obj.backup_error %}<div class="text-danger">{{ obj.backup_error }}{% if obj.backup_checked_at %} <span class="text-muted">({{ obj.backup_checked_at.strftime("%d.%m.%Y %H:%M") }})</span>{% endif %}</div>{% endif %}
       {% if nb.forwarded %}<div class="text-muted">{{ _("пускает к") }} {{ nb.forwarded|join(", ") }}</div>{% endif %}
       {% if nb.missing %}<div class="text-warning-emphasis">{{ _("Ключ на этом устройстве не пускает к {names}: подключите его заново и отметьте их.", names=nb.missing|map(attribute="title")|map("default", "?", true)|join(", ")) }}</div>{% endif %}
+      {% if nb.summary %}
+      <details class="mt-1">
+        <summary>{{ _("Что в копии") }}</summary>
+        <div class="mt-1"><span class="text-muted">{{ _("Настройки") }} /etc/config:</span> {{ nb.summary.configs|join(", ") }}</div>
+        <div><span class="text-muted">{{ _("Пакеты сверх прошивки") }}:</span> {{ nb.summary.packages|join(", ") if nb.summary.packages else _("нет") }}</div>
+        {% if nb.summary.restore %}<div class="text-muted">{{ _("После сброса восстановите копию в LuCI: устройство само доставит эти пакеты и перезагрузится.") }}</div>{% endif %}
+        <div class="text-muted text-break">{{ _("Другие файлы") }}: {{ nb.summary.other|join(", ") }}</div>
+      </details>
+      {% endif %}
       <form class="gm-device-form gm-reload-card d-inline" data-url="{{ url_for('garage_map.net_backup_run', object_id=obj.id) }}">
         <button class="btn btn-sm btn-outline-secondary mt-1" type="submit"><i class="bi bi-arrow-repeat"></i> {{ _("Снять копию сейчас") }}</button>
       </form>

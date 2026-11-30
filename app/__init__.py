@@ -93,8 +93,15 @@ def create_app(config_class=Config):
     # не нужна (см. news_format.render_html docstring).
     # wiki_vars.substitute — живые данные ({{тариф_членам}} и т.п.) до
     # markdown-рендера, чтобы статьи не устаревали при смене тарифа.
-    app.jinja_env.globals["render_wiki_html"] = lambda text: news_format.render_html(
-        wiki_vars.substitute(text), collapse_long_code=True)
+    def render_wiki_html(text, page=None):
+        # Пароли (||…|| на внутренних страницах) — только администратору, см. app/wiki_secrets.py.
+        from . import wiki_secrets
+        from .permissions import is_admin
+        hide = page is not None and wiki_secrets.hidden_for(page.is_internal, is_admin())
+        html = news_format.render_html(
+            wiki_vars.substitute(wiki_secrets.mask_text(text) if hide else text), collapse_long_code=True)
+        return wiki_secrets.unmask_html(html) if hide else html
+    app.jinja_env.globals["render_wiki_html"] = render_wiki_html
     app.jinja_env.globals["wiki_variables"] = wiki_vars.variable_list
     app.jinja_env.globals["phone_link"] = contact_format.phone_link
     from .phone_format import format_phone

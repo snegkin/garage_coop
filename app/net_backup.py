@@ -20,7 +20,10 @@
     устройствам, которые администратор отметил при подключении (поле
     backup_forward; роутеры по умолчанию не отмечены). Чтобы добавить
     устройство, промежуточное подключают заново;
-  - копия — архив sysupgrade -b, как «Создать архив» в LuCI. Архив каждый
+  - копия — архив sysupgrade -k -b, как «Создать архив» в LuCI, плюс список
+    пакетов, поставленных сверх прошивки. Сайт дописывает в архив скрипт
+    первой загрузки (RESTORE_SCRIPT): восстановили копию на сброшенное
+    устройство — оно само доставит пакеты и перезагрузится. Архив каждый
     раз другой (даты внутри), поэтому сравнивается содержимое файлов:
     новая версия сохраняется, только если настройки изменились
     (GarageMapObjectFile.auto=True, content_hash, changes — какие файлы
@@ -54,6 +57,51 @@ from .models import GarageMapObject, GarageMapObjectFile
 
 BACKUP_KINDS = ("wifi",)  # OpenWrt-устройства на схеме — Wi-Fi (роутеры, хотспоты, мосты, репитеры)
 KEY_NAME = "net_backup_key"
+# -k — в архив и список пакетов, поставленных сверх прошивки (/etc/backup/installed_packages.txt).
+BACKUP_CMD = "sysupgrade -k -b -"
+PACKAGES_FILE = "etc/backup/installed_packages.txt"
+# Сайт дописывает в сохранённый архив скрипт первой загрузки: после
+# восстановления (в том числе на сброшенное устройство) он сам доставит
+# пакеты из списка и перезагрузит устройство. В сравнении версий не участвует.
+RESTORE_SCRIPT = "etc/uci-defaults/99-coop-restore-packages"
+RESTORE_SCRIPT_BODY = r"""#!/bin/sh
+# Добавлено сайтом кооператива в копию настроек. Выполняется один раз при
+# первой загрузке после восстановления из этой копии: доустанавливает пакеты,
+# которые стояли на устройстве сверх прошивки (/etc/backup/installed_packages.txt),
+# и перезагружает устройство. Ход — в /tmp/coop-restore-packages.log и logread.
+[ -s /etc/backup/installed_packages.txt ] || exit 0
+cat > /tmp/coop-restore-packages.sh <<'EOS'
+LIST=/etc/backup/installed_packages.txt
+LOG=/tmp/coop-restore-packages.log
+PKGS=$(awk -F'	' '$2 == "overlay" { print $1 }' "$LIST")
+[ -n "$PKGS" ] || exit 0
+if command -v apk >/dev/null 2>&1; then PM=apk; else PM=opkg; fi
+have() {
+    if [ "$PM" = apk ]; then apk info -e "$1" >/dev/null 2>&1
+    else [ -n "$(opkg status "$1" 2>/dev/null)" ]; fi
+}
+need=""
+for p in $PKGS; do have "$p" || need="$need $p"; done
+[ -n "$need" ] || exit 0
+logger -t coop-restore "installing packages:$need"
+n=0
+until $PM update >>"$LOG" 2>&1; do
+    n=$((n + 1))
+    if [ $n -ge 60 ]; then logger -t coop-restore "no package repository, see $LOG"; exit 1; fi
+    sleep 30
+done
+failed=""
+for p in $need; do
+    if [ "$PM" = apk ]; then apk add "$p" >>"$LOG" 2>&1 || failed="$failed $p"
+    else opkg install "$p" >>"$LOG" 2>&1 || failed="$failed $p"; fi
+done
+logger -t coop-restore "packages restored${failed:+, failed:$failed}; rebooting"
+sync
+reboot
+EOS
+start-stop-daemon -S -b -x /bin/sh -- /tmp/coop-restore-packages.sh
+exit 0
+"""
 KEY_COMMENT = "garage-coop-backup"
 KEEP_AUTO = 20
 MAX_ARCHIVE = 20 * 1024 * 1024
@@ -112,7 +160,7 @@ def public_key() -> str:
 def authorized_line(forward: list[str]) -> str:
     """Строка для /etc/dropbear/authorized_keys: только копия настроек,
     проброс — только к устройствам за этим (ip:22)."""
-    opts = ['command="sysupgrade -b -"', "no-pty", "no-agent-forwarding", "no-X11-forwarding"]
+    opts = [f'command="{BACKUP_CMD}"', "no-pty", "no-agent-forwarding", "no-X11-forwarding"]
     if forward:
         opts += [f'permitopen="{ip}:22"' for ip in forward]
     else:
@@ -260,15 +308,71 @@ def manifest(data: bytes) -> dict[str, str]:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
             result = {}
             for member in tar.getmembers():
+                name = _member_name(member)
+                if name == RESTORE_SCRIPT:
+                    continue
                 if member.isfile():
-                    result[member.name.lstrip("./")] = hashlib.sha256(tar.extractfile(member).read()).hexdigest()
+                    content = tar.extractfile(member).read()
+                    if name == PACKAGES_FILE:  # порядок строк зависит от find — сравниваем по составу
+                        content = b"\n".join(sorted(content.splitlines()))
+                    result[name] = hashlib.sha256(content).hexdigest()
                 elif member.issym():
-                    result[member.name.lstrip("./")] = "->" + member.linkname
+                    result[name] = "->" + member.linkname
     except (tarfile.TarError, gzip.BadGzipFile, EOFError, OSError):
         raise NetBackupError(_("Устройство вернуло не архив настроек.")) from None
     if not any(name.startswith("etc/config/") for name in result):
         raise NetBackupError(_("В архиве нет /etc/config: это не копия настроек OpenWrt."))
     return result
+
+
+def _member_name(member: tarfile.TarInfo) -> str:
+    name = member.name
+    while name.startswith("./"):
+        name = name[2:]
+    return name.lstrip("/")
+
+
+def with_restore_script(data: bytes) -> bytes:
+    """Архив с дописанным скриптом доустановки пакетов (RESTORE_SCRIPT)."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as src, tarfile.open(fileobj=out, mode="w:gz") as dst:
+        mtime = 0
+        for member in src.getmembers():
+            if _member_name(member) == RESTORE_SCRIPT:
+                continue
+            mtime = max(mtime, member.mtime)
+            dst.addfile(member, src.extractfile(member) if member.isfile() else None)
+        body = RESTORE_SCRIPT_BODY.encode()
+        info = tarfile.TarInfo(RESTORE_SCRIPT)
+        info.size, info.mode, info.mtime = len(body), 0o755, mtime
+        dst.addfile(info, io.BytesIO(body))
+    return out.getvalue()
+
+
+def archive_summary(item: GarageMapObjectFile) -> dict | None:
+    """Что в копии: файлы настроек и пакеты сверх прошивки — для карточки."""
+    try:
+        with open(os.path.join(_upload_folder(), item.file_path), "rb") as fh:
+            data = fh.read()
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            names, packages, restore = [], [], False
+            for member in tar.getmembers():
+                name = _member_name(member)
+                restore = restore or name == RESTORE_SCRIPT
+                if not member.isfile() or name == RESTORE_SCRIPT:
+                    continue
+                if name == PACKAGES_FILE:
+                    for line in tar.extractfile(member).read().decode("utf-8", "replace").splitlines():
+                        pkg, _sep, where = line.partition("\t")
+                        if where.strip() == "overlay":
+                            packages.append(pkg.strip())
+                else:
+                    names.append("/" + name)
+    except (OSError, tarfile.TarError, gzip.BadGzipFile, EOFError):
+        return None
+    configs = sorted(n.removeprefix("/etc/config/") for n in names if n.startswith("/etc/config/"))
+    return {"configs": configs, "other": sorted(n for n in names if not n.startswith("/etc/config/")),
+            "packages": sorted(set(packages)), "restore": restore}
 
 
 def content_hash(files: dict[str, str]) -> str:
@@ -323,7 +427,7 @@ def store_backup(obj: GarageMapObject, data: bytes, now: dt.datetime | None = No
         return None
     stored = f"{os.urandom(16).hex()}.tar.gz"
     with open(os.path.join(_upload_folder(), stored), "wb") as fh:
-        fh.write(data)
+        fh.write(with_restore_script(data))
     item = GarageMapObjectFile(
         object_id=obj.id, file_path=stored, uploaded_at=now, auto=True, content_hash=digest,
         original_name=f"{_safe_name(obj)}-{now:%Y-%m-%d-%H%M}.tar.gz",
@@ -346,7 +450,7 @@ def backup_object(obj: GarageMapObject, now: dt.datetime | None = None) -> Garag
     obj.backup_checked_at = now
     try:
         ip, jump = route(obj)
-        data = run_ssh(ssh_command(obj, ip, jump, "sysupgrade -b -"))
+        data = run_ssh(ssh_command(obj, ip, jump, BACKUP_CMD))
         item = store_backup(obj, data, now)
     except NetBackupError as exc:
         obj.backup_error = str(exc)[:1000]
@@ -414,6 +518,8 @@ def card_context(obj: GarageMapObject) -> dict:
         ctx["candidates"] = forward_candidates(obj)
         # за устройством ждут копии те, к кому ключ на нём пока не пускает
         ctx["missing"] = [o for o in ctx["candidates"] if o.net_backup and object_ip(o) not in ctx["forwarded"]]
+    latest = _latest_auto(obj)
+    ctx["summary"] = archive_summary(latest) if latest else None
     return ctx
 
 

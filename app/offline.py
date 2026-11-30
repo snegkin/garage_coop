@@ -282,13 +282,21 @@ OFFLINE_FILE_EXT = {".pdf", ".txt"}
 def _wiki_snapshot(media: list[str]) -> list[dict]:
     """Страницы вики готовым HTML (тот же рендер, что на сайте, без
     сворачивания длинных листингов — на оффлайн-странице нет его скрипта).
-    Внутренние страницы — тоже: слепок только для правления."""
-    from . import news_format, wiki_vars
+    Внутренние страницы — тоже: слепок только для правления (пароли в них —
+    только администратору)."""
+    from . import news_format, wiki_secrets, wiki_vars
+    from .permissions import is_admin
 
     ctx = wiki_vars.Context()
+    admin = is_admin()
     pages = []
     for page in database.db_session.query(WikiPage).order_by(WikiPage.title, WikiPage.id):
-        html = str(news_format.render_html(wiki_vars.substitute(page.body or "", ctx)))
+        # пароли внутренних страниц — только администратору (app/wiki_secrets.py)
+        hide = wiki_secrets.hidden_for(page.is_internal, admin)
+        body = wiki_secrets.mask_text(page.body or "") if hide else (page.body or "")
+        html = str(news_format.render_html(wiki_vars.substitute(body, ctx)))
+        if hide:
+            html = str(wiki_secrets.unmask_html(html))
         media.extend(m.replace("&amp;", "&") for m in _WIKI_ATTACHMENT_SRC.findall(html))
         images, files = [], []
         for att in page.attachments:

@@ -28,10 +28,10 @@ from flask import (
 from . import audit
 from . import database
 from . import notifications
-from . import wiki_vars
+from . import wiki_secrets, wiki_vars
 from .i18n import translate as _
 from .auth import login_required, roles_required
-from .permissions import is_board
+from .permissions import is_admin, is_board
 from .models import WikiPage, WikiAttachment, RoleEnum
 from .uploads import save_upload, WIKI_ATTACHMENT_ALLOWED_EXT
 from .garages import ALLOWED_PHOTO_EXT
@@ -335,14 +335,23 @@ def edit(page_id):
         if parent_id is not None and parent_id in _descendant_ids(page):
             flash(_("Нельзя сделать родителем саму страницу или её же подраздел."), "danger")
             all_pages = database.db_session.query(WikiPage).all()
-            return render_template("wiki/form.html", page=page,
+            return render_template("wiki/form.html", page=page, body_text=_form_body(page),
                                     parent_options=_parent_options(all_pages, exclude_ids=_descendant_ids(page)),
                                     preselected_parent_id=None)
 
+        body = f["body"]
+        is_internal = bool(f.get("is_internal"))
+        if wiki_secrets.hidden_for(page.is_internal, is_admin()):
+            # в форме были метки вместо паролей — возвращаем прежние пароли
+            body = wiki_secrets.restore_secrets(body, page.body)
+            if not is_internal and wiki_secrets.has_secrets(body):
+                is_internal = True
+                flash(_("На странице есть пароли — она осталась только для правления. "
+                        "Открыть её всем может администратор сайта."), "warning")
         page.title = f["title"]
         page.parent_id = parent_id
-        page.body = f["body"]
-        page.is_internal = bool(f.get("is_internal"))
+        page.body = body
+        page.is_internal = is_internal
         page.updated_at = dt.datetime.utcnow()
         page.updated_by_id = g.user.id
 
@@ -352,7 +361,7 @@ def edit(page_id):
                 if att.id in remove_ids:
                     database.db_session.delete(att)
 
-        _sync_inline_attachments(page, f["body"])
+        _sync_inline_attachments(page, body)
         _save_attachments(page)
         audit.record("wiki.edit", f"Изменена страница вики «{page.title}»", entity_type="wiki", entity_id=page.id)
         database.db_session.commit()
@@ -360,9 +369,16 @@ def edit(page_id):
         return redirect(url_for("wiki.view", slug=page.slug))
 
     all_pages = database.db_session.query(WikiPage).all()
-    return render_template("wiki/form.html", page=page,
+    return render_template("wiki/form.html", page=page, body_text=_form_body(page),
                             parent_options=_parent_options(all_pages, exclude_ids=_descendant_ids(page)),
                             preselected_parent_id=None)
+
+
+def _form_body(page: WikiPage) -> str:
+    """Текст для формы правки: пароли внутренней страницы — метками, если правит не администратор."""
+    if wiki_secrets.hidden_for(page.is_internal, is_admin()):
+        return wiki_secrets.mask_for_edit(page.body)
+    return page.body or ""
 
 
 @bp.route("/<int:page_id>/delete", methods=["POST"])

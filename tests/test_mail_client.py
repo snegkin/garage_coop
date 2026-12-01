@@ -325,6 +325,47 @@ def test_imap_list_messages_reports_has_attachments(monkeypatch):
     assert by_uid == {"1": True, "2": False}
 
 
+def test_imap_summary_with_literal_inside_bodystructure(monkeypatch):
+    """Beget отдаёт 8-битное имя вложения literal'ом внутри BODYSTRUCTURE —
+    imaplib режет ответ на несколько кортежей, первый из них уже не заголовки.
+    Раньше письмо выходило без даты и темы и уезжало в конец списка."""
+    header = (
+        b"Subject: =?UTF-8?q?=D0=A1=D1=87=D0=B5=D1=82?=\r\n"
+        b"From: Ozon <mailer@sender.ozon.ru>\r\nDate: Mon, 30 Nov 2026 19:08:31 +0000\r\n\r\n"
+    )
+    name = "Счет-оферта attachment.pdf".encode()
+    fdata = [
+        (b'59 (UID 68 FLAGS () BODYSTRUCTURE (("text" "html" ("charset" "UTF-8") NIL NIL "quoted-printable" 5 1 NIL NIL NIL NIL)'
+         b'("application" "pdf" NIL {%d}' % len(name), name),
+        (b' NIL "base64" 10 NIL ("attachment" ("filename" {%d}' % len(name), name),
+        (b')) NIL NIL) "mixed" ("boundary" "b") NIL NIL NIL) BODY[HEADER.FIELDS (SUBJECT FROM TO DATE)] {%d}' % len(header), header),
+        b")",
+    ]
+    fake = FakeImapConn({})
+    fake.uid = lambda command, *args: ("OK", fdata)
+    monkeypatch.setattr(mail_client, "_connect_imap", lambda settings: fake)
+
+    with mail_client.get_incoming_client(_imap_settings()) as client:
+        summary = client._fetch_summary(b"68")
+    assert summary.subject == "Счет"
+    assert summary.from_addr == "mailer@sender.ozon.ru"
+    assert summary.date is not None and summary.date.day == 30
+    assert summary.seen is False
+    assert summary.has_attachments is True
+
+
+def test_split_fetch_response_ignores_attachment_word_in_filename():
+    name = b"attachment.pdf"
+    fdata = [
+        (b'1 (UID 1 FLAGS (\\Seen) BODYSTRUCTURE ("application" "pdf" NIL {%d}' % len(name), name),
+        (b' NIL "base64" 10) BODY[HEADER.FIELDS (SUBJECT)] {3}', b"S\r\n"),
+        b")",
+    ]
+    meta, header = mail_client._split_fetch_response(fdata)
+    assert header == b"S\r\n"
+    assert not mail_client._ATTACHMENT_DISPOSITION_RE.search(meta)
+
+
 def _email(subject, from_addr, to_addr="member@example.com", date_str="Fri, 04 Sep 2026 12:00:00 +0300"):
     msg = EmailMessage(policy=email.policy.default)
     msg["Subject"] = subject

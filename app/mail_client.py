@@ -242,9 +242,13 @@ def _parse_date(msg: email.message.Message) -> dt.datetime | None:
     if not raw:
         return None
     try:
-        return email.utils.parsedate_to_datetime(str(raw))
+        parsed = email.utils.parsedate_to_datetime(str(raw))
     except (TypeError, ValueError):
         return None
+    # В местное время сервера (как garage_map/backup_status): иначе в списке
+    # время в поясе отправителя — письмо Ozon в 22:08 МСК показывалось «19:08»
+    # и сортировка выглядела перепутанной. Без пояса в заголовке — как есть.
+    return parsed.astimezone() if parsed.tzinfo else parsed
 
 
 def _get_content(part: email.message.Message) -> str:
@@ -530,6 +534,31 @@ _FLAGS_RE = re.compile(rb"FLAGS \(([^)]*)\)")
 _ATTACHMENT_DISPOSITION_RE = re.compile(rb'"attachment"', re.IGNORECASE)
 
 
+def _split_fetch_response(fdata) -> tuple[bytes, bytes | None]:
+    """Ответ FETCH (FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ...]) —
+    в общую строку метаданных и байты заголовков. imaplib режет ответ по
+    literal-блокам {n}: обычно это один кортеж (мета, заголовки), но если
+    сервер передал literal'ом что-то внутри BODYSTRUCTURE (Beget так шлёт
+    8-битное имя вложения — «Счет-оферта на заказ.pdf» от Ozon), кортежей
+    несколько и первый — уже не заголовки. Заголовки — literal после
+    «BODY[HEADER...]», остальное (флаги, «attachment») собираем в одну строку
+    без содержимого прочих literal'ов — имя файла «attachment» не должно
+    сработать как disposition."""
+    meta_parts: list[bytes] = []
+    header_bytes = None
+    for part in fdata:
+        if isinstance(part, tuple):
+            meta, literal = part[0], part[1]
+            meta_parts.append(meta)
+            if header_bytes is None and re.search(rb"BODY\[HEADER[^\]]*\] \{\d+\}$", meta):
+                header_bytes = literal
+            else:
+                meta_parts.append(b'""')  # literal внутри BODYSTRUCTURE (имя файла) — само содержимое не нужно
+        elif isinstance(part, bytes):
+            meta_parts.append(part)
+    return b" ".join(meta_parts), header_bytes
+
+
 class ImapMailClient(IncomingMailClient):
     supports_folders = True
     supports_flags = True
@@ -599,7 +628,9 @@ class ImapMailClient(IncomingMailClient):
             raise MailError(f"IMAP FETCH: {exc}") from exc
         if typ != "OK" or not fdata or not isinstance(fdata[0], tuple):
             return None
-        meta_line, header_bytes = fdata[0]
+        meta_line, header_bytes = _split_fetch_response(fdata)
+        if header_bytes is None:
+            return None
         flags_match = _FLAGS_RE.search(meta_line)
         flags = flags_match.group(1).split() if flags_match else []
         msg = email.message_from_bytes(header_bytes, policy=email.policy.default)

@@ -17,9 +17,10 @@
   <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('governance.view') }}">{{ _("← Все созывы") }}</a>
 </div>
 
-{% if is_chairman() %}
+{% if can_manage_board_terms() %}
 <div class="d-flex gap-2 mb-3">
   <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#addMemberModal">+ {{ _("Добавить в состав") }}</button>
+  <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editTermModal"><i class="bi bi-pencil" aria-hidden="true"></i> {{ _("Изменить созыв") }}</button>
   {% if is_current %}
   <form method="post" action="{{ url_for('governance.apply_term', term_id=term.id) }}" onsubmit="return confirm('{{ _('Применить этот состав к правам доступа? У людей, не входящих в список, права правления/председателя будут сняты; у входящих — выставлены по списку. Назначение бухгалтера этим действием не затрагивается.') }}')">
     <button class="btn btn-sm btn-secondary">{{ _("Применить состав к правам доступа") }}</button>
@@ -34,14 +35,14 @@
 {% endif %}
 
 <table class="table table-bordered bg-body sortable">
-  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Роль в правлении") }}</th><th>{{ _("Роль (доп.)") }}</th>{% if is_chairman() %}<th class="no-sort"></th>{% endif %}</tr></thead>
+  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Роль в правлении") }}</th><th>{{ _("Роль (доп.)") }}</th>{% if can_manage_board_terms() %}<th class="no-sort"></th>{% endif %}</tr></thead>
   <tbody>
     {% for m in term.members %}
     <tr>
       <td>{{ m.person.full_name }}</td>
       <td>{% if m.is_chairman %}<span class="badge bg-primary">{{ _("председатель") }}</span>{% else %}<span class="badge bg-info text-dark">{{ _("член правления") }}</span>{% endif %}</td>
       <td>{{ m.role or "—" }}</td>
-      {% if is_chairman() %}
+      {% if can_manage_board_terms() %}
       <td class="text-nowrap">
         <button class="btn btn-sm btn-outline-primary btn-icon-square" data-bs-toggle="modal" data-bs-target="#editMemberModal{{ m.id }}" title="{{ _('Изменить') }}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
         <form method="post" action="{{ url_for('governance.delete_board_member', term_id=term.id, member_id=m.id) }}" class="d-inline" onsubmit="return confirm('{{ _('Убрать из состава?') }}')">
@@ -56,7 +57,46 @@
   </tbody>
 </table>
 
-{% if is_chairman() %}
+{% if can_manage_board_terms() %}
+<div class="modal fade" id="editTermModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('governance.edit_term', term_id=term.id) }}" data-ajax>
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Изменить созыв") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3 mb-3">
+            <div class="col-sm-6">
+              <label class="form-label">{{ _("Дата начала полномочий") }}</label>
+              <input class="form-control" type="date" name="start_date" value="{{ term.start_date.isoformat() }}" required>
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label">{{ _("Дата окончания") }}</label>
+              <input class="form-control" type="date" name="end_date" value="{{ term.end_date.isoformat() if term.end_date else '' }}">
+              <div class="form-text">{{ _("Пусто — созыв действует.") }}</div>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">{{ _("Протокол общего собрания") }}</label>
+            <select class="form-select" name="elected_by_meeting_id" data-searchable>
+              <option value="">{{ _("без протокола") }}</option>
+              {% for mt in meetings %}
+              <option value="{{ mt.id }}" {{ "selected" if mt.id == term.elected_by_meeting_id }}>{{ fmt_date(mt.date) }}{% if mt.agenda %} — {{ mt.agenda[:60] }}{% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Сохранить") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <div class="modal fade" id="addMemberModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-lg">
     <div class="modal-content">

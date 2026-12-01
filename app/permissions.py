@@ -28,6 +28,13 @@ def is_chairman() -> bool:
     return g.user is not None and g.user.role == RoleEnum.CHAIRMAN
 
 
+def can_manage_board_terms() -> bool:
+    """Созывы правления и их состав ведёт председатель; админ сайта — тоже
+    (дозаполнить состав, внесённый при запуске, когда председатель сам
+    сайтом не пользуется)."""
+    return is_chairman() or is_admin()
+
+
 def is_privileged() -> bool:
     """
     Только председатель или бухгалтер. Рядовой член правления (BOARD) НЕ

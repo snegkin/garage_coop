@@ -197,6 +197,19 @@ def admin_required(view):
     return wrapped
 
 
+def board_terms_required(view):
+    """Созывы правления: председатель или админ сайта
+    (permissions.can_manage_board_terms)."""
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if not (g.user.role == RoleEnum.CHAIRMAN or g.user.is_admin):
+            flash(_("Недостаточно прав для этого действия."), "danger")
+            return redirect(url_for("main.dashboard"))
+        return view(*args, **kwargs)
+    return wrapped
+
+
 def grant_required(code: str):
     """Технический раздел администратора (permissions.ADMIN_SECTIONS, can) —
     код раздела нужен для пунктов меню («Мои разделы в меню»)."""

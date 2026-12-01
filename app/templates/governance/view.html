@@ -33,7 +33,7 @@
 
 <div class="d-flex justify-content-between align-items-center mb-2">
   <h5 class="mb-0">{{ _("Созывы правления") }}</h5>
-  {% if is_chairman() %}
+  {% if can_manage_board_terms() %}
   <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#newTermModal">+ {{ _("Новый созыв") }}</button>
   {% endif %}
 </div>
@@ -151,6 +151,41 @@
   </div>
 </div>
 
+<div class="modal fade" id="newCommissionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('governance.create_commission') }}">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Новый состав ревизионной комиссии") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label">{{ _("Дата начала полномочий") }}</label>
+            <input class="form-control" type="date" name="start_date" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">{{ _("Протокол общего собрания") }}</label>
+            <select class="form-select" name="elected_by_meeting_id" data-searchable required>
+              <option value=""></option>
+              {% for m in meetings %}
+              <option value="{{ m.id }}">{{ fmt_date(m.date) }}{% if m.agenda %} — {{ m.agenda[:60] }}{% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <p class="text-muted small">{{ _("Действующий состав (если есть) будет автоматически закрыт этой датой.") }}</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Создать") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if can_manage_board_terms() %}
 <div class="modal fade" id="newTermModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
@@ -178,39 +213,6 @@
             </div>
           </div>
           <p class="text-muted small">{{ _("Действующий созыв (если есть) будет автоматически закрыт этой датой.") }}</p>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
-          <button class="btn btn-primary">{{ _("Создать") }}</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
-
-<div class="modal fade" id="newCommissionModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-lg">
-    <div class="modal-content">
-      <form method="post" action="{{ url_for('governance.create_commission') }}">
-        <div class="modal-header">
-          <h5 class="modal-title">{{ _("Новый состав ревизионной комиссии") }}</h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-        </div>
-        <div class="modal-body">
-          <div class="mb-3">
-            <label class="form-label">{{ _("Дата начала полномочий") }}</label>
-            <input class="form-control" type="date" name="start_date" required>
-          </div>
-          <div class="mb-3">
-            <label class="form-label">{{ _("Протокол общего собрания") }}</label>
-            <select class="form-select" name="elected_by_meeting_id" data-searchable required>
-              <option value=""></option>
-              {% for m in meetings %}
-              <option value="{{ m.id }}">{{ fmt_date(m.date) }}{% if m.agenda %} — {{ m.agenda[:60] }}{% endif %}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <p class="text-muted small">{{ _("Действующий состав (если есть) будет автоматически закрыт этой датой.") }}</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>

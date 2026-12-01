@@ -9,7 +9,7 @@ from . import elections
 from . import audit
 from . import audit_format
 from .i18n import translate as _
-from .auth import login_required, roles_required
+from .auth import login_required, roles_required, board_terms_required
 from .permissions import sync_user_role
 from .models import (
     BoardTerm, BoardMember, RevisionCommission, RevisionCommissionMember,
@@ -179,7 +179,7 @@ def _apply_board_term_flags(term: BoardTerm) -> int:
 
 
 @bp.route("/board-terms/new", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@board_terms_required
 def create_term():
     f = request.form
     if not f.get("elected_by_meeting_id"):
@@ -207,9 +207,11 @@ def term_detail(term_id):
     if term is None:
         abort(404)
     persons = database.db_session.query(Person).order_by(Person.full_name).all()
+    meetings = database.db_session.query(GeneralMeeting).order_by(GeneralMeeting.date.desc()).all()
     return render_template(
         "governance/term_detail.html",
         term=term,
+        meetings=meetings,
         is_current=(term.id == _current_term().id if _current_term() else False),
         persons=persons,
         board_candidate_ids=elections.candidate_person_ids(ElectionPosition.BOARD),
@@ -217,8 +219,56 @@ def term_detail(term_id):
     )
 
 
+@bp.route("/board-terms/<int:term_id>/edit", methods=["POST"])
+@board_terms_required
+def edit_term(term_id):
+    """Правка самого созыва: даты полномочий и протокол избрания (состав —
+    отдельными формами ниже). Протокол необязателен: первый созыв, внесённый
+    при запуске системы, мог быть без него (setup_wizard.board_init)."""
+    term = database.db_session.get(BoardTerm, term_id)
+    if term is None:
+        abort(404)
+    f = request.form
+    try:
+        start_date = dt.date.fromisoformat(f["start_date"])
+        end_date = dt.date.fromisoformat(f["end_date"]) if f.get("end_date") else None
+    except (KeyError, ValueError):
+        flash(_("Укажите дату начала полномочий."), "danger")
+        return redirect(url_for("governance.term_detail", term_id=term.id))
+    if end_date is not None and end_date < start_date:
+        flash(_("Дата окончания раньше даты начала."), "danger")
+        return redirect(url_for("governance.term_detail", term_id=term.id))
+    if end_date is None:
+        other_open = database.db_session.query(BoardTerm).filter(
+            BoardTerm.end_date.is_(None), BoardTerm.id != term.id,
+        ).first()
+        if other_open is not None:
+            flash(_("Действующий созыв может быть только один — укажите дату окончания."), "danger")
+            return redirect(url_for("governance.term_detail", term_id=term.id))
+    meeting_id = int(f["elected_by_meeting_id"]) if f.get("elected_by_meeting_id") else None
+    if meeting_id is not None and database.db_session.get(GeneralMeeting, meeting_id) is None:
+        abort(400)
+
+    changed = []
+    if start_date != term.start_date:
+        changed.append(f"начало {audit.format_date(term.start_date)} → {audit.format_date(start_date)}")
+    if end_date != term.end_date:
+        changed.append(
+            f"окончание {audit.format_date(term.end_date) if term.end_date else 'нет'}"
+            f" → {audit.format_date(end_date) if end_date else 'нет'}"
+        )
+    if meeting_id != term.elected_by_meeting_id:
+        changed.append("протокол избрания")
+    if changed:
+        term.start_date, term.end_date, term.elected_by_meeting_id = start_date, end_date, meeting_id
+        audit.record("board_term.edit", "Изменён созыв правления: " + ", ".join(changed))
+        database.db_session.commit()
+        flash(_("Созыв изменён."), "success")
+    return redirect(url_for("governance.term_detail", term_id=term.id))
+
+
 @bp.route("/board-terms/<int:term_id>/close", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@board_terms_required
 def close_term(term_id):
     term = database.db_session.get(BoardTerm, term_id)
     if term is None:
@@ -232,7 +282,7 @@ def close_term(term_id):
 
 
 @bp.route("/board-terms/<int:term_id>/apply", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@board_terms_required
 def apply_term(term_id):
     term = database.db_session.get(BoardTerm, term_id)
     if term is None:
@@ -249,7 +299,7 @@ def apply_term(term_id):
 
 
 @bp.route("/board-terms/<int:term_id>/members/new", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@board_terms_required
 def add_board_member(term_id):
     term = database.db_session.get(BoardTerm, term_id)
     if term is None:
@@ -285,7 +335,7 @@ def add_board_member(term_id):
 
 
 @bp.route("/board-terms/<int:term_id>/members/<int:member_id>/edit", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@board_terms_required
 def edit_board_member(term_id, member_id):
     member = database.db_session.get(BoardMember, member_id)
     if member is None or member.term_id != term_id:
@@ -311,7 +361,7 @@ def edit_board_member(term_id, member_id):
 
 
 @bp.route("/board-terms/<int:term_id>/members/<int:member_id>/delete", methods=["POST"])
-@roles_required(RoleEnum.CHAIRMAN)
+@board_terms_required
 def delete_board_member(term_id, member_id):
     member = database.db_session.get(BoardMember, member_id)
     if member is None or member.term_id != term_id:

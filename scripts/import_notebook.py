@@ -11,7 +11,8 @@
 
 PAGES.py — файл расшифровки (в нём персональные данные — держать рядом с
 БД кооператива, в INSTANCE_DIR, НЕ в репозитории). Дозагрузка: гаражи,
-которые уже есть в БД, пропускаются (о них — строка в отчёте), люди ищутся
+которые уже есть в БД, пропускаются (о них — строка в отчёте), а пустые (заведённые
+по схеме, без собственника, счётчика и начислений) — заполняются, люди ищутся
 по ФИО без учёта регистра и переиспользуются. --dry-run — всё посчитать,
 показать отчёт и откатить.
 
@@ -350,6 +351,19 @@ def archive_owner_contacts(s, owner_contacts):
     return archived
 
 
+def _is_blank(s, garage) -> bool:
+    """Гараж без собственников, истории владения, лиц для связи, счётчиков, начислений и платежей."""
+    return not (
+        s.query(GarageOwnership).filter_by(garage_id=garage.id).first()
+        or s.query(GarageOwnershipEvent).filter_by(garage_id=garage.id).first()
+        or s.query(GarageContact).filter_by(garage_id=garage.id).first()
+        or s.query(ElectricityMeter).filter_by(garage_id=garage.id).first()
+        or s.query(Charge).filter_by(garage_id=garage.id).first()
+        or s.query(MemberAccount).filter_by(garage_id=garage.id).first()
+        or garage.payments
+    )
+
+
 def import_pages(pages):
     s = database.db_session
     ft = {f.code: f for f in s.query(FeeType).all()}
@@ -380,18 +394,27 @@ def import_pages(pages):
             persons[key] = p
         return persons[key]
 
-    report, totals, skipped = [], defaultdict(Decimal), []
+    report, totals, skipped, filled = [], defaultdict(Decimal), [], []
     existing = {g.number for g in s.query(Garage).all()}
 
     for number in sorted(pages.G, key=lambda n: (len(n), n)):
-        if number in existing:
-            skipped.append(number)
-            continue
         spec = pages.G[number]
-        garage = Garage(number=number, area_sqm=DEFAULT_AREA, coefficient=Decimal("1"), comment=spec.get("comment"))
-        s.add(garage)
-        s.flush()
-        s.add(PersonalAccount(garage_id=garage.id, account_number=electricity_account_number(garage.id)))
+        if number in existing:
+            # Гараж, заведённый пустым (например, по схеме территории), заполняется;
+            # гараж с собственником, счётчиком или начислениями — пропускается.
+            garage = s.query(Garage).filter_by(number=number).one()
+            if not _is_blank(s, garage):
+                skipped.append(number)
+                continue
+            if spec.get("comment"):
+                garage.comment = "\n".join(filter(None, [garage.comment, spec["comment"]]))
+            filled.append(number)
+        else:
+            garage = Garage(number=number, area_sqm=DEFAULT_AREA, coefficient=Decimal("1"), comment=spec.get("comment"))
+            s.add(garage)
+            s.flush()
+        if s.query(PersonalAccount).filter_by(garage_id=garage.id).first() is None:
+            s.add(PersonalAccount(garage_id=garage.id, account_number=electricity_account_number(garage.id)))
 
         owner = None
         gbal = Decimal("0")          # paid − charged по счёту гаража
@@ -557,7 +580,7 @@ def import_pages(pages):
     archived = archive_former_owners(s, set(persons_touched(persons)))
     archived += archive_owner_contacts(s, owner_contacts)
     archived += restored
-    return report, totals, created_persons, skipped, archived
+    return report, totals, created_persons, skipped, archived, filled
 
 
 def main():
@@ -570,7 +593,7 @@ def main():
     app = create_app()
     with app.test_request_context():
         from flask import g
-        report, totals, created_persons, skipped, archived = import_pages(pages)
+        report, totals, created_persons, skipped, archived, filled = import_pages(pages)
         if report:
             g.user = database.db_session.query(User).order_by(User.id).first()
             audit.record(
@@ -593,6 +616,8 @@ def main():
         print("\nАрхив людей (выбывшие собственники и их контакты; возвращённые из архива):")
         for line in archived:
             print(f"  {line}")
+    if filled:
+        print(f"\nЗаполнены пустые гаражи, заведённые раньше: {', '.join(filled)}")
     if skipped:
         print(f"\nПропущены (уже есть в БД): {', '.join(skipped)}")
     print(f"\nГаражей: {len(report)}, новых людей: {created_persons}. Начислено: ЭЭ {totals['el']}, взносы "

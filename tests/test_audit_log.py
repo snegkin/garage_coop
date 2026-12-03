@@ -305,3 +305,24 @@ def test_non_edit_actions_never_collapse(app, db):
         audit.record("payment.create", "Платёж 2", entity_type="member_account", entity_id=1, actor=user)
         db.commit()
     assert db.query(AuditLog).filter_by(action="payment.create").count() == 2
+
+
+def test_repeated_settings_saves_collapse(app, db):
+    # «Настройки входа через Яндекс/VK обновлены» трижды за утро — одна строка
+    user = make_user(db, "boarduser", "pass1234", role=RoleEnum.BOARD, person=make_person(db))
+    other = make_user(db, "other", "pass1234", role=RoleEnum.BOARD, person=make_person(db, full_name="Другой"))
+    db.commit()
+    with app.test_request_context():
+        audit.record("external_login.settings_save", "включены: —", actor=user)
+        db.flush()
+        audit.record("auth.login", "вход", entity_type="user", entity_id=user.id, actor=user)
+        db.flush()
+        audit.record("external_login.settings_save", "включены: Яндекс ID", actor=user)
+        db.flush()
+        audit.record("max.settings_save", "MAX", actor=user)  # другое действие — отдельно
+        db.flush()
+        audit.record("external_login.settings_save", "включены: Яндекс ID, VK ID", actor=other)
+        db.commit()
+    rows = db.query(AuditLog).filter_by(action="external_login.settings_save").order_by(AuditLog.id).all()
+    assert [r.summary for r in rows] == ["включены: Яндекс ID", "включены: Яндекс ID, VK ID"]
+    assert db.query(AuditLog).filter_by(action="max.settings_save").count() == 1

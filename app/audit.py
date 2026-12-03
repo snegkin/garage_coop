@@ -79,12 +79,35 @@ def _is_edit_action(action: str) -> bool:
     return action.endswith(".edit") or action.endswith("_edit")
 
 
+def _is_settings_action(action: str) -> bool:
+    """Сохранение настроек раздела (без сущности): повторные сохранения
+    подряд — одна строка с последним итогом, как правки одной сущности."""
+    return action.endswith(("settings_save", ".settings", "credential_save", "credentials"))
+
+
 def _coalesce_target(action: str, entity_type: str | None, entity_id: int | None, user) -> AuditLog | None:
     """Запись, в которую можно влить эту правку: последняя по той же
     сущности (кем бы ни сделана), если она от того же пользователя, не
     старше COALESCE_WINDOW и это та же правка или создание этой сущности
     (wiki.create → wiki.edit, power.reading_add → power.reading_edit).
-    Чужая запись между правками разрывает цепочку."""
+    Чужая запись между правками разрывает цепочку.
+
+    Сохранение настроек (_is_settings_action) — последняя запись того же
+    действия, если она того же пользователя и не старше COALESCE_WINDOW."""
+    if _is_settings_action(action) and user is not None:
+        last = (
+            database.db_session.query(AuditLog)
+            .filter(AuditLog.action == action,
+                    AuditLog.entity_type.is_(None) if entity_type is None else AuditLog.entity_type == entity_type,
+                    AuditLog.entity_id.is_(None) if entity_id is None else AuditLog.entity_id == entity_id)
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            .first()
+        )
+        if last is None or last.actor_user_id != user.id:
+            return None
+        if dt.datetime.utcnow() - last.created_at > COALESCE_WINDOW:
+            return None
+        return last
     if not _is_edit_action(action) or entity_type is None or entity_id is None or user is None:
         return None
     last = (

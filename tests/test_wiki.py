@@ -204,6 +204,19 @@ def test_board_can_edit_page(db, client):
     assert updated.is_internal is True
 
 
+def test_body_saved_with_lf(db, client):
+    # браузер присылает textarea с CRLF — в базе только LF
+    page = _make_page(db, is_internal=False, title="Строки")
+    db.commit()
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    client.post(f"/wiki/{page.id}/edit", data={"title": "Строки", "body": "раз\r\n\r\nдва\r\n"})
+    db.expire_all()
+    assert db.query(WikiPage).get(page.id).body == "раз\n\nдва\n"
+    client.post("/wiki/new", data={"title": "Новая", "body": "а\r\nб"})
+    assert db.query(WikiPage).filter_by(title="Новая").one().body == "а\nб"
+
+
 def test_board_can_delete_leaf_page(db, client):
     page = _make_page(db, is_internal=False, title="To Delete")
     db.commit()

@@ -288,6 +288,12 @@ def list_pages():
     return render_template("wiki/list.html", tree=tree)
 
 
+def _lf(text: str) -> str:
+    """Браузер отправляет textarea с CRLF (так по стандарту HTML), в базе
+    храним LF — как пишут скрипты и импорт, чтобы тексты сравнивались."""
+    return text.replace("\r\n", "\n")
+
+
 @bp.route("/new", methods=["GET", "POST"])
 @roles_required(RoleEnum.BOARD)
 def create():
@@ -298,12 +304,12 @@ def create():
             title=f["title"],
             slug=_unique_slug(_slugify(f["title"])),
             parent_id=parent_id,
-            body=f["body"],
+            body=_lf(f["body"]),
             is_internal=bool(f.get("is_internal")),
             author_id=g.user.id,
         )
         database.db_session.add(page)
-        _sync_inline_attachments(page, f["body"])
+        _sync_inline_attachments(page, page.body)
         _save_attachments(page)
         database.db_session.flush()
         audit.record("wiki.create", f"Добавлена страница вики «{page.title}»", entity_type="wiki", entity_id=page.id)
@@ -339,7 +345,7 @@ def edit(page_id):
                                     parent_options=_parent_options(all_pages, exclude_ids=_descendant_ids(page)),
                                     preselected_parent_id=None)
 
-        body = f["body"]
+        body = _lf(f["body"])
         is_internal = bool(f.get("is_internal"))
         if wiki_secrets.hidden_for(page.is_internal, is_admin()):
             # в форме были метки вместо паролей — возвращаем прежние пароли

@@ -1,0 +1,2 @@
+{% macro ts(d) %}{% if d %}<span data-utc-datetime="{{ d.isoformat() }}Z">{{ fmt_date(d) }} {{ d.strftime("%H:%M") }}</span>{% endif %}{% endmacro %}
+{% macro who(user) %}{% if user %}{{ user.username }}{% endif %}{% endmacro %}

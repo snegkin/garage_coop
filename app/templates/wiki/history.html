@@ -1,0 +1,33 @@
+{% import "wiki/_history_macros.html" as h %}
+{% extends "base.html" %}
+{% block title %}{{ _("История") }}: {{ page.title }}{% endblock %}
+{% block content %}
+{% if page.deleted_at %}
+<a href="{{ url_for('wiki.deleted_pages') }}" class="d-inline-block mb-3">&larr; {{ _("Удалённые страницы") }}</a>
+{% else %}
+<a data-back-link data-back-label="&larr; {{ _('Назад') }}" href="{{ url_for('wiki.view', slug=page.slug) }}" class="d-inline-block mb-3">&larr; {{ page.title }}</a>
+{% endif %}
+
+<h3>{{ _("История") }}: {{ page.title }}</h3>
+<p class="text-muted small">{{ _("Перед каждой правкой прежний текст сохраняется здесь. Откройте версию, чтобы посмотреть её и отличия от текущей, и при необходимости восстановить.") }}</p>
+
+<div class="list-group bg-body">
+  <div class="list-group-item">
+    <div class="d-flex justify-content-between flex-wrap gap-2">
+      <div><strong>{{ _("Текущая версия") }}</strong>{% if page.deleted_at %} <span class="badge bg-danger">{{ _("удалена") }}</span>{% endif %}</div>
+      <div class="text-muted small">{{ h.ts(page.updated_at or page.created_at) }} {{ h.who(page.updated_by if page.updated_at else page.author) }}</div>
+    </div>
+  </div>
+  {% for rev in revisions %}
+  <a class="list-group-item list-group-item-action" href="{{ url_for('wiki.revision', page_id=page.id, revision_id=rev.id) }}">
+    <div class="d-flex justify-content-between flex-wrap gap-2">
+      <div>{{ rev.title }}{% if rev.title != page.title %} <span class="text-muted small">({{ _("прежний заголовок") }})</span>{% endif %}</div>
+      <div class="text-muted small">{{ h.ts(rev.edited_at) }} {{ h.who(rev.edited_by) }}</div>
+    </div>
+    <div class="text-muted small">{{ _("заменена") }} {{ h.ts(rev.created_at) }} {{ h.who(rev.created_by) }}</div>
+  </a>
+  {% else %}
+  <div class="list-group-item text-muted">{{ _("Прежних версий пока нет: история ведётся с первой правки после её появления.") }}</div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,52 @@
+{% import "wiki/_history_macros.html" as h %}
+{% extends "base.html" %}
+{% block title %}{{ _("Прежняя версия") }}: {{ rev.title }}{% endblock %}
+{% block content %}
+<a href="{{ url_for('wiki.history', page_id=page.id) }}" class="d-inline-block mb-3">&larr; {{ _("История") }}: {{ page.title }}</a>
+
+<div class="card bg-body mb-3">
+  <div class="card-body">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+      <div>
+        <div class="text-muted small">{{ _("Прежняя версия") }}</div>
+        <h3 class="card-title mb-0">{{ rev.title }}</h3>
+      </div>
+      <div class="text-end text-muted small">
+        {% if rev.is_internal %}<span class="badge bg-secondary">{{ _("внутренняя") }}</span><br>{% endif %}
+        {{ h.ts(rev.edited_at) }} {{ h.who(rev.edited_by) }}
+      </div>
+    </div>
+    <div class="card-text card-text--always-tiled">{{ render_wiki_html(rev.body, shown) }}</div>
+
+    {% if not page.deleted_at %}
+    <form method="post" action="{{ url_for('wiki.restore_revision', page_id=page.id, revision_id=rev.id) }}" class="mt-4"
+          onsubmit="return confirm('{{ _("Восстановить эту версию? Текущий текст останется в истории.") }}')">
+      <button class="btn btn-sm btn-primary"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> {{ _("Восстановить эту версию") }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card bg-body">
+  <div class="card-body">
+    <h6>{{ _("Отличия от текущей версии") }}</h6>
+    {% if rev.title != page.title %}
+    <div class="small mb-2">{{ _("Заголовок") }}: <del class="text-danger">{{ rev.title }}</del> &rarr; <ins class="text-success">{{ page.title }}</ins></div>
+    {% endif %}
+    {% if diff %}
+    <pre class="wiki-diff small mb-0">{% for kind, line in diff %}{% if kind == "@" %}<span class="text-muted">…</span>
+{% elif kind == "-" %}<span class="wiki-diff-del">- {{ line }}</span>
+{% elif kind == "+" %}<span class="wiki-diff-add">+ {{ line }}</span>
+{% else %}  {{ line }}
+{% endif %}{% endfor %}</pre>
+    {% else %}
+    <p class="text-muted small mb-0">{{ _("Текст не отличается от текущего.") }}</p>
+    {% endif %}
+  </div>
+</div>
+<style>
+.wiki-diff { white-space: pre-wrap; word-break: break-word; }
+.wiki-diff-del { display: block; background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
+.wiki-diff-add { display: block; background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+</style>
+{% endblock %}

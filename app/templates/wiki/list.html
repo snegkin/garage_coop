@@ -5,7 +5,10 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3>{{ _("Вики") }}</h3>
   {% if is_board() %}
-  <a class="btn btn-primary" href="{{ url_for('wiki.create') }}">+ {{ _("Добавить страницу") }}</a>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary btn-icon-square" href="{{ url_for('wiki.deleted_pages') }}" title="{{ _('Удалённые страницы') }}"><i class="bi bi-trash" aria-hidden="true"></i></a>
+    <a class="btn btn-primary" href="{{ url_for('wiki.create') }}">+ {{ _("Добавить страницу") }}</a>
+  </div>
   {% endif %}
 </div>
 

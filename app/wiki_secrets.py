@@ -43,6 +43,11 @@ def unmask_html(html) -> Markup:
     return Markup(str(html).replace(_TOKEN, badge))
 
 
+def mask_plain(text: str | None) -> str:
+    """Для сравнения версий: каждый пароль — одной и той же меткой без номера."""
+    return _SPOILER_RE.sub("||🔒 скрыто||", text or "")
+
+
 def mask_for_edit(text: str | None) -> str:
     counter = iter(range(1, 10_000))
     return _SPOILER_RE.sub(lambda m: f"||🔒 скрыто {next(counter)}||", text or "")

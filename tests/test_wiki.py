@@ -225,7 +225,17 @@ def test_board_can_delete_leaf_page(db, client):
     login(client, "board1", "pass1234")
     resp = client.post(f"/wiki/{page.id}/delete")
     assert resp.status_code == 302
-    assert db.query(WikiPage).get(page.id) is None
+    db.expire_all()
+    deleted = db.query(WikiPage).get(page.id)
+    assert deleted.deleted_at is not None  # мягкое удаление
+    assert client.get(f"/wiki/{deleted.slug}").status_code == 404
+    assert "To Delete" not in client.get("/wiki/").get_data(as_text=True)
+    assert "To Delete" in client.get("/wiki/deleted").get_data(as_text=True)
+
+    client.post(f"/wiki/{page.id}/undelete")
+    db.expire_all()
+    assert db.query(WikiPage).get(page.id).deleted_at is None
+    assert client.get(f"/wiki/{deleted.slug}").status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -484,3 +494,85 @@ def test_offline_snapshot_hides_passwords_for_board(db, client):
     login(client, "board1", "pass1234")
     raw = client.get("/offline/snapshot.json").get_data(as_text=True)
     assert "192.168.2.1" in raw and "s3cr3t-pw" not in raw
+
+
+# ---------------------------------------------------------------------------
+# История правок
+# ---------------------------------------------------------------------------
+
+def test_edit_keeps_previous_version_and_restore(db, client):
+    from app.models import WikiPageRevision
+    page = _make_page(db, is_internal=False, title="Сеть")
+    page.body = "старый текст"
+    db.commit()
+    _make_board(db)
+    login(client, "board1", "pass1234")
+
+    client.post(f"/wiki/{page.id}/edit", data={"title": "Сеть", "body": "новый текст"})
+    # сохранение без изменений версию не плодит
+    client.post(f"/wiki/{page.id}/edit", data={"title": "Сеть", "body": "новый текст"})
+    db.expire_all()
+    revs = db.query(WikiPageRevision).filter_by(page_id=page.id).all()
+    assert [r.body for r in revs] == ["старый текст"]
+
+    html = client.get(f"/wiki/{page.id}/history/{revs[0].id}").get_data(as_text=True)
+    assert "старый текст" in html and "wiki-diff-add" in html
+
+    client.post(f"/wiki/{page.id}/history/{revs[0].id}/restore")
+    db.expire_all()
+    assert db.query(WikiPage).get(page.id).body == "старый текст"
+    bodies = sorted(r.body for r in db.query(WikiPageRevision).filter_by(page_id=page.id))
+    assert bodies == ["новый текст", "старый текст"]
+
+
+def test_history_only_for_board(db, client):
+    page = _make_page(db, is_internal=False, title="Открытая")
+    db.commit()
+    _make_member(db)
+    login(client, "member1", "pass1234")
+    assert client.get(f"/wiki/{page.id}/history").status_code in (302, 403)
+    assert client.get("/wiki/deleted").status_code in (302, 403)
+
+
+def test_history_hides_secrets_from_non_admin(db, client):
+    from app.models import WikiPageRevision
+    page = _make_page(db, is_internal=True, title="Камеры")
+    page.body = "пароль ||qwerty123||"
+    db.commit()
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    client.post(f"/wiki/{page.id}/edit", data={"title": "Камеры", "body": "пароль ||🔒 скрыто 1|| и ещё", "is_internal": "on"})
+    db.expire_all()
+    rev = db.query(WikiPageRevision).filter_by(page_id=page.id).one()
+    assert rev.body == "пароль ||qwerty123||"
+    html = client.get(f"/wiki/{page.id}/history/{rev.id}").get_data(as_text=True)
+    assert "qwerty123" not in html
+
+
+def test_restore_keeps_secret_version_internal(db, client):
+    from app.models import WikiPageRevision
+    page = _make_page(db, is_internal=False, title="Было внутренним")
+    db.add(WikiPageRevision(page=page, title="Было внутренним", body="||секрет||", is_internal=True))
+    db.commit()
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    rev = db.query(WikiPageRevision).filter_by(page_id=page.id).one()
+    client.post(f"/wiki/{page.id}/history/{rev.id}/restore")
+    db.expire_all()
+    assert db.query(WikiPage).get(page.id).is_internal is True
+
+
+def test_undelete_into_root_when_parent_deleted(db, client):
+    section = _make_page(db, is_internal=False, title="Раздел")
+    child = _make_page(db, is_internal=False, title="Подстраница", parent_id=section.id)
+    db.commit()
+    _make_board(db)
+    login(client, "board1", "pass1234")
+    client.post(f"/wiki/{child.id}/delete")
+    client.post(f"/wiki/{section.id}/delete")  # подстраница удалена — раздел можно удалить
+    db.expire_all()
+    assert db.query(WikiPage).get(section.id).deleted_at is not None
+    client.post(f"/wiki/{child.id}/undelete")
+    db.expire_all()
+    restored = db.query(WikiPage).get(child.id)
+    assert restored.deleted_at is None and restored.parent_id is None

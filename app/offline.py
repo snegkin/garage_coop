@@ -290,7 +290,7 @@ def _wiki_snapshot(media: list[str]) -> list[dict]:
     ctx = wiki_vars.Context()
     admin = is_admin()
     pages = []
-    for page in database.db_session.query(WikiPage).order_by(WikiPage.title, WikiPage.id):
+    for page in database.db_session.query(WikiPage).filter(WikiPage.deleted_at.is_(None)).order_by(WikiPage.title, WikiPage.id):
         # пароли внутренних страниц — только администратору (app/wiki_secrets.py)
         hide = wiki_secrets.hidden_for(page.is_internal, admin)
         body = wiki_secrets.mask_text(page.body or "") if hide else (page.body or "")

@@ -17,8 +17,10 @@
 cooperative.documents — тот же приём здесь).
 """
 import datetime as dt
+import difflib
 import os
 import re
+from types import SimpleNamespace
 
 from flask import (
     Blueprint, render_template, request, redirect, url_for, flash, abort,
@@ -32,7 +34,7 @@ from . import wiki_secrets, wiki_vars
 from .i18n import translate as _
 from .auth import login_required, roles_required
 from .permissions import is_admin, is_board
-from .models import WikiPage, WikiAttachment, RoleEnum
+from .models import WikiPage, WikiAttachment, WikiPageRevision, RoleEnum
 from .uploads import save_upload, WIKI_ATTACHMENT_ALLOWED_EXT
 from .garages import ALLOWED_PHOTO_EXT
 from .news_format import render_html
@@ -74,6 +76,18 @@ def _unique_slug(base_slug: str, exclude_id: int | None = None) -> str:
             return slug
         slug = f"{base_slug}-{suffix}"
         suffix += 1
+
+
+def _live_pages():
+    """Страницы, которые показываются: без удалённых (WikiPage.deleted_at)."""
+    return database.db_session.query(WikiPage).filter(WikiPage.deleted_at.is_(None)).all()
+
+
+def _live_page_or_404(page_id: int) -> WikiPage:
+    page = database.db_session.get(WikiPage, page_id)
+    if page is None or page.deleted_at is not None:
+        abort(404)
+    return page
 
 
 # ---------------------------------------------------------------------------
@@ -138,11 +152,11 @@ def _descendant_ids(page):
     родителя в форме редактирования нельзя было выбрать саму страницу или
     её же потомка (иначе дерево зациклится)."""
     ids = {page.id}
-    stack = list(page.children)
+    stack = list(page.live_children)
     while stack:
         node = stack.pop()
         ids.add(node.id)
-        stack.extend(node.children)
+        stack.extend(node.live_children)
     return ids
 
 
@@ -171,8 +185,11 @@ def _parent_options(all_pages, exclude_ids=frozenset()):
 def _sync_inline_attachments(page: WikiPage, body_text: str):
     """См. news.py: _sync_inline_attachments — тот же приём для страницы
     вики: забирает свои осиротевшие inline-вложения, на которые появилась
-    ссылка в новом теле, удаляет прикреплённые inline, ссылку на которые
-    убрали. Файлы is_inline=False (обычные вложения, см. _save_attachments)
+    ссылка в новом теле. В отличие от новостей, inline-картинку, ссылку на
+    которую убрали из текста, НЕ удаляет: на неё ссылается прежняя версия
+    в истории (WikiPageRevision), и после восстановления версии картинка
+    должна показаться. В списке файлов под текстом inline не показываются.
+    Файлы is_inline=False (обычные вложения, см. _save_attachments)
     не трогает вовсе — ими управляют чекбоксы remove_attachment, иначе
     любой не упомянутый в markdown файл удалялся бы при первом же
     повторном сохранении страницы."""
@@ -186,10 +203,6 @@ def _sync_inline_attachments(page: WikiPage, body_text: str):
         ).all()
         for att in orphans:
             att.page = page
-
-    for att in list(page.attachments):
-        if att.is_inline and att.id not in referenced_ids:
-            database.db_session.delete(att)
 
 
 def _save_attachments(page: WikiPage):
@@ -265,7 +278,7 @@ def attachment(attachment_id, original_filename):
     att = database.db_session.get(WikiAttachment, attachment_id)
     if att is None:
         abort(404)
-    if att.page is None or att.page.is_internal:
+    if att.page is None or att.page.is_internal or att.page.deleted_at is not None:
         if not is_board():
             abort(403)
     upload_folder = current_app.config["UPLOAD_FOLDER"]
@@ -283,7 +296,7 @@ def attachment(attachment_id, original_filename):
 @bp.route("/")
 @login_required
 def list_pages():
-    all_pages = database.db_session.query(WikiPage).all()
+    all_pages = _live_pages()
     tree = _build_visible_tree(all_pages, viewer_is_board=is_board())
     return render_template("wiki/list.html", tree=tree)
 
@@ -322,7 +335,7 @@ def create():
         flash(_("Страница вики добавлена."), "success")
         return redirect(url_for("wiki.view", slug=page.slug))
 
-    all_pages = database.db_session.query(WikiPage).all()
+    all_pages = _live_pages()
     preselected_parent_id = request.args.get("parent_id", type=int)
     return render_template("wiki/form.html", page=None, parent_options=_parent_options(all_pages),
                             preselected_parent_id=preselected_parent_id)
@@ -331,16 +344,14 @@ def create():
 @bp.route("/<int:page_id>/edit", methods=["GET", "POST"])
 @roles_required(RoleEnum.BOARD)
 def edit(page_id):
-    page = database.db_session.get(WikiPage, page_id)
-    if page is None:
-        abort(404)
+    page = _live_page_or_404(page_id)
 
     if request.method == "POST":
         f = request.form
         parent_id = int(f["parent_id"]) if f.get("parent_id") else None
         if parent_id is not None and parent_id in _descendant_ids(page):
             flash(_("Нельзя сделать родителем саму страницу или её же подраздел."), "danger")
-            all_pages = database.db_session.query(WikiPage).all()
+            all_pages = _live_pages()
             return render_template("wiki/form.html", page=page, body_text=_form_body(page),
                                     parent_options=_parent_options(all_pages, exclude_ids=_descendant_ids(page)),
                                     preselected_parent_id=None)
@@ -354,6 +365,8 @@ def edit(page_id):
                 is_internal = True
                 flash(_("На странице есть пароли — она осталась только для правления. "
                         "Открыть её всем может администратор сайта."), "warning")
+        if (f["title"], body, is_internal) != (page.title, page.body, page.is_internal):
+            _save_revision(page)
         page.title = f["title"]
         page.parent_id = parent_id
         page.body = body
@@ -374,7 +387,7 @@ def edit(page_id):
         flash(_("Страница вики обновлена."), "success")
         return redirect(url_for("wiki.view", slug=page.slug))
 
-    all_pages = database.db_session.query(WikiPage).all()
+    all_pages = _live_pages()
     return render_template("wiki/form.html", page=page, body_text=_form_body(page),
                             parent_options=_parent_options(all_pages, exclude_ids=_descendant_ids(page)),
                             preselected_parent_id=None)
@@ -390,17 +403,127 @@ def _form_body(page: WikiPage) -> str:
 @bp.route("/<int:page_id>/delete", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def delete(page_id):
+    """Мягкое удаление: страница с вложениями и историей остаётся в базе,
+    её можно вернуть со страницы «Удалённые страницы» (deleted_pages)."""
+    page = _live_page_or_404(page_id)
+    if page.live_children:
+        flash(_("Нельзя удалить раздел, в котором есть подразделы/страницы — сначала удалите или перенесите их."), "danger")
+        return redirect(url_for("wiki.view", slug=page.slug))
+    page.deleted_at = dt.datetime.utcnow()
+    page.deleted_by_id = g.user.id
+    audit.record("wiki.delete", f"Удалена страница вики «{page.title}»", entity_type="wiki", entity_id=page.id)
+    database.db_session.commit()
+    flash(_("Страница удалена. Вернуть её можно в разделе «Удалённые страницы»."), "success")
+    return redirect(url_for("wiki.list_pages"))
+
+
+# ---------------------------------------------------------------------------
+# История и удалённые страницы
+# ---------------------------------------------------------------------------
+
+def _save_revision(page: WikiPage):
+    """Текущее состояние страницы — в историю, перед тем как его заменить."""
+    database.db_session.add(WikiPageRevision(
+        page=page,
+        title=page.title,
+        body=page.body or "",
+        is_internal=bool(page.is_internal),
+        edited_at=page.updated_at or page.created_at,
+        edited_by_id=page.updated_by_id if page.updated_at else page.author_id,
+        created_by_id=g.user.id,
+    ))
+
+
+def _revision_view(page: WikiPage, rev: WikiPageRevision):
+    """Для render_wiki_html: пароли прячем, если страница внутренняя сейчас
+    или была внутренней в этой версии."""
+    return SimpleNamespace(is_internal=bool(page.is_internal or rev.is_internal))
+
+
+def _diff_rows(old: str, new: str, hide_secrets: bool) -> list[tuple[str, str]]:
+    """Построчные отличия [(тип, строка)]: «-» — убрано, «+» — добавлено,
+    «@» — разделитель участков. Пароли — без значений."""
+    if hide_secrets:
+        old, new = wiki_secrets.mask_plain(old), wiki_secrets.mask_plain(new)
+    rows = []
+    for line in difflib.unified_diff((old or "").splitlines(), (new or "").splitlines(), lineterm="", n=2):
+        if line.startswith(("---", "+++")):
+            continue
+        if line.startswith("@@"):
+            rows.append(("@", ""))
+        else:
+            rows.append((line[:1] or " ", line[1:]))
+    return rows
+
+
+@bp.route("/<int:page_id>/history")
+@roles_required(RoleEnum.BOARD)
+def history(page_id):
     page = database.db_session.get(WikiPage, page_id)
     if page is None:
         abort(404)
-    if page.children:
-        flash(_("Нельзя удалить раздел, в котором есть подразделы/страницы — сначала удалите или перенесите их."), "danger")
-        return redirect(url_for("wiki.view", slug=page.slug))
-    audit.record("wiki.delete", f"Удалена страница вики «{page.title}»")
-    database.db_session.delete(page)
+    return render_template("wiki/history.html", page=page, revisions=page.revisions)
+
+
+@bp.route("/<int:page_id>/history/<int:revision_id>")
+@roles_required(RoleEnum.BOARD)
+def revision(page_id, revision_id):
+    page = database.db_session.get(WikiPage, page_id)
+    rev = database.db_session.get(WikiPageRevision, revision_id)
+    if page is None or rev is None or rev.page_id != page.id:
+        abort(404)
+    shown = _revision_view(page, rev)
+    diff = _diff_rows(rev.body, page.body, wiki_secrets.hidden_for(shown.is_internal, is_admin()))
+    return render_template("wiki/revision.html", page=page, rev=rev, shown=shown, diff=diff)
+
+
+@bp.route("/<int:page_id>/history/<int:revision_id>/restore", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def restore_revision(page_id, revision_id):
+    page = _live_page_or_404(page_id)
+    rev = database.db_session.get(WikiPageRevision, revision_id)
+    if rev is None or rev.page_id != page.id:
+        abort(404)
+    _save_revision(page)
+    page.title = rev.title
+    page.body = rev.body
+    if rev.is_internal and not page.is_internal and wiki_secrets.has_secrets(rev.body):
+        # пароли прежней внутренней версии не должны открыться всем
+        page.is_internal = True
+        flash(_("В этой версии есть пароли — страница стала только для правления."), "warning")
+    page.updated_at = dt.datetime.utcnow()
+    page.updated_by_id = g.user.id
+    audit.record("wiki.restore", f"Восстановлена прежняя версия страницы вики «{page.title}»",
+                 entity_type="wiki", entity_id=page.id)
     database.db_session.commit()
-    flash(_("Страница вики удалена."), "success")
-    return redirect(url_for("wiki.list_pages"))
+    flash(_("Прежняя версия восстановлена. Текст до восстановления остался в истории."), "success")
+    return redirect(url_for("wiki.view", slug=page.slug))
+
+
+@bp.route("/deleted")
+@roles_required(RoleEnum.BOARD)
+def deleted_pages():
+    pages = (database.db_session.query(WikiPage).filter(WikiPage.deleted_at.isnot(None))
+             .order_by(WikiPage.deleted_at.desc()).all())
+    return render_template("wiki/deleted.html", pages=pages)
+
+
+@bp.route("/<int:page_id>/undelete", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def undelete(page_id):
+    page = database.db_session.get(WikiPage, page_id)
+    if page is None or page.deleted_at is None:
+        abort(404)
+    page.deleted_at = None
+    page.deleted_by_id = None
+    if page.parent is not None and page.parent.deleted_at is not None:
+        page.parent_id = None
+        flash(_("Раздел, в котором была страница, тоже удалён — страница восстановлена в корень вики."), "warning")
+    audit.record("wiki.undelete", f"Восстановлена удалённая страница вики «{page.title}»",
+                 entity_type="wiki", entity_id=page.id)
+    database.db_session.commit()
+    flash(_("Страница восстановлена."), "success")
+    return redirect(url_for("wiki.view", slug=page.slug))
 
 
 @bp.route("/<int:page_id>")
@@ -415,9 +538,7 @@ def view_by_id(page_id):
     заголовок) внутренней страницы утекал бы рядовому члену через
     Location, даже если итоговое содержимое ему всё равно недоступно
     (см. докстринг модуля про IDOR по id — тот же принцип, что и раньше)."""
-    page = database.db_session.get(WikiPage, page_id)
-    if page is None:
-        abort(404)
+    page = _live_page_or_404(page_id)
     if page.is_internal and not is_board():
         abort(403)
     return redirect(url_for("wiki.view", slug=page.slug), code=301)
@@ -427,12 +548,12 @@ def view_by_id(page_id):
 @login_required
 def view(slug):
     page = database.db_session.query(WikiPage).filter_by(slug=slug).first()
-    if page is None:
+    if page is None or page.deleted_at is not None:
         abort(404)
     if page.is_internal and not is_board():
         abort(403)
 
-    all_pages = database.db_session.query(WikiPage).all()
+    all_pages = _live_pages()
     tree = _build_visible_tree(all_pages, viewer_is_board=is_board())
     path_ids = _ancestor_ids(page) | {page.id}
 

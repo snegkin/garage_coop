@@ -158,7 +158,7 @@ def view():
         .all()
     )
     control_meters = database.db_session.query(ControlMeter).order_by(ControlMeter.name).all()
-    wiki_pages = database.db_session.query(WikiPage.id, WikiPage.title).order_by(WikiPage.title).all()
+    wiki_pages = database.db_session.query(WikiPage.id, WikiPage.title).filter(WikiPage.deleted_at.is_(None)).order_by(WikiPage.title).all()
     power_devices = database.db_session.query(PowerPhaseDevice).order_by(PowerPhaseDevice.sort_order, PowerPhaseDevice.id).all()
     recorders = (
         database.db_session.query(DvrRecorder)
@@ -583,7 +583,7 @@ def save():
     removed_files: list[str] = []
     if "objects" in payload:
         valid_meter_ids = {mid for (mid,) in database.db_session.query(ControlMeter.id).all()}
-        valid_wiki_ids = {pid for (pid,) in database.db_session.query(WikiPage.id).all()}
+        valid_wiki_ids = {pid for (pid,) in database.db_session.query(WikiPage.id).filter(WikiPage.deleted_at.is_(None)).all()}
         valid_power_ids = {did for (did,) in database.db_session.query(PowerPhaseDevice.id).all()}
         valid_dvr_ids = {rid for (rid,) in database.db_session.query(DvrRecorder.id).all()}
         valid_camera_ids = {cid for (cid,) in database.db_session.query(DvrCamera.id).all()}

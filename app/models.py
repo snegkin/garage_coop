@@ -2196,14 +2196,53 @@ class WikiPage(Base):
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, onupdate=dt.datetime.utcnow)
     author_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
+    # Удаление из интерфейса — мягкое: страница с вложениями и историей
+    # остаётся в базе и восстанавливается из «Удалённых страниц» (app/wiki.py).
+    # Все выборки страниц для показа фильтруют deleted_at IS NULL.
+    deleted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
 
     author: Mapped["User | None"] = relationship(foreign_keys=[author_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
+    deleted_by: Mapped["User | None"] = relationship(foreign_keys=[deleted_by_id])
     parent: Mapped["WikiPage | None"] = relationship(remote_side=[id], back_populates="children")
     children: Mapped[list["WikiPage"]] = relationship(back_populates="parent", order_by="WikiPage.title")
     attachments: Mapped[list["WikiAttachment"]] = relationship(
         back_populates="page", cascade="all, delete-orphan", order_by="WikiAttachment.id"
     )
+    revisions: Mapped[list["WikiPageRevision"]] = relationship(
+        back_populates="page", cascade="all, delete-orphan", order_by="WikiPageRevision.id.desc()"
+    )
+
+    @property
+    def live_children(self) -> list["WikiPage"]:
+        return [c for c in self.children if c.deleted_at is None]
+
+
+class WikiPageRevision(Base):
+    """Прежняя версия страницы вики. Перед каждой правкой (и восстановлением
+    старой версии) текущие заголовок, текст и видимость копируются сюда —
+    так случайно стёртый текст можно вернуть со страницы «История».
+    edited_at/edited_by — кто и когда написал ЭТУ версию (прежние
+    updated_at/updated_by страницы), created_at — когда её заменили.
+    Вложения не версионируются: inline-картинки, убранные из текста, не
+    удаляются (app/wiki.py: _sync_inline_attachments), поэтому старая версия
+    показывается со своими картинками."""
+    __tablename__ = "wiki_page_revision"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("wiki_page.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text)
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=False)
+    edited_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    edited_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
+
+    page: Mapped["WikiPage"] = relationship(back_populates="revisions")
+    edited_by: Mapped["User | None"] = relationship(foreign_keys=[edited_by_id])
+    created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
 
 
 class WikiAttachment(Base):

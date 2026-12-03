@@ -1,0 +1,25 @@
+{% import "wiki/_history_macros.html" as h %}
+{% extends "base.html" %}
+{% block title %}{{ _("Удалённые страницы") }}{% endblock %}
+{% block content %}
+<a href="{{ url_for('wiki.list_pages') }}" class="d-inline-block mb-3">&larr; {{ _("Ко всем страницам") }}</a>
+<h3>{{ _("Удалённые страницы") }}</h3>
+<p class="text-muted small">{{ _("Удалённая страница хранится вместе с файлами и историей. Её можно вернуть на прежнее место.") }}</p>
+
+<div class="list-group bg-body">
+  {% for p in pages %}
+  <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+      <a href="{{ url_for('wiki.history', page_id=p.id) }}">{{ p.title }}</a>
+      {% if p.is_internal %}<span class="badge bg-secondary">{{ _("внутренняя") }}</span>{% endif %}
+      <div class="text-muted small">{{ _("удалена") }} {{ h.ts(p.deleted_at) }} {{ h.who(p.deleted_by) }}</div>
+    </div>
+    <form method="post" action="{{ url_for('wiki.undelete', page_id=p.id) }}">
+      <button class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> {{ _("Восстановить") }}</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="list-group-item text-muted">{{ _("Удалённых страниц нет.") }}</div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -83,7 +83,7 @@
 
 <div class="penalty-doc">
   <div class="print-letterhead">
-    <img class="print-logo" src="{{ url_for('static', filename='logo.png') }}" alt="">
+    {% set logo = print_logo_url() %}{% if logo %}<img class="print-logo" src="{{ logo }}" alt="">{% endif %}
     <div>
       {% if coop %}
       <div class="print-org-name">{{ coop.full_name }}</div>

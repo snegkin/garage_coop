@@ -210,7 +210,7 @@ def test_statement_print_form_has_letterhead_and_signatures(app, db, client):
 
     # официальная шапка слева вверху — логотип + реквизиты кооператива
     assert 'class="print-letterhead"' in body
-    assert 'src="/static/logo.png"' in body
+    assert "print-logo\"" not in body  # без загруженной иконки — без логотипа
     assert "Гаражный кооператив" in body and "Заря" in body  # кавычки в HTML экранируются как &#34;
     assert "7701234567" in body
     assert "770101001" in body

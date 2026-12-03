@@ -9,7 +9,9 @@ favicon, apple-touch-icon, иконки манифеста PWA (в том чис
 нарезаются из него на лету (app_icon_png хранится уже приведённым к
 квадрату 512×512, нарезка дешёвая и кешируется в памяти по версии).
 
-Пока иконка не загружена — отдаются прежние файлы из app/static/.
+Пока иконка не загружена — отдаются файлы из app/static/ (нейтральный
+значок «гараж»). Загруженная иконка служит и логотипом в шапке печатных
+документов (print_logo_url); без неё документы печатаются без логотипа.
 Адреса /app-icon/<имя> стабильны (их помнит установленное PWA и service
 worker); в разметке к ним добавляется ?v=<версия>, чтобы браузер не
 держал старую иконку из кеша после замены.
@@ -116,6 +118,17 @@ def app_icon_url(name: str) -> str:
     if updated is None:
         return url_for("app_icon.icon", name=name)
     return url_for("app_icon.icon", name=name, v=int(updated.timestamp()))
+
+
+@bp.app_template_global("print_logo_url")
+def print_logo_url() -> str | None:
+    """Логотип в шапке печатных документов — загруженная иконка кооператива.
+    Без неё документ печатается без логотипа (стандартный значок сайта на
+    бланке кооператива ни к чему)."""
+    app_icon_url("icon-512.png")  # заполняет g._app_icon_version
+    if g._app_icon_version is None:
+        return None
+    return app_icon_url("icon-512.png")
 
 
 @bp.route("/<name>")

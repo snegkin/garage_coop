@@ -101,3 +101,15 @@ def test_edit_page_has_icon_card(db, client):
     login(client, "chair", "pass1234")
     body = client.get("/cooperative/edit").get_data(as_text=True)
     assert 'id="appIcon"' in body and "/app-icon/upload" in body
+
+
+def test_print_logo_only_with_uploaded_icon(db, client, app):
+    from app.app_icon import print_logo_url
+    _setup(db)
+    with app.test_request_context("/"):
+        assert print_logo_url() is None
+    login(client, "chair", "pass1234")
+    client.post("/app-icon/upload", data={"image": (io.BytesIO(_png()), "logo.png")},
+                content_type="multipart/form-data")
+    with app.test_request_context("/"):
+        assert print_logo_url().startswith("/app-icon/icon-512.png?v=")

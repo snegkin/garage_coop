@@ -1,7 +1,7 @@
 {# Ожидает переменную coop (Cooperative или None). Та же шапка, что и в
    persons/statement.html (.print-letterhead). #}
 <div class="print-letterhead">
-  <img class="print-logo" src="{{ url_for('static', filename='logo.png') }}" alt="">
+  {% set logo = print_logo_url() %}{% if logo %}<img class="print-logo" src="{{ logo }}" alt="">{% endif %}
   <div>{% filter nobreak %}
     {% if coop %}
     <div class="print-org-name">{{ coop.full_name }}</div>

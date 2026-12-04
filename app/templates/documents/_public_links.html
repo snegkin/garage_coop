@@ -2,10 +2,13 @@
    «О кооперативе» и на /documents/public/. Ожидает public_blanks. #}
 <ul class="list-unstyled mb-0">
   {% for t in public_blanks %}
-  <li class="d-flex align-items-center gap-2 mb-2 flex-wrap">
-    <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
-    <a href="{{ url_for('documents.public_view', template_id=t.id) }}">{{ t.name }}</a>
-    <a class="btn btn-sm btn-outline-primary py-0" href="{{ url_for('documents.public_pdf', template_id=t.id) }}">PDF</a>
+  {# Значок держится у первой строки, длинное название переносится рядом с ним,
+     а PDF идёт следом за текстом, а не отдельной строкой. #}
+  <li class="d-flex align-items-baseline gap-2 mb-2">
+    <i class="bi bi-file-earmark-text flex-shrink-0" aria-hidden="true"></i>
+    <span style="min-width: 0;">
+      <a href="{{ url_for('documents.public_view', template_id=t.id) }}" class="me-2">{{ t.name }}</a><a class="btn btn-sm btn-outline-primary py-0 align-baseline" href="{{ url_for('documents.public_pdf', template_id=t.id) }}">PDF</a>
+    </span>
   </li>
   {% endfor %}
 </ul>

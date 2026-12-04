@@ -498,13 +498,15 @@ def sync_account_statement(account: BankAccount, date_from: dt.date, date_to: dt
     try:
         with progress.step(_("Сохранение и разнесение по лицевым счетам")) as step:
             added, auto_allocated = _save_fetched_statement(account, fetched, date_from, date_to)
-            step.ok(_("новых операций: {n}, разнесено автоматически: {m}", n=added, m=auto_allocated))
-        with progress.step(_("Оплата заведённых счетов контрагентов")) as step:
             # Списания, закрывающие уже заведённые счета (в т.ч. из почты —
             # app/mail_invoices.py), — платежом сразу, без «Завести».
+            database.db_session.flush()
             from .year_report import auto_settle_statement_lines
             settled = auto_settle_statement_lines()
-            step.ok(_("оплачено счетов: {n}", n=settled))
+            message = _("новых операций: {n}, разнесено автоматически: {m}", n=added, m=auto_allocated)
+            if settled:
+                message += ", " + _("оплачено счетов: {n}", n=settled)
+            step.ok(message)
     except Exception as e:
         # Выписка получена, но упала обработка (разнесение, уведомление…) — откатываем её целиком, но новый
         # refresh_token, который банк выдаёт при каждом обновлении токена,

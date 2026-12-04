@@ -4433,7 +4433,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Что это за списание": "What this debit is",
         "новый расход": "new expense",
         "оплата счёта или начисленного (к оплате {amount})": "payment of an invoice or accrued amount (due {amount})",
-        "Оплата заведённых счетов контрагентов": "Paying recorded supplier invoices",
         "оплачено счетов: {n}": "invoices paid: {n}",
         "Кому (из людей)": "To whom (people)",
         "— не указано —": "— not specified —",

@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import create_app
 from app.mailbox import refresh_unread_counts
+from app.mail_invoices import import_mail_invoices
 
 
 def main() -> int:
@@ -28,7 +29,11 @@ def main() -> int:
     with app.app_context():
         message = refresh_unread_counts()
         print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {message}")
-        return 1 if message.startswith("Ошибка подключения") else 0
+        if message.startswith("Ошибка подключения"):
+            return 1
+        # Счета из писем (Озон) — app/mail_invoices.py.
+        print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {import_mail_invoices()}")
+        return 0
 
 
 if __name__ == "__main__":

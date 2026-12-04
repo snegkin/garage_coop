@@ -1,0 +1,292 @@
+"""Счета из почты правления — заводятся сами, без ручного ввода.
+
+Сейчас поддержан Озон (Ozon для бизнеса): на каждый заказ приходит письмо
+«Счет для оплаты заказа № 0161382282-0011 от 26.11.2026» от
+mailer@sender.ozon.ru с PDF «Счет-оферта на заказ.pdf» (в письме он помечен
+как Excel — формат определяем по содержимому). Из PDF (pdftotext,
+poppler-utils) берутся номер и дата заказа, плательщик, товары и «Сумма к
+оплате»; у контрагента Озона заводится счёт на оплату (у предоплатного) или
+расход, PDF прикладывается документом «Счёт» с номером заказа. Повторное
+письмо по тому же заказу ничего не создаёт: признак — документ Озона с этим
+номером. Если расход по заказу уже заведён вручную или по выписке (номер
+заказа в описании), счёт только прикладывается к нему.
+
+Оплата закрывается позже, при загрузке выписки — по номеру заказа в
+назначении платежа (accounting.settle_statement_line).
+
+Запуск — из cron вместе с опросом почты (scripts/poll_mailbox.py).
+Письма читаются через BODY.PEEK — прочитанными не помечаются.
+"""
+import datetime as dt
+import email
+import email.policy
+import os
+import re
+import subprocess
+import uuid
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from flask import current_app
+
+from . import audit
+from . import database
+from . import mail_client
+from .accounting import reallocate_counterparty_expenses
+from .mail_client import MailError
+from .models import (
+    Cooperative, Counterparty, Document, DocumentType, Expense, ExpenseKind, MailboxSettings, MailProtocol,
+)
+
+OZON_INN = "7704217370"
+OZON_SENDER_DOMAIN = "ozon.ru"
+OZON_SUBJECT_RE = re.compile(r"Сч[её]т для оплаты заказа\s*№?\s*(\d{10}-\d{4})", re.IGNORECASE)
+ORDER_RE = re.compile(r"(?<![\d-])(\d{10}-\d{4})(?![\d-])")
+# Письма за последние дни — старее уже разобраны прошлыми прогонами (и
+# первый прогон после выкатки подберёт счета за этот срок).
+LOOKBACK_DAYS = 30
+
+_IMAP_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONEY = r"(\d[\d\s ]*,\d{2})"
+
+
+@dataclass
+class InvoiceItem:
+    name: str
+    quantity: Decimal
+    total: Decimal
+
+
+@dataclass
+class MailInvoice:
+    number: str
+    date: dt.date
+    amount: Decimal
+    seller_inn: str | None = None
+    payer_inn: str | None = None
+    items: list[InvoiceItem] = field(default_factory=list)
+
+    def description(self) -> str:
+        names = []
+        for item in self.items:
+            qty = f" × {item.quantity.normalize():f}" if item.quantity != 1 else ""
+            names.append(f"{item.name}{qty}")
+        text = f"Заказ Ozon {self.number}"
+        return f"{text}: {'; '.join(names)}" if names else text
+
+
+def _money(text: str) -> Decimal:
+    return Decimal(re.sub(r"[\s ]", "", text).replace(",", "."))
+
+
+def pdf_text(data: bytes) -> str | None:
+    """Текст PDF с сохранением колонок (pdftotext -layout). None — нет
+    pdftotext на сервере или PDF не читается."""
+    try:
+        result = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"], input=data,
+                                capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def _parse_items(lines: list[str]) -> list[InvoiceItem]:
+    """Строки таблицы товаров между заголовком «№ Товар …» и «Итого:».
+    Строка товара: «1 Название   Тип товара   Цена   Кол-во   Ед.   Сумма»
+    (колонки разделены двумя и более пробелами); название и тип переносятся
+    на следующие строки — часть левее колонки «Тип» дописывается к названию."""
+    items: list[InvoiceItem] = []
+    type_col = None
+    for line in lines:
+        if not line.strip():
+            continue
+        parts = re.split(r"\s{2,}", line.strip())
+        head = re.match(r"(\d+)\s+(.+)", parts[0])
+        tail_ok = (len(parts) >= 5 and re.fullmatch(_MONEY, parts[-1]) and re.fullmatch(_MONEY, parts[-4])
+                   and re.fullmatch(r"\d+(?:[.,]\d+)?", parts[-3]))
+        if head and tail_ok:
+            middle = parts[1:-4]
+            type_col = line.index(middle[0], line.index(head.group(2)) + len(head.group(2))) if middle else None
+            items.append(InvoiceItem(
+                name=head.group(2).strip(), quantity=Decimal(parts[-3].replace(",", ".")), total=_money(parts[-1]),
+            ))
+        elif items:
+            continuation = (line[:type_col] if type_col else parts[0]).strip()
+            if continuation:
+                items[-1].name = f"{items[-1].name} {continuation}"
+    return items
+
+
+def parse_ozon_invoice(text: str) -> MailInvoice | None:
+    """Счёт-оферта Озона из текста PDF; None — не он или не разобрать сумму."""
+    header = re.search(r"Сч[её]т-Оферта\s*№\s*(\d{10}-\d{4})\s+от\s+(\d{2})\.(\d{2})\.(\d{4})", text, re.IGNORECASE)
+    amount = re.search(r"Сумма к оплате:\s*" + _MONEY, text)
+    if not header or not amount:
+        return None
+    seller = re.search(r"ИНН\s+(\d{10,12})", text)
+    payer = re.search(r"Плательщик:.*?ИНН\s*(\d{10,12})", text)
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if re.match(r"\s*№\s+Товар", line)), None)
+    end = next((i for i, line in enumerate(lines) if "Итого:" in line), None)
+    items = _parse_items(lines[start + 1:end]) if start is not None and end is not None and end > start else []
+    return MailInvoice(
+        number=header.group(1),
+        date=dt.date(int(header.group(4)), int(header.group(3)), int(header.group(2))),
+        amount=_money(amount.group(1)),
+        seller_inn=seller.group(1) if seller else None,
+        payer_inn=payer.group(1) if payer else None,
+        items=items,
+    )
+
+
+def pdf_attachments(raw: bytes) -> list[bytes]:
+    """Вложения письма, которые по содержимому — PDF (Озон помечает свой
+    PDF как xlsx, поэтому смотрим на сигнатуру, а не на тип)."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    found = []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        payload = part.get_payload(decode=True)
+        if payload and payload.lstrip()[:5] == b"%PDF-":
+            found.append(payload)
+    return found
+
+
+def _ozon_counterparty() -> Counterparty:
+    cp = database.db_session.query(Counterparty).filter(Counterparty.inn == OZON_INN).first()
+    if cp is None:
+        cp = Counterparty(name='ООО "ИНТЕРНЕТ РЕШЕНИЯ" (Ozon)', inn=OZON_INN, category="маркет", prepaid=True)
+        database.db_session.add(cp)
+        database.db_session.flush()
+        audit.record("counterparty.create", f"Добавлен контрагент: {cp.name} (по счёту из почты)",
+                     entity_type="counterparty", entity_id=cp.id)
+    return cp
+
+
+def _existing_document(counterparty: Counterparty, number: str) -> Document | None:
+    return (database.db_session.query(Document)
+            .filter(Document.counterparty_id == counterparty.id, Document.number == number,
+                    Document.doc_type == DocumentType.INVOICE)
+            .first())
+
+
+def _save_pdf(data: bytes) -> str:
+    stored = f"{uuid.uuid4().hex}.pdf"
+    with open(os.path.join(current_app.config["UPLOAD_FOLDER"], stored), "wb") as f:
+        f.write(data)
+    return stored
+
+
+def _category(invoice: MailInvoice) -> str:
+    # Только названия товаров: «Тип товара» Озона («Электроника и
+    # электротовары» у картриджа) увёл бы в «Электрику».
+    from .year_report import category_rules
+    rules = category_rules()
+    return rules.by_keywords(" ".join(item.name for item in invoice.items)) or rules.default
+
+
+def import_ozon_invoice(invoice: MailInvoice, pdf: bytes) -> str | None:
+    """Заводит счёт (или прикладывает его к уже заведённому по заказу
+    расходу). Возвращает строку для лога; None — уже был. Без commit."""
+    counterparty = _ozon_counterparty()
+    if _existing_document(counterparty, invoice.number) is not None:
+        return None
+    coop = database.db_session.query(Cooperative).first()
+    if coop is not None and coop.inn and invoice.payer_inn and invoice.payer_inn != coop.inn:
+        return f"Счёт Ozon {invoice.number}: плательщик ИНН {invoice.payer_inn} — не наш, пропущен"
+
+    expense = next((e for e in counterparty.expenses
+                    if invoice.number in (e.description or "")
+                    and not any(d.doc_type == DocumentType.INVOICE for d in e.documents)), None)
+    created = expense is None
+    if created:
+        expense = Expense(
+            counterparty_id=counterparty.id, date=invoice.date, amount=invoice.amount,
+            category=_category(invoice), description=invoice.description()[:500],
+            kind=ExpenseKind.INVOICE if counterparty.prepaid else ExpenseKind.CHARGE,
+        )
+        database.db_session.add(expense)
+        database.db_session.flush()
+    database.db_session.add(Document(
+        doc_type=DocumentType.INVOICE, number=invoice.number, date=invoice.date,
+        title=f"Счёт-оферта № {invoice.number}", file_path=_save_pdf(pdf), file_name=f"ozon-{invoice.number}.pdf",
+        counterparty_id=counterparty.id, expense_id=expense.id, is_internal=True,
+    ))
+    database.db_session.flush()
+    if created:
+        reallocate_counterparty_expenses(counterparty)
+        audit.record(
+            "expense.create", entity_type="counterparty", entity_id=counterparty.id,
+            summary=f"Счёт Ozon № {invoice.number} {audit.format_amount(invoice.amount)} от "
+                    f"{audit.format_date(invoice.date)} — заведён из письма",
+        )
+        return f"Счёт Ozon {invoice.number} на {invoice.amount} ₽ заведён ({expense.category})"
+    return f"Счёт Ozon {invoice.number} приложен к уже заведённому расходу #{expense.id}"
+
+
+def _imap_since(days: int) -> str:
+    d = dt.date.today() - dt.timedelta(days=days)
+    return f"{d.day:02d}-{_IMAP_MONTHS[d.month - 1]}-{d.year}"
+
+
+def _candidate_messages(client, settings: MailboxSettings) -> list:
+    """Письма Озона со счётом за LOOKBACK_DAYS: (uid, номер заказа из темы)."""
+    if settings.incoming_protocol == MailProtocol.IMAP:
+        uids = client.search_uids(f'FROM "{OZON_SENDER_DOMAIN}" SINCE {_imap_since(LOOKBACK_DAYS)}')
+        summaries = client.message_summaries(sorted(uids, key=int))
+    else:
+        summaries = client.list_messages(page=1, page_size=200).messages
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=LOOKBACK_DAYS)
+        summaries = [m for m in summaries if m.date is None or m.date >= since]
+    result = []
+    for m in summaries:
+        sender = (m.from_addr or "").lower()
+        match = OZON_SUBJECT_RE.search(m.subject or "")
+        if match and (sender.endswith("@" + OZON_SENDER_DOMAIN) or sender.endswith("." + OZON_SENDER_DOMAIN)):
+            result.append((m.uid, match.group(1)))
+    return result
+
+
+def import_mail_invoices() -> str:
+    """Проход по почте правления — для cron (scripts/poll_mailbox.py).
+    Исключений не поднимает: возвращает строку для лога."""
+    settings = database.db_session.query(MailboxSettings).first()
+    if settings is None or not (settings.incoming_host and settings.username and settings.password_encrypted):
+        return "Счета из почты: почта не настроена."
+    counterparty = database.db_session.query(Counterparty).filter(Counterparty.inn == OZON_INN).first()
+    log = []
+    try:
+        with mail_client.get_incoming_client(settings) as client:
+            for uid, number in _candidate_messages(client, settings):
+                if counterparty is not None and _existing_document(counterparty, number) is not None:
+                    continue
+                pdfs = pdf_attachments(client.get_raw(uid))
+                invoice = pdf = None
+                for data in pdfs:
+                    text = pdf_text(data)
+                    invoice = parse_ozon_invoice(text) if text else None
+                    if invoice is not None:
+                        pdf = data
+                        break
+                if invoice is None:
+                    log.append(f"Счёт Ozon {number}: не удалось прочитать PDF")
+                    continue
+                if invoice.seller_inn and invoice.seller_inn != OZON_INN:
+                    log.append(f"Счёт Ozon {number}: ИНН продавца {invoice.seller_inn}, пропущен")
+                    continue
+                result = import_ozon_invoice(invoice, pdf)
+                database.db_session.commit()
+                counterparty = counterparty or _ozon_counterparty()
+                if result:
+                    log.append(result)
+    except MailError as exc:
+        database.db_session.rollback()
+        return f"Счета из почты: ошибка почты — {exc}"
+    except Exception as exc:  # cron не должен падать из-за одного письма
+        database.db_session.rollback()
+        current_app.logger.exception("Сбой разбора счетов из почты")
+        return f"Счета из почты: сбой — {exc!r}"
+    return "Счета из почты: " + ("; ".join(log) if log else "новых нет.")

@@ -40,6 +40,8 @@
       - libpangoft2-1.0-0
       - fonts-liberation
       - fonts-dejavu-core
+      # pdftotext — текст счетов из писем (app/mail_invoices.py, счета Озона).
+      - poppler-utils
 
 # Без Recommends: иначе ffmpeg тянет gtk, cups, звук и прочий рабочий стол.
 - name: ffmpeg (кадры с камер)

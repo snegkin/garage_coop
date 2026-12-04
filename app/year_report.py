@@ -35,7 +35,7 @@ from sqlalchemy.orm import selectinload
 
 from . import audit, database, gifts
 from .accounting import (
-    available_statement_lines, counterparty_balance, current_tariff, get_electricity_settings, lighting_watts, outdoor_lighting,
+    available_statement_lines, counterparty_amount_to_pay, counterparty_balance, current_tariff, get_electricity_settings, lighting_watts, outdoor_lighting,
     night_hours, pay_counterparty,
     reallocate_counterparty_expenses,
 )
@@ -76,9 +76,12 @@ DEFAULT_CATEGORIES = [
      "камер, видеонабл, wi-fi мост, ubiquiti, litebeam, poe, витая пара, коммутатор, powerline",
      False, False, False),
     ("Электрика", "#eb6834",
-     "провод, кабел, гильз, сжим, клемм, изолент, щит, din-рейк, фонар, опор, sonoff, автоматическ, электротовар",
+     "провод, кабел, гильз, сжим, клемм, изолент, щит, din-рейк, фонар, опор, sonoff, автоматическ, электротовар, "
+     'зажим, "сип", wago, ваго',
      False, False, False),
-    ("Канцелярия", "#b3a9ef", "бумаг, степлер, скоб, картридж, резак, трафарет, магнит", False, False, False),
+    ("Канцелярия", "#b3a9ef",
+     "бумаг, степлер, скоб, картридж, резак, трафарет, магнит, файл, папк, ручк, ламин, скрепк, тонер, "
+     "маркер, карандаш, блокнот, дырокол, корректор, тетрад, ежедневник", False, False, False),
     ("Поощрения", "#c9a227", "поощрен, подар", False, False, False),
     (OTHER_CATEGORY, "#a3a29d", None, False, False, True),
 ]
@@ -575,8 +578,14 @@ def suggest_for_line(line: BankStatementLine, counterparties: list[Counterparty]
     # «начислено, оплата позже») — это списание, скорее всего, оплата долга:
     # по умолчанию заводим только платёж, без нового расхода.
     owed = Decimal("0")
+    settles = False
     if counterparty is not None:
         owed = max(-counterparty_balance(counterparty), Decimal("0"))
+        # Счёт уже заведён (из почты или вручную) — это его оплата.
+        settles = settles_existing(line, counterparty)
+        if settles:
+            owed = max(owed, counterparty_amount_to_pay(counterparty))
+            confident = True
     return {
         "line": line,
         "counterparty": counterparty,
@@ -584,7 +593,7 @@ def suggest_for_line(line: BankStatementLine, counterparties: list[Counterparty]
         "category": category or category_rules().default,
         "confident": confident,
         "owed": owed,
-        "pays_accrued": owed >= line.amount,
+        "pays_accrued": settles or owed >= line.amount,
         "description": (line.payment_purpose or "").strip()[:500],
         "date": bill_date(line),
     }
@@ -642,6 +651,73 @@ def book_line(line: BankStatementLine, counterparty: Counterparty, category: str
     )
     expense.booked_payment_id = payment.id
     return expense
+
+
+# --- Оплата уже заведённых счетов по выписке ---------------------------------
+#
+# Счёт может появиться раньше оплаты (из почты — app/mail_invoices.py, или
+# вручную). Тогда списание по выписке — не новый расход, а оплата этого
+# счёта. Уверенными считаются: номер счёта/заказа в назначении платежа и
+# та же сумма; единственный неоплаченный счёт контрагента на ровно эту
+# сумму; сумма, закрывающая всё, что сейчас к оплате.
+
+ORDER_NUMBER_RE = re.compile(r"(?<![\d-])(\d{10}-\d{4})(?![\d-])")
+
+
+def _ref_in_text(ref: str, text: str) -> bool:
+    return bool(re.search(r"(?<![\w-])" + re.escape(ref) + r"(?![\w-])", text))
+
+
+def _unpaid_expenses(counterparty: Counterparty) -> list[tuple[Expense, Decimal]]:
+    kind = ExpenseKind.INVOICE if counterparty.prepaid else ExpenseKind.CHARGE
+    result = []
+    for e in sorted(counterparty.expenses, key=lambda e: (e.date, e.id)):
+        if e.kind != kind:
+            continue
+        left = e.amount - sum((a.amount for a in e.allocations), Decimal("0"))
+        if left > 0:
+            result.append((e, left))
+    return result
+
+
+def settles_existing(line: BankStatementLine, counterparty: Counterparty) -> bool:
+    """Списание — оплата уже заведённого счёта (нового расхода не нужно)."""
+    unpaid = _unpaid_expenses(counterparty)
+    if not unpaid:
+        return False
+    purpose = line.payment_purpose or ""
+    for expense, left in unpaid:
+        refs = {d.number.strip() for d in expense.documents if d.number and len(d.number.strip()) >= 3}
+        refs |= set(ORDER_NUMBER_RE.findall(expense.description or ""))
+        if left == line.amount and any(_ref_in_text(ref, purpose) for ref in refs):
+            return True
+    if sum(1 for _e, left in unpaid if left == line.amount) == 1:
+        return True
+    return counterparty_amount_to_pay(counterparty) == line.amount
+
+
+def pay_from_line(line: BankStatementLine, counterparty: Counterparty):
+    return pay_counterparty(counterparty, line.operation_date, line.amount, bank_account=line.bank_account,
+                            comment=(line.payment_purpose or "").strip()[:500] or None, adjust_balance=False,
+                            bank_statement_line_id=line.id)
+
+
+def auto_settle_statement_lines() -> int:
+    """После загрузки выписки (bank_sync.sync_account_statement): списания,
+    которые уверенно оплачивают уже заведённые счета, разносятся платежом
+    сами. Остальные ждут «Завести» в «Финансах за год». Без commit."""
+    counterparties = database.db_session.query(Counterparty).all()
+    paid = []
+    for line in unaccounted_debits():
+        counterparty = match_counterparty(line, counterparties)
+        if counterparty is None or not settles_existing(line, counterparty):
+            continue
+        pay_from_line(line, counterparty)
+        paid.append(f"{counterparty.name} {audit.format_amount(line.amount)}")
+    if paid:
+        audit.record("counterparty_payment.auto_from_statement",
+                     summary="По выписке оплачены заведённые счета: " + "; ".join(paid))
+    return len(paid)
 
 
 # --- Сводка за год -------------------------------------------------------
@@ -1270,9 +1346,7 @@ def book_all_statement_lines():
             counterparties.append(counterparty)
             new_names.append(counterparty.name)
         if suggestion["pays_accrued"]:
-            pay_counterparty(counterparty, line.operation_date, line.amount, bank_account=line.bank_account,
-                             comment=(line.payment_purpose or "").strip()[:500] or None, adjust_balance=False,
-                             bank_statement_line_id=line.id)
+            pay_from_line(line, counterparty)
         else:
             book_line(line, counterparty, suggestion["category"], suggestion["description"], suggestion["date"])
         booked += 1

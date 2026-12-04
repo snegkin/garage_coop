@@ -793,7 +793,7 @@
           {% if g.owed %}
           <select class="form-select form-select-sm mt-1" name="mode" form="book{{ line.id }}" aria-label="{{ _('Что это за списание') }}">
             <option value="new" {{ "selected" if not g.pays_accrued }}>{{ _("новый расход") }}</option>
-            <option value="accrued" {{ "selected" if g.pays_accrued }}>{{ _("оплата начисленного (долг {amount})", amount=fmt2(g.owed)) }}</option>
+            <option value="accrued" {{ "selected" if g.pays_accrued }}>{{ _("оплата счёта или начисленного (к оплате {amount})", amount=fmt2(g.owed)) }}</option>
           </select>
           {% endif %}
         </td>

@@ -667,7 +667,16 @@ class ImapMailClient(IncomingMailClient):
         return _parse_message(uid, self._fetch_raw(uid, folder))
 
     def get_raw(self, uid: str, folder: str = DEFAULT_FOLDER) -> bytes:
-        return self._fetch_raw(uid, folder)
+        """BODY.PEEK — сохранение в .eml и разбор счетов из писем
+        (app/mail_invoices.py) не помечают письмо прочитанным."""
+        self._ensure_selected(folder)
+        try:
+            typ, data = self.conn.uid("fetch", uid.encode(), "(BODY.PEEK[])")
+        except imaplib.IMAP4.error as exc:
+            raise MailError(f"IMAP FETCH: {exc}") from exc
+        if typ != "OK" or not data or not isinstance(data[0], tuple):
+            raise MailError("Письмо не найдено — возможно, было удалено на сервере")
+        return data[0][1]
 
     def get_attachment(self, uid: str, index: int, folder: str = DEFAULT_FOLDER) -> tuple[AttachmentPart, bytes]:
         result = _extract_attachment(self._fetch_raw(uid, folder), index)

@@ -2129,6 +2129,11 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
    --tiled включён всегда, даже для одной картинки — см. groupContentImages). */
 .content-image-group { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin: 1rem 0; }
 .content-image-group img { max-width: 100%; height: auto; border-radius: .375rem; cursor: zoom-in; }
+/* Картинка в тексте не шире/не выше разумного: на телефоне она и так
+   по ширине экрана, а на компьютере во всю колонку выходил «плакат»
+   (новость о реквизитах 01.12.2026, 2000×1681). Полный размер — по клику
+   в лайтбоксе. */
+.card-text img, .content-image-group img { max-height: min(60vh, 480px); width: auto; object-fit: contain; }
 .content-image-group--tiled img { max-width: 280px; max-height: 280px; width: auto; object-fit: contain; }
 .js-lightbox { cursor: zoom-in; }
 /* Сворачиваемый превью длинного контента (сейчас — новости на главной,

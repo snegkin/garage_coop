@@ -36,7 +36,7 @@ from .accounting import (
 )
 from .bank_api import get_client, crypto, build_registry_format
 from .bank_api.base import BankApiError, ChargeRegistryItem
-from .bank_api import registry_file
+from .bank_api import registry_file, statement_1c
 
 bp = Blueprint("bank_sync", __name__, url_prefix="/cooperative/bank-accounts/<int:account_id>")
 
@@ -604,6 +604,63 @@ def _save_fetched_statement(account: BankAccount, fetched, date_from: dt.date, d
                     f"{auto_allocated} разнесено автоматически",
         )
     return added, auto_allocated
+
+
+def _same_operation_exists(account: BankAccount, line) -> bool:
+    """Строка из файла уже есть в выписке, загруженной через API (у неё
+    другой external_uid): та же дата, направление, сумма и номер документа
+    или назначение."""
+    candidates = (database.db_session.query(BankStatementLine)
+                  .filter(BankStatementLine.bank_account_id == account.id,
+                          BankStatementLine.operation_date == line.operation_date,
+                          BankStatementLine.direction == line.direction,
+                          BankStatementLine.amount == line.amount)
+                  .all())
+    norm = lambda t: re.sub(r"\s+", " ", (t or "")).strip().lower()  # noqa: E731
+    for row in candidates:
+        if row.external_uid == line.external_uid:
+            return True
+        if line.document_number and row.document_number and row.document_number.strip() == line.document_number:
+            return True
+        if line.payment_purpose and norm(row.payment_purpose)[:60] == norm(line.payment_purpose)[:60]:
+            return True
+    return False
+
+
+@bp.route("/statement/upload", methods=["POST"])
+@grant_required("accounts_bank")
+def upload_statement_file(account_id):
+    """Выписка файлом 1С (statement_1c) — для закрытого счёта, истёкшего
+    токена API или банка без API. Дальше — как выписка из API: зачисления
+    разносятся по лицевым счетам, списания закрывают заведённые счета."""
+    account = _get_account(account_id)
+    file_storage = request.files.get("file")
+    back = redirect(url_for("bank_sync.statement", account_id=account.id))
+    if not file_storage or not file_storage.filename:
+        flash(_("Выберите файл выписки."), "danger")
+        return back
+    try:
+        parsed = statement_1c.parse(file_storage.read(), account.checking_account)
+    except statement_1c.Statement1CError as exc:
+        flash(str(exc), "danger")
+        return back
+    fresh = [line for line in parsed.lines if not _same_operation_exists(account, line)]
+    dates = [line.operation_date for line in parsed.lines]
+    date_from = parsed.date_from or (min(dates) if dates else dt.date.today())
+    date_to = parsed.date_to or (max(dates) if dates else dt.date.today())
+    added, auto_allocated = _save_fetched_statement(account, fresh, date_from, date_to)
+    database.db_session.flush()
+    from .year_report import auto_settle_statement_lines
+    settled = auto_settle_statement_lines()
+    # Остаток на конец выписки — если она не старее уже известного.
+    if parsed.closing_balance is not None and (account.balance_updated_at is None or date_to >= account.balance_updated_at):
+        account.balance = parsed.closing_balance
+        account.balance_updated_at = date_to
+    database.db_session.commit()
+    flash(_("Из файла: операций {total}, новых {added}, разнесено зачислений {allocated}, оплачено счетов {settled}.",
+            total=len(parsed.lines), added=added, allocated=auto_allocated, settled=settled), "success")
+    return redirect(url_for("bank_sync.statement", account_id=account.id,
+                            date_from=date_from.isoformat(), date_to=date_to.isoformat()))
 
 
 @bp.route("/sync-statement", methods=["POST"])

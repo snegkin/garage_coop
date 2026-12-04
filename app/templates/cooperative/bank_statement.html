@@ -18,6 +18,14 @@
   </div>
   <button class="btn btn-primary">{{ _("Загрузить из банка") }}</button>
 </form>
+<form method="post" action="{{ url_for('bank_sync.upload_statement_file', account_id=account.id) }}" enctype="multipart/form-data" class="d-flex align-items-end gap-2 mb-3 flex-wrap">
+  <div>
+    <label class="form-label mb-0">{{ _("Или файл выписки (формат 1С)") }}</label>
+    <input class="form-control" type="file" name="file" accept=".txt" required>
+  </div>
+  <button class="btn btn-outline-primary">{{ _("Загрузить файл") }}</button>
+  <span class="text-muted small">{{ _("Если банк не отдаёт выписку по API (счёт закрыт, доступ истёк): в интернет-банке «Выписка» → «Экспорт» → «1С». Операции, уже загруженные из банка, не задвоятся.") }}</span>
+</form>
 <p class="text-muted small">
   {{ _("Зачисления гасят задолженность на лицевом счёте автоматически при загрузке — по номеру счёта, распознанному в назначении платежа («ЛС <номер>»), а если его нет — по совпадению ФИО плательщика или того, за кого платят, включая лиц для связи по гаражу. Полной поступившей суммой, без вычета возможной комиссии банка. Автоматически — только когда совпадение однозначно; в остальных случаях — кнопка «Разнести» ниже.") }}
 </p>

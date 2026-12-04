@@ -6,6 +6,7 @@
 
   15                   карточка гаража: собственники, телефоны, долги, счётчик
   15 1450              показания счётчика гаража 15 — с подтверждением кнопкой
+  15 1450 01.12        то же, снятые 1 декабря (дата в конце — и у оплаты)
   15 взнос 2000        принять оплату: кнопками — за что (электричество / счёт)
   фото счётчика        распознать (app/meter_photos.py) и предложить показания
   долги                список должников
@@ -51,7 +52,7 @@ DEBTORS_SHOWN = 20
 HELP = (
     "Команды для правления:\n"
     "• 15 — гараж №15: собственники, телефоны, долги, счётчик\n"
-    "• 15 1450 — показания счётчика гаража №15\n"
+    "• 15 1450 — показания счётчика гаража №15; снятые раньше — с датой в конце: 15 1450 01.12\n"
     "• 15 взнос 2000 — принять оплату (за что — выберете кнопкой)\n"
     "• фото счётчика — распознаю номер и показания\n"
     "• долги — список должников\n"
@@ -265,7 +266,8 @@ def _recent_photo(user: User, garage: Garage | None = None) -> MeterPhoto | None
     return photo
 
 
-def ask_reading(settings, max_user_id, user: User, garage: Garage, value: Decimal, photo_id: int | None = None):
+def ask_reading(settings, max_user_id, user: User, garage: Garage, value: Decimal, photo_id: int | None = None,
+                day: dt.date | None = None):
     from .garages import _current_meter, latest_reading
 
     meter = _current_meter(garage)
@@ -281,12 +283,17 @@ def ask_reading(settings, max_user_id, user: User, garage: Garage, value: Decima
     if photo_id is None:
         recent = _recent_photo(user, garage)
         photo_id = recent.id if recent else None
+    if day is not None and last is not None and day < last.reading_date:
+        _send(settings, max_user_id, f"Гараж №{garage.number}: дата раньше прежних показаний "
+              f"({last.reading_date.strftime('%d.%m.%Y')}).")
+        return
     used = f", расход {_fmt(value - baseline)} кВт·ч" if baseline is not None else ""
-    today = dt.date.today().isoformat()
+    when = day or dt.date.today()
     _send(settings, max_user_id,
-          f"Гараж №{garage.number}, счётчик {meter.meter_number}: внести {_fmt(value)}{used}?"
+          f"Гараж №{garage.number}, счётчик {meter.meter_number}: внести {_fmt(value)}{used}"
+          + (f", снятые {when.strftime('%d.%m.%Y')}" if day else "") + "?"
           + (" Фото приложу к показаниям." if photo_id else ""),
-          [[("Внести", f"rd|{garage.id}|{_fmt(value)}|{today}|{photo_id or 0}|{meter.meter_number}"),
+          [[("Внести", f"rd|{garage.id}|{_fmt(value)}|{when.isoformat()}|{photo_id or 0}|{meter.meter_number}"),
             ("Отмена", "no")]])
 
 
@@ -325,15 +332,16 @@ def confirm_reading(user: User, parts: list[str]) -> str:
 # Оплата
 # ---------------------------------------------------------------------------
 
-def ask_payment(settings, max_user_id, garage: Garage, amount: Decimal):
+def ask_payment(settings, max_user_id, garage: Garage, amount: Decimal, day: dt.date | None = None):
     from .accounting import balance
 
     if amount <= 0:
         _send(settings, max_user_id, "Сумма оплаты должна быть больше нуля.")
         return
     buttons = []
+    tail = f"|{day.isoformat()}" if day else ""
     if garage.meters or garage.charges or garage.payments:
-        buttons.append([(f"Электричество ({_balance_text(balance(garage))})", f"pay|{garage.id}|el|{_fmt(amount)}")])
+        buttons.append([(f"Электричество ({_balance_text(balance(garage))})", f"pay|{garage.id}|el|{_fmt(amount)}{tail}")])
     owner_ids = [o.person_id for o in garage.ownerships]
     accounts = database.db_session.query(MemberAccount).filter(
         MemberAccount.is_archived.is_(False),
@@ -342,20 +350,22 @@ def ask_payment(settings, max_user_id, garage: Garage, amount: Decimal):
     ).all()
     for a in sorted(accounts, key=lambda a: (a.fee_type.is_penalty, a.fee_type.name)):
         label = f"{a.fee_type.name}, {a.person.short_name} ({_balance_text(balance(a))})"
-        buttons.append([(label, f"pay|{garage.id}|a{a.id}|{_fmt(amount)}")])
+        buttons.append([(label, f"pay|{garage.id}|a{a.id}|{_fmt(amount)}{tail}")])
     if not buttons:
         _send(settings, max_user_id, f"У гаража №{garage.number} нет счетов, на которые принять оплату.")
         return
     buttons.append([("Отмена", "no")])
-    _send(settings, max_user_id, f"Гараж №{garage.number}: принять {_money(amount)} — за что?", buttons[:30])
+    _send(settings, max_user_id, f"Гараж №{garage.number}: принять {_money(amount)}"
+          + (f" от {day.strftime('%d.%m.%Y')}" if day else "") + " — за что?", buttons[:30])
 
 
 def confirm_payment(user: User, parts: list[str]) -> str:
     from .offline_sync import last_receipt_seq
 
-    _tag, garage_id, target, amount = (parts + [""] * 4)[:4]
+    _tag, garage_id, target, amount, day = (parts + [""] * 5)[:5]
     receipt = f"{user.id}-{last_receipt_seq(user.id) + 1:04d}"
-    payload = {"garage_id": int(garage_id), "amount": amount, "date": dt.date.today().isoformat(), "receipt": receipt}
+    payload = {"garage_id": int(garage_id), "amount": amount, "date": day or dt.date.today().isoformat(),
+               "receipt": receipt}
     if target == "el":
         payload["target"] = "electricity"
     else:
@@ -520,6 +530,31 @@ def handle_transfer(settings, max_user_id, att: dict | None) -> None:
 # Вход: сообщение и нажатие кнопки
 # ---------------------------------------------------------------------------
 
+DATE_TAIL_RE = re.compile(r"\s+(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?$")
+
+
+def split_date(text: str, today: dt.date | None = None) -> tuple[str, dt.date | None, str | None]:
+    """«15 1450 01.12» -> («15 1450», дата, None). Без года — ближайшая
+    прошедшая (в январе «28.12» — прошлый год). Ошибка — (текст, None, что не так)."""
+    today = today or dt.date.today()
+    m = DATE_TAIL_RE.search(text)
+    if not m:
+        return text, None, None
+    day, month, year = int(m.group(1)), int(m.group(2)), m.group(3)
+    try:
+        if year:
+            when = dt.date(int(year) + (2000 if len(year) == 2 else 0), month, day)
+        else:
+            when = dt.date(today.year, month, day)
+            if when > today:
+                when = dt.date(today.year - 1, month, day)
+    except ValueError:
+        return text, None, f"Не понял дату «{m.group(0).strip()}» — пишите ДД.ММ или ДД.ММ.ГГГГ."
+    if when > today:
+        return text, None, "Дата не может быть в будущем."
+    return text[:m.start()], when, None
+
+
 READING_RE = re.compile(r"^(\S+)\s+(\d[\d\s]*(?:[.,]\d+)?)$")
 PAYMENT_RE = re.compile(r"^(\S+)\s+(?:взнос|оплата|платёж|платеж|оплатил|принял)\s+(\d[\d\s]*(?:[.,]\d+)?)\s*(?:р|руб|₽)?\.?$", re.I)
 
@@ -557,15 +592,18 @@ def handle_message(settings, update: dict) -> None:
         elif text.lower() in ("кооператив", "/coop"):
             _send(settings, max_user_id, "Вы работаете с одним кооперативом.")
         else:
-            m_pay = PAYMENT_RE.match(text)
-            m_read = READING_RE.match(text)
+            body, day, date_problem = split_date(text)
+            m_pay = PAYMENT_RE.match(body)
+            m_read = READING_RE.match(body)
             garage = _find_garage((m_pay or m_read).group(1) if (m_pay or m_read) else text)
             if garage is None:
                 _send(settings, max_user_id, "Не понял. Напишите «помощь» — список команд.")
+            elif (m_pay or m_read) and date_problem:
+                _send(settings, max_user_id, date_problem)
             elif m_pay:
-                ask_payment(settings, max_user_id, garage, _number(m_pay.group(2)) or Decimal("0"))
+                ask_payment(settings, max_user_id, garage, _number(m_pay.group(2)) or Decimal("0"), day)
             elif m_read:
-                ask_reading(settings, max_user_id, user, garage, _number(m_read.group(2)) or Decimal("0"))
+                ask_reading(settings, max_user_id, user, garage, _number(m_read.group(2)) or Decimal("0"), day=day)
             else:
                 _send(settings, max_user_id, garage_text(garage))
     database.db_session.commit()

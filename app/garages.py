@@ -207,6 +207,15 @@ def _garage_number_taken(number: str, exclude_id: int | None = None) -> bool:
     return query.first() is not None
 
 
+def open_garage(garage: Garage) -> None:
+    """Новый гараж в базу — вместе с лицевым счётом на электричество (форма
+    сайта и запись без сети, app/offline_sync.py). Не коммитит."""
+    database.db_session.add(garage)
+    database.db_session.flush()  # чтобы получить garage.id
+    database.db_session.add(PersonalAccount(garage_id=garage.id, account_number=electricity_account_number(garage.id)))
+    database.db_session.flush()
+
+
 @bp.route("/new", methods=["GET", "POST"])
 @roles_required(RoleEnum.BOARD)
 def create():
@@ -228,12 +237,7 @@ def create():
             comment=f.get("comment") or None,
         )
         _apply_territory_fields(garage, f)
-        database.db_session.add(garage)
-        database.db_session.flush()  # чтобы получить garage.id
-
-        # лицевой счёт на электричество заводится автоматически вместе с гаражом
-        account = PersonalAccount(garage_id=garage.id, account_number=electricity_account_number(garage.id))
-        database.db_session.add(account)
+        open_garage(garage)
 
         # собственники, указанные прямо в форме создания
         person_ids = request.form.getlist("owner_person_id")

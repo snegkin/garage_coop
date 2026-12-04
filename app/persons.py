@@ -613,6 +613,47 @@ def penalty_calculation(person_id):
     )
 
 
+def archive_problem(person: Person) -> str | None:
+    """Почему g.user не может отправить человека в архив (None — может)."""
+    user = database.db_session.query(User).filter_by(person_id=person.id).first()
+    if user is None:
+        return None
+    if user.id == g.user.id:
+        return _("Себя в архив отправить нельзя.")
+    if user.is_admin and not is_admin():
+        return _("Учётную запись администратора меняет только администратор.")
+    if _is_last_admin(user):
+        return _("Это последний администратор — сначала назначьте другого.")
+    if not (is_chairman() or is_admin()) and (person.is_chairman or person.is_accountant):
+        return _("Председателя и бухгалтера в архив отправляет председатель.")
+    return None
+
+
+def archive(person: Person, reason: str | None, note: str = "") -> None:
+    """Отправить в архив (см. archive_person); проверка прав — archive_problem.
+    note — дописать в журнал (например «без сети»). Не коммитит."""
+    from .garages import _remove_owner_and_redistribute  # локальный импорт: избегаем цикла persons<->garages
+
+    user = database.db_session.query(User).filter_by(person_id=person.id).first()
+    ownerships = database.db_session.query(GarageOwnership).filter_by(person_id=person.id).all()
+    for ownership in ownerships:
+        _remove_owner_and_redistribute(ownership.garage, ownership, reason, g.user.id)
+
+    person.is_archived = True
+    person.archived_at = dt.datetime.utcnow()
+    person.archived_reason = reason
+    person.archived_by_user_id = g.user.id
+    access_note = ""
+    if user is not None and user.is_active:
+        user.is_active = False
+        access_note = f", доступ учётной записи «{user.username}» отключён"
+    audit.record(
+        "person.archive", entity_type="person", entity_id=person.id,
+        summary=f"Человек «{person.short_name}» отправлен в архив" + (f": {reason}" if reason else "") + access_note
+                + (f" ({note})" if note else ""),
+    )
+
+
 @bp.route("/<int:person_id>/archive", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def archive_person(person_id):
@@ -635,8 +676,6 @@ def archive_person(person_id):
     отправить; председателя и бухгалтера — только председатель (или админ),
     админа — только админ.
     """
-    from .garages import _remove_owner_and_redistribute  # локальный импорт: избегаем цикла persons<->garages
-
     person = database.db_session.get(Person, person_id)
     if person is None:
         abort(404)
@@ -649,39 +688,11 @@ def archive_person(person_id):
         flash(_("Этот человек уже в архиве."), "warning")
         return redirect(redirect_url)
 
-    user = database.db_session.query(User).filter_by(person_id=person.id).first()
-    if user is not None:
-        problem = None
-        if user.id == g.user.id:
-            problem = _("Себя в архив отправить нельзя.")
-        elif user.is_admin and not is_admin():
-            problem = _("Учётную запись администратора меняет только администратор.")
-        elif _is_last_admin(user):
-            problem = _("Это последний администратор — сначала назначьте другого.")
-        elif not (is_chairman() or is_admin()) and (person.is_chairman or person.is_accountant):
-            problem = _("Председателя и бухгалтера в архив отправляет председатель.")
-        if problem:
-            flash(problem, "danger")
-            return redirect(redirect_url)
-
-    reason = (request.form.get("reason") or "").strip() or None
-
-    ownerships = database.db_session.query(GarageOwnership).filter_by(person_id=person.id).all()
-    for ownership in ownerships:
-        _remove_owner_and_redistribute(ownership.garage, ownership, reason, g.user.id)
-
-    person.is_archived = True
-    person.archived_at = dt.datetime.utcnow()
-    person.archived_reason = reason
-    person.archived_by_user_id = g.user.id
-    access_note = ""
-    if user is not None and user.is_active:
-        user.is_active = False
-        access_note = f", доступ учётной записи «{user.username}» отключён"
-    audit.record(
-        "person.archive", entity_type="person", entity_id=person.id,
-        summary=f"Человек «{person.short_name}» отправлен в архив" + (f": {reason}" if reason else "") + access_note,
-    )
+    problem = archive_problem(person)
+    if problem:
+        flash(problem, "danger")
+        return redirect(redirect_url)
+    archive(person, (request.form.get("reason") or "").strip() or None)
     database.db_session.commit()
     flash(_("Человек отправлен в архив."), "success")
     return redirect(redirect_url)

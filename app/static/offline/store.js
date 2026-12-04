@@ -250,7 +250,9 @@
       done.forEach(function (e) {
         e.state = "sent";
         e.sent_at = Date.now();
-        e.result = { status: byId[e.uuid].status, message: byId[e.uuid].message };
+        var r = byId[e.uuid];
+        // entity_* — что создала запись (новый гараж/человек): «new:<uuid>» -> id
+        e.result = { status: r.status, message: r.message, entity_type: r.entity_type || null, entity_id: r.entity_id || null };
         e.photo = null;
         if (e.payload && e.payload.fields) SECRET_FIELDS.forEach(function (k) { delete e.payload.fields[k]; });
         s.put(e);

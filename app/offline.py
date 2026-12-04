@@ -150,6 +150,7 @@ def build_snapshot() -> dict:
             "number": garage.number,
             "outside": bool(garage.outside_territory),
             "land_privatized": bool(garage.land_privatized),
+            "area": f"{garage.area_sqm.normalize():f}" if garage.area_sqm is not None else None,
             "comment": garage.comment,
             "owners": ownerships.get(garage.id, []),
             "contacts": contacts.get(garage.id, []),

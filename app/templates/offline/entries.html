@@ -38,10 +38,10 @@
         <button class="btn btn-sm btn-primary">{{ _("Провести") if e.status == "pending" else _("Повторить") }}</button>
       </form>
       {% endif %}
-      {% if e.status == "review" and e.kind in ("person_edit", "person_create") %}
+      {% if e.status == "review" and e.kind in ("person_edit", "person_create", "share", "garage_edit") %}
       <form method="post" action="{{ url_for('offline_sync.entry_action', entry_id=e.id, action='force') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-sm btn-outline-primary">{{ _("Применить мои") if e.kind == "person_edit" else _("Повторить всё равно") }}</button>
+        <button class="btn btn-sm btn-outline-primary">{{ _("Повторить всё равно") if e.kind == "person_create" else _("Применить мои") }}</button>
       </form>
       {% endif %}
       {% if e.kind != "payment" or is_privileged() %}

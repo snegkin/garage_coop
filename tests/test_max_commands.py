@@ -203,3 +203,33 @@ def test_command_right_after_linking_in_same_batch(app, db, monkeypatch):
     with app.app_context():
         bot.say("15", user=7777)  # в той же пачке, что и «Начать»
     assert "Гараж №15" in bot.last_text()
+
+
+def test_split_date():
+    from app.max_commands import split_date
+    today = dt.date(2026, 1, 10)
+    assert split_date("15 1450 01.12", today) == ("15 1450", dt.date(2025, 12, 1), None)  # без года — прошедшая
+    assert split_date("15 1450 05.01", today) == ("15 1450", dt.date(2026, 1, 5), None)
+    assert split_date("15 1 450 05.01.2026", today)[:2] == ("15 1 450", dt.date(2026, 1, 5))
+    assert split_date("15 1450", today) == ("15 1450", None, None)
+    assert split_date("15 1450 01.12.27", today)[2] == "Дата не может быть в будущем."
+    assert "Не понял дату" in split_date("15 1450 31.02", today)[2]
+
+
+def test_reading_and_payment_with_date(app, db, monkeypatch):
+    garage, meter = _world(db, role=RoleEnum.CHAIRMAN)
+    day = TODAY - dt.timedelta(days=5)
+    bot = Bot(monkeypatch)
+    with app.app_context():
+        bot.say(f"15 1150 {day.strftime('%d.%m.%Y')}")
+        assert f"снятые {day.strftime('%d.%m.%Y')}" in bot.last_text()
+        bot.press(next(b for b in bot.last_buttons() if b["text"] == "Внести")["payload"])
+        old = TODAY - dt.timedelta(days=60)
+        bot.say(f"15 1200 {old.strftime('%d.%m.%Y')}")
+        assert "раньше прежних" in bot.last_text()
+        bot.say(f"15 взнос 300 {day.strftime('%d.%m.%Y')}")
+        assert f"от {day.strftime('%d.%m.%Y')}" in bot.last_text()
+        bot.press(bot.last_buttons()[0]["payload"], cid="cb2")
+    reading = db.query(ElectricityReading).filter_by(reading=Decimal("1150")).one()
+    assert reading.reading_date == day
+    assert db.query(Payment).one().date == day

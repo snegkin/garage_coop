@@ -16,7 +16,8 @@
   var tabs = document.getElementById("olTabs");
 
   var rec = null;      // {etag, fetchedAt, data}
-  var idx = null;      // индексы по слепку
+  var D = null;        // слепок с неотправленными записями поверх (effective)
+  var idx = null;      // индексы по D
   var query = "";      // строка поиска — сохраняется при переходах
 
   // ---------------------------------------------------------------- утилиты
@@ -198,7 +199,7 @@
     var nq = norm(q), dq = digits(q);
     if (!nq) return { garages: [], persons: [], objects: [], wiki: [] };
     var garages = [], persons = [], seenG = {}, seenP = {};
-    var data = rec.data;
+    var data = D;
     data.garages.forEach(function (g) {
       var num = norm(g.number);
       if (num === nq || num.indexOf(nq) === 0 ||
@@ -249,15 +250,16 @@
       '<input id="olQ" type="search" class="form-control ol-search mb-3" inputmode="search" autocomplete="off" ' +
       'placeholder="Номер гаража, фамилия, телефон, номер счётчика" value="' + esc(query) + '">' +
       '<div id="olResults"></div>' +
-      '<a class="btn btn-outline-primary btn-sm mt-2" href="#f/person"><i class="bi bi-person-plus" aria-hidden="true"></i> Новый человек</a>';
+      '<a class="btn btn-outline-primary btn-sm mt-2 me-2" href="#f/person"><i class="bi bi-person-plus" aria-hidden="true"></i> Новый человек</a>' +
+      '<a class="btn btn-outline-primary btn-sm mt-2" href="#f/garage"><i class="bi bi-plus-square" aria-hidden="true"></i> Новый гараж</a>';
     var input = document.getElementById("olQ");
     var results = document.getElementById("olResults");
     function update() {
       query = input.value;
       var r = search(query);
       if (!norm(query)) {
-        results.innerHTML = '<p class="text-body-secondary">Гаражей: ' + rec.data.garages.length +
-          ", людей: " + rec.data.persons.length + ".</p>";
+        results.innerHTML = '<p class="text-body-secondary">Гаражей: ' + D.garages.length +
+          ", людей: " + D.persons.length + ".</p>";
         return;
       }
       if (!r.garages.length && !r.persons.length && !r.objects.length && !r.wiki.length) {
@@ -309,7 +311,8 @@
     var g = idx.garage[id];
     if (!g) { view.innerHTML = '<p class="text-body-secondary">Гараж не найден.</p>'; return; }
     var html = '<h4 class="mb-3">Гараж №' + esc(g.number) +
-      (g.outside ? ' <span class="badge text-bg-secondary align-middle">за территорией</span>' : "") + "</h4>";
+      (g.outside ? ' <span class="badge text-bg-secondary align-middle">за территорией</span>' : "") +
+      (g.local ? ' <span class="badge text-bg-warning align-middle">не отправлено</span>' : "") + "</h4>";
     html += garageActions(g);
 
     html += '<div class="card mb-3"><div class="card-header">Собственники</div><ul class="list-group list-group-flush">';
@@ -318,7 +321,9 @@
       var p = idx.person[o.person_id];
       if (!p) return;
       var share = parseFloat(o.share) < 1 ? ' <small class="text-body-secondary">доля ' + esc(o.share) + "</small>" : "";
-      html += '<li class="list-group-item"><a href="#p/' + p.id + '">' + esc(p.name) + "</a>" + share + contactsHtml(p) + "</li>";
+      var btns = (g.owners.length > 1 ? actBtn("share", g, p, "доля") : "") + actBtn("unlink", g, p, '<i class="bi bi-x-lg" aria-hidden="true"></i>', "Снять с собственников");
+      html += '<li class="list-group-item"><div class="d-flex justify-content-between gap-2"><span><a href="#p/' + p.id + '">' + esc(p.name) + "</a>" + share +
+        '</span><span class="text-nowrap">' + btns + "</span></div>" + contactsHtml(p) + "</li>";
     });
     html += "</ul></div>";
 
@@ -328,8 +333,9 @@
         var p = idx.person[c.person_id];
         if (!p) return;
         var rel = [c.tenant ? "арендатор" : "", c.relation || ""].filter(Boolean).join(", ");
-        html += '<li class="list-group-item"><a href="#p/' + p.id + '">' + esc(p.name) + "</a>" +
-          (rel ? ' <small class="text-body-secondary">' + esc(rel) + "</small>" : "") + contactsHtml(p) + "</li>";
+        html += '<li class="list-group-item"><div class="d-flex justify-content-between gap-2"><span><a href="#p/' + p.id + '">' + esc(p.name) + "</a>" +
+          (rel ? ' <small class="text-body-secondary">' + esc(rel) + "</small>" : "") + "</span>" +
+          actBtn("uncontact", g, p, '<i class="bi bi-x-lg" aria-hidden="true"></i>', "Убрать из лиц для связи") + "</div>" + contactsHtml(p) + "</li>";
       });
       html += "</ul></div>";
     }
@@ -351,10 +357,18 @@
     if (accounts.length) {
       html += '<div class="card mb-3"><div class="card-header">Взносы по гаражу</div>' + accountsTable(accounts, true) + "</div>";
     }
+    var facts = [g.area ? "площадь " + esc(g.area) + " м²" : "", g.land_privatized ? "земля приватизирована" : ""].filter(Boolean);
+    if (facts.length) html += '<p class="small text-body-secondary mb-2">' + facts.join(" · ") + "</p>";
     if (g.comment) html += '<div class="card mb-3"><div class="card-body small" style="white-space:pre-line">' + esc(g.comment) + "</div></div>";
     if (idx.onMap[g.id]) html += '<a class="btn btn-outline-primary btn-sm me-2" href="#map/g/' + g.id + '"><i class="bi bi-map" aria-hidden="true"></i> На схеме</a>';
-    html += '<a class="btn btn-outline-secondary btn-sm" href="/garages/' + g.id + '">Открыть на сайте</a>';
+    if (!g.local) html += '<a class="btn btn-outline-secondary btn-sm" href="/garages/' + g.id + '">Открыть на сайте</a>';
     view.innerHTML = html;
+  }
+
+  // Маленькая кнопка действия в строке собственника/контакта (обработчик — onAction).
+  function actBtn(act, g, p, label, title) {
+    return '<button type="button" class="btn btn-sm btn-link py-0 px-1" data-act="' + act + '" data-g="' + esc(g.id) + '" data-p="' + esc(p.id) + '"' +
+      (title ? ' title="' + esc(title) + '" aria-label="' + esc(title) + '"' : "") + ">" + label + "</button>";
   }
 
   function renderPerson(id) {
@@ -363,6 +377,7 @@
     var d = personDebt(p.id);
     var html = '<h4 class="mb-1">' + esc(p.name) + "</h4>" +
       (p.archived ? '<span class="badge text-bg-secondary mb-2">в архиве</span>' : "") +
+      (p.local ? '<span class="badge text-bg-warning mb-2">не отправлено</span>' : "") +
       '<div class="mb-3">' + contactsHtml(p) + "</div>" + personActions(p);
 
     html += '<div class="card mb-3"><div class="card-header d-flex justify-content-between"><span>Долг</span>' +
@@ -389,7 +404,7 @@
     var accounts = idx.accountsByPerson[p.id] || [];
     if (accounts.length) html += '<div class="card mb-3"><div class="card-header">Лицевые счета</div>' + accountsTable(accounts, false) + "</div>";
     if (p.comment) html += '<div class="card mb-3"><div class="card-body small" style="white-space:pre-line">' + esc(p.comment) + "</div></div>";
-    html += '<a class="btn btn-outline-secondary btn-sm" href="/persons/' + p.id + '">Открыть на сайте</a>';
+    if (!p.local) html += '<a class="btn btn-outline-secondary btn-sm" href="/persons/' + p.id + '">Открыть на сайте</a>';
     view.innerHTML = html;
   }
 
@@ -397,7 +412,7 @@
   var debtorFilter = "all";
   function renderDebtors() {
     var rows = [];
-    rec.data.persons.forEach(function (p) {
+    D.persons.forEach(function (p) {
       var d = personDebt(p.id);
       var amount = debtorFilter === "all" ? d.total : (d.parts[debtorFilter] || 0);
       if (amount < 0) rows.push({ p: p, amount: amount, d: d });
@@ -569,7 +584,9 @@
   var queue = [];
   var KIND_NAMES = {
     reading: "Показания", control_reading: "Контрольные показания", meter: "Новый счётчик", payment: "Оплата",
-    person_create: "Новый человек", person_edit: "Правка карточки", link: "Привязка к гаражу"
+    person_create: "Новый человек", person_edit: "Правка карточки", link: "Привязка к гаражу",
+    unlink: "Снять с гаража", share: "Доля совладельца", person_archive: "В архив", garage_create: "Новый гараж",
+    garage_edit: "Правка гаража"
   };
   var RESULT_NAMES = {
     applied: ["внесено", "success"], pending: ["ждёт подтверждения председателя", "warning"],
@@ -586,11 +603,13 @@
   function localEntries() { return queue.filter(function (e) { return e.state === "local"; }); }
   function entryGarageId(e) {
     var p = e.payload || {};
-    return p.garage_id || (p.link && p.link.garage_id) || null;
+    if (e.kind === "garage_create") return rid("new:" + e.uuid);
+    return rid(p.garage_id || (p.link && p.link.garage_id) || null);
   }
   function loadQueue() {
     return coopOffline.queueList().then(function (list) {
       queue = list;
+      rebuild();
       // Кнопка очереди — только когда есть неотправленное или то, что
       // сайт не внёс (ждёт подтверждения или разбора).
       var n = localEntries().length;
@@ -601,8 +620,8 @@
       queueBtn.classList.toggle("d-none", !n && !problems);
     });
   }
-  function personName(id) { return idx.person[id] ? idx.person[id].name : "?"; }
-  function garageNo(id) { return idx.garage[id] ? "№" + idx.garage[id].number : "?"; }
+  function personName(id) { id = rid(id); return idx.person[id] ? idx.person[id].name : "?"; }
+  function garageNo(id) { id = rid(id); return idx.garage[id] ? "№" + idx.garage[id].number : "?"; }
   function accountLabel(a) {
     var f = idx.feeType[a.fee_type_id];
     return (f ? f.name : "Взнос") + " · " + personName(a.person_id) + " · счёт " + a.number;
@@ -625,6 +644,12 @@
       case "person_create": return (p.fields || {}).full_name + (p.link && p.link.garage_id ? " — гараж " + garageNo(p.link.garage_id) : "");
       case "person_edit": return personName(p.person_id) + ": " + Object.keys(p.changes || {}).map(function (k) { return FIELD_NAMES[k] || k; }).join(", ");
       case "link": return personName(p.person_id) + " — гараж " + garageNo((p.link || {}).garage_id);
+      case "unlink": return personName(p.person_id) + " — гараж " + garageNo(p.garage_id) + ": " +
+        (p.role === "contact" ? "убрать из лиц для связи" : "снять с собственников") + (p.reason ? " (" + p.reason + ")" : "");
+      case "share": return personName(p.person_id) + " — гараж " + garageNo(p.garage_id) + ": доля " + p.share;
+      case "person_archive": return personName(p.person_id) + (p.reason ? ": " + p.reason : "");
+      case "garage_create": return "№" + p.number + ", " + p.area_sqm + " м²";
+      case "garage_edit": return "Гараж " + garageNo(p.garage_id) + ": " + Object.keys(p.changes || {}).map(function (k) { return GARAGE_FIELD_NAMES[k] || k; }).join(", ");
     }
     return "";
   }
@@ -739,7 +764,9 @@
     payload.captured_by = rec.data.user.username;
     return coopOffline.queueAdd(kind, payload, photo).then(function (entry) {
       return loadQueue().then(function () {
-        location.hash = typeof next === "function" ? next(entry) : next;
+        var target = typeof next === "function" ? next(entry) : next;
+        if (location.hash.replace(/^#/, "") === String(target).replace(/^#/, "")) route();
+        else location.hash = target;
         if (navigator.onLine !== false) {
           coopOffline.sendQueue().then(function (r) { if (r.sent) loadQueue().then(route); });
         }
@@ -808,7 +835,7 @@
   function meterState(g) {
     var meter = g.meter ? { number: g.meter.number, last: num(g.meter.last_reading), date: g.meter.last_date } : null;
     localEntries().forEach(function (e) {
-      if (e.payload.garage_id !== g.id) return;
+      if (rid(e.payload.garage_id) !== g.id) return;
       if (e.kind === "meter") meter = { number: e.payload.meter_number, last: num(e.payload.initial_reading), date: e.payload.installed_date, local: true };
       if (e.kind === "reading" && meter && e.payload.meter_number === meter.number) {
         meter.last = num(e.payload.value); meter.date = e.payload.date; meter.local = true;
@@ -956,8 +983,8 @@
         var payload = { target: target === "electricity" ? "electricity" : "account", garage_id: g.id,
           account_id: target === "electricity" ? null : parseInt(target.split(":")[1], 10),
           amount: amount.toFixed(2), date: f.date.value, receipt: receipt,
-          payer_person_id: f.payer.value ? parseInt(f.payer.value, 10) : null,
-          payer_name: f.payer.value ? personName(parseInt(f.payer.value, 10)) : f.payer_name.value.trim(),
+          payer_person_id: f.payer.value ? parseId(f.payer.value) : null,
+          payer_name: f.payer.value ? personName(parseId(f.payer.value)) : f.payer_name.value.trim(),
           comment: f.comment.value.trim() };
         return saveEntry("payment", payload, null, function (entry) { return "receipt/" + entry.uuid; });
       });
@@ -1020,7 +1047,7 @@
   function readLink(form) {
     var number = form.garage_number.value.trim();
     if (!number) return null;
-    var g = rec.data.garages.filter(function (x) { return norm(x.number) === norm(number); })[0];
+    var g = D.garages.filter(function (x) { return norm(x.number) === norm(number); })[0];
     if (!g) fail("Гараж №" + number + " не найден.");
     var link = { garage_id: g.id, role: form.role.value };
     if (link.role === "coowner") {
@@ -1062,7 +1089,7 @@
         "passport_series", "passport_number", "passport_issue_date", "membership_start_date", "comment"].forEach(function (k) {
         if (f[k].value.trim()) fields[k] = f[k].value.trim();
       });
-      var dup = rec.data.persons.filter(function (p) { return norm(p.name) === norm(name); })[0];
+      var dup = D.persons.filter(function (p) { return norm(p.name) === norm(name); })[0];
       if (dup && !window.confirm("«" + dup.name + "» уже есть в реестре. Всё равно внести нового человека?")) return;
       return saveEntry("person_create", { fields: fields, phones: phonesFrom(f.phones.value), link: link }, null,
         link ? "#g/" + link.garage_id : "#queue");
@@ -1082,7 +1109,7 @@
     var form = onSubmit(function (f) {
       if (!f.person_id.value) fail("Выберите человека из списка.");
       var link = readLink(f);
-      return saveEntry("link", { person_id: parseInt(f.person_id.value, 10), link: link }, null, "#g/" + g.id);
+      return saveEntry("link", { person_id: parseId(f.person_id.value), link: link }, null, "#g/" + g.id);
     });
     wireLink(form);
     var list = document.getElementById("olWho");
@@ -1096,7 +1123,7 @@
       var b = evt.target.closest("[data-pid]");
       if (!b) return;
       form.person_id.value = b.getAttribute("data-pid");
-      form.who.value = personName(parseInt(form.person_id.value, 10));
+      form.who.value = personName(parseId(form.person_id.value));
       list.innerHTML = "";
     });
     form.who.focus();
@@ -1130,6 +1157,176 @@
     });
   }
 
+  // ----- гараж: новый и правка
+  var GARAGE_FIELD_NAMES = { number: "номер", area_sqm: "площадь", land_privatized: "приватизация земли", comment: "комментарий" };
+  function renderGarageForm(gid) {
+    var g = gid != null ? idx.garage[gid] : null;
+    if (gid != null && !g) return renderGarage(gid);
+    view.innerHTML = formShell(g ? "Правка: гараж №" + esc(g.number) : "Новый гараж",
+      field("Номер гаража", input("number", 'autocomplete="off" required value="' + (g ? esc(g.number) : "") + '"')) +
+      field("Площадь, м²", input("area", 'inputmode="decimal" autocomplete="off"' + (g ? "" : " required") +
+        ' value="' + (g && g.area ? esc(g.area) : "") + '"'), g ? "" : "Обязательно — от неё считаются взносы.") +
+      '<div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="land" id="olLand"' +
+      (g && g.land_privatized ? " checked" : "") + '><label class="form-check-label" for="olLand">земля приватизирована</label></div>' +
+      field("Комментарий", '<textarea class="form-control" name="comment" rows="2">' + esc((g && g.comment) || "") + "</textarea>"),
+      g ? "#g/" + g.id : "#");
+    var form = onSubmit(function (f) {
+      var number = f.number.value.trim().replace(/\s+/g, " ");
+      if (!number) fail("Укажите номер гаража.");
+      var dup = D.garages.filter(function (x) { return norm(x.number) === norm(number) && (!g || x.id !== g.id); })[0];
+      if (dup) fail("Гараж №" + dup.number + " уже есть.");
+      var area = f.area.value.trim() ? num(f.area.value) : null;
+      if (f.area.value.trim() && (area == null || area <= 0)) fail("Площадь — число больше нуля.");
+      var comment = f.comment.value.trim();
+      if (!g) {
+        if (area == null) fail("Укажите площадь.");
+        return saveEntry("garage_create", { number: number, area_sqm: String(area), land_privatized: f.land.checked, comment: comment },
+          null, function (entry) { return "g/new:" + entry.uuid; });
+      }
+      var changes = {};
+      if (number !== g.number) changes.number = [g.number, number];
+      if (area != null && area !== num(g.area)) changes.area_sqm = [g.area, String(area)];
+      if (f.land.checked !== !!g.land_privatized) changes.land_privatized = [!!g.land_privatized, f.land.checked];
+      if (comment !== (g.comment || "").trim()) changes.comment = [g.comment || "", comment];
+      if (!Object.keys(changes).length) { location.hash = "g/" + g.id; return; }
+      return saveEntry("garage_edit", { garage_id: g.id, changes: changes }, null, "#g/" + g.id);
+    });
+    form.number.focus();
+  }
+
+  // ----- снять с гаража, доля, архив — с карточки, без отдельной формы
+  view.addEventListener("click", function (evt) {
+    var t = evt.target.closest && evt.target.closest("[data-act]");
+    if (!t || !idx) return;
+    var act = t.getAttribute("data-act");
+    var g = idx.garage[parseId(t.getAttribute("data-g") || "")];
+    var p = idx.person[parseId(t.getAttribute("data-p") || "")];
+    if (!p) return;
+    if ((act === "unlink" || act === "uncontact") && g) {
+      var owner = act === "unlink";
+      var reason = window.prompt((owner
+        ? "Снять «" + p.name + "» с собственников гаража №" + g.number + "? Доли оставшихся пересчитаются, долг по его счетам останется за ним."
+        : "Убрать «" + p.name + "» из лиц для связи гаража №" + g.number + "?") + "\nПричина (необязательно):", "");
+      if (reason === null) return;
+      saveEntry("unlink", { garage_id: g.id, person_id: p.id, role: owner ? "owner" : "contact", reason: reason.trim() }, null, "#g/" + g.id);
+    } else if (act === "share" && g) {
+      var own = g.owners.filter(function (o) { return o.person_id === p.id; })[0];
+      if (!own) return;
+      var v = window.prompt("Доля «" + p.name + "» в гараже №" + g.number + " (сейчас " + own.share + "):", own.share);
+      if (v === null) return;
+      var share = num(v);
+      if (share == null || share <= 0 || share > 1) { window.alert("Доля — число больше 0 и не больше 1 (например 0.5)."); return; }
+      if (share === num(own.share)) return;
+      saveEntry("share", { garage_id: g.id, person_id: p.id, share: String(share), old_share: own.share }, null, "#g/" + g.id);
+    } else if (act === "archive") {
+      var why = window.prompt("Отправить «" + p.name + "» в архив? Человек выбудет из собственников всех своих гаражей." +
+        "\nПричина (необязательно):", "");
+      if (why === null) return;
+      saveEntry("person_archive", { person_id: p.id, reason: why.trim() }, null, "#p/" + p.id);
+    }
+  });
+
+  // ------------------------------------- неотправленное поверх слепка (D)
+  // Новый гараж/человек виден сразу (id «new:<uuid записи>»), снятый
+  // собственник пропадает, правки видны — пока слепок их не догонит.
+  // Запись, отправленную и внесённую позже, чем скачан слепок, тоже
+  // накладываем; «new:<uuid>» из уже догнавшего слепка — настоящий id (alias).
+  var alias = {};
+  function rid(id) { return id != null && Object.prototype.hasOwnProperty.call(alias, id) ? alias[id] : id; }
+  function parseId(s) { return /^\d+$/.test(s) ? parseInt(s, 10) : rid(s); }
+  function reflected(e) { return e.state === "sent" && e.sent_at && rec && rec.fetchedAt > e.sent_at; }
+  function overlaid(e) {
+    if (e.state === "local") return true;
+    return e.state === "sent" && e.result && e.result.status === "applied" && !reflected(e);
+  }
+  function copy(o) { var c = {}; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k]; return c; }
+
+  function effective(data) {
+    alias = {};
+    queue.forEach(function (e) {
+      if ((e.kind === "garage_create" || e.kind === "person_create") && e.result && e.result.entity_id && reflected(e)) {
+        alias["new:" + e.uuid] = e.result.entity_id;
+      }
+    });
+    var list = queue.filter(overlaid);
+    if (!list.length) return data;
+    var d = copy(data);
+    d.garages = data.garages.map(function (g) { var c = copy(g); c.owners = g.owners.map(copy); c.contacts = g.contacts.map(copy); return c; });
+    d.persons = data.persons.map(function (p) { var c = copy(p); c.phones = p.phones.slice(); return c; });
+    var G = {}, P = {};
+    d.garages.forEach(function (g) { G[g.id] = g; });
+    d.persons.forEach(function (p) { P[p.id] = p; });
+    function dropOwner(g, pid) {
+      var rest = g.owners.filter(function (o) { return o.person_id !== pid; });
+      if (rest.length === g.owners.length) return;
+      var total = rest.reduce(function (sum, o) { return sum + (num(o.share) || 0); }, 0);
+      rest.forEach(function (o) { if (total > 0) o.share = String(Math.round(num(o.share) / total * 100000) / 100000); });
+      g.owners = rest;
+      if (!rest.length) g.contacts = [];  // как на сайте: без собственников лица для связи снимаются
+    }
+    function link(pid, l) {
+      var g = l && G[rid(l.garage_id)];
+      if (!g) return;
+      if (l.role === "contact") {
+        if (!g.contacts.some(function (c) { return c.person_id === pid; })) g.contacts.push({ person_id: pid, relation: l.relation || null, tenant: !!l.tenant });
+      } else if (l.role === "owner" || l.role === "coowner") {
+        if (!g.owners.some(function (o) { return o.person_id === pid; })) g.owners.push({ person_id: pid, share: l.share || "1" });
+      }
+    }
+    var PERSON_KEYS = { full_name: "name", email: "email", telegram: "telegram", max_messenger: "max", comment: "comment" };
+    list.forEach(function (e) {
+      var p = e.payload || {}, g = G[rid(p.garage_id)], person = P[rid(p.person_id)], ch = p.changes || {};
+      switch (e.kind) {
+        case "garage_create":
+          var ng = { id: "new:" + e.uuid, number: p.number, area: p.area_sqm, outside: false, land_privatized: !!p.land_privatized,
+            comment: p.comment || null, owners: [], contacts: [], electricity_balance: null, meter: null, local: true };
+          d.garages.push(ng); G[ng.id] = ng;
+          break;
+        case "garage_edit":
+          if (!g) break;
+          if (ch.number) g.number = ch.number[1];
+          if (ch.area_sqm) g.area = ch.area_sqm[1];
+          if (ch.land_privatized) g.land_privatized = !!ch.land_privatized[1];
+          if (ch.comment) g.comment = ch.comment[1] || null;
+          break;
+        case "person_create":
+          var f = p.fields || {};
+          var np = { id: "new:" + e.uuid, name: f.full_name, archived: false, local: true,
+            phones: (p.phones || []).map(function (n) { return { number: n, label: null }; }),
+            email: f.email || null, telegram: f.telegram || null, max: f.max_messenger || null, comment: f.comment || null };
+          d.persons.push(np); P[np.id] = np;
+          link(np.id, p.link);
+          break;
+        case "person_edit":
+          if (!person) break;
+          Object.keys(PERSON_KEYS).forEach(function (k) { if (ch[k]) person[PERSON_KEYS[k]] = ch[k][1] || (k === "full_name" ? person.name : null); });
+          if (ch.phones) person.phones = (ch.phones[1] || []).map(function (n) { return { number: n, label: null }; });
+          break;
+        case "link":
+          if (person) link(person.id, p.link);
+          break;
+        case "unlink":
+          if (!g || !person) break;
+          if (p.role === "contact") g.contacts = g.contacts.filter(function (c) { return c.person_id !== person.id; });
+          else dropOwner(g, person.id);
+          break;
+        case "share":
+          if (g && person) g.owners.forEach(function (o) { if (o.person_id === person.id) o.share = p.share; });
+          break;
+        case "person_archive":
+          if (!person) break;
+          person.archived = true;
+          d.garages.forEach(function (gg) { dropOwner(gg, person.id); });
+          break;
+      }
+    });
+    return d;
+  }
+  function rebuild() {
+    D = rec ? effective(rec.data) : null;
+    idx = D ? buildIndex(D) : null;
+  }
+
   // Кнопки действий на карточках.
   function garageActions(g) {
     return '<div class="d-grid gap-2 mb-3" style="grid-template-columns: 1fr 1fr">' +
@@ -1137,6 +1334,7 @@
       '<a class="btn btn-success" href="#f/pay/' + g.id + '"><i class="bi bi-cash-coin" aria-hidden="true"></i> Оплата</a>' +
       '<a class="btn btn-outline-secondary btn-sm" href="#f/meter/' + g.id + '">Новый счётчик</a>' +
       '<a class="btn btn-outline-secondary btn-sm" href="#f/link/' + g.id + '">Собственник / контакт</a>' +
+      '<a class="btn btn-outline-secondary btn-sm" href="#f/garage/' + g.id + '">Изменить гараж</a>' +
       "</div>" + queueSection(function (e) { return entryGarageId(e) === g.id; }, "Записи по гаражу без сети");
   }
   function personActions(p) {
@@ -1144,7 +1342,10 @@
     return '<div class="d-flex flex-wrap gap-2 mb-3">' +
       '<a class="btn btn-outline-primary btn-sm" href="#f/edit/' + p.id + '"><i class="bi bi-pencil" aria-hidden="true"></i> Изменить данные</a>' +
       garages.map(function (pg) { return '<a class="btn btn-outline-success btn-sm" href="#f/pay/' + pg.garage.id + '">Оплата, №' + esc(pg.garage.number) + "</a>"; }).join("") +
-      "</div>" + queueSection(function (e) { return e.payload && e.payload.person_id === p.id; }, "Записи без сети");
+      (p.archived ? "" : '<button type="button" class="btn btn-outline-danger btn-sm" data-act="archive" data-p="' + esc(p.id) + '">В архив</button>') +
+      "</div>" + queueSection(function (e) {
+        return e.payload && (rid(e.payload.person_id) === p.id || (e.kind === "person_create" && rid("new:" + e.uuid) === p.id));
+      }, "Записи без сети");
   }
 
   // ------------------------------------------------- контрольные счётчики
@@ -1179,21 +1380,21 @@
     else if (h === "control") tab = "control";
     else if (h === "map" || /^map\//.test(h)) tab = "map";
     else if (h === "wiki" || /^w\//.test(h)) tab = "wiki";
-    var card = /^([gpo]|f|receipt)\//.test(h) || h === "queue" || h === "f/person";
+    var card = /^([gpo]|f|receipt)\//.test(h) || h === "queue" || h === "f/person" || h === "f/garage";
     tabs.querySelectorAll(".nav-link").forEach(function (a) {
       a.classList.toggle("active", a.getAttribute("data-tab") === tab && !card);
     });
     if (!rec) return;
     var m;
-    if ((m = /^f\/(reading|pay|meter|link|person|edit|control)(?:\/(\d+))?$/.exec(h))) {
-      var fid = m[2] ? parseInt(m[2], 10) : null;
+    if ((m = /^f\/(reading|pay|meter|link|person|edit|control|garage)(?:\/(\d+|new:[\w-]+))?$/.exec(h))) {
+      var fid = m[2] ? parseId(m[2]) : null;
       ({ reading: renderReadingForm, pay: renderPaymentForm, meter: renderMeterForm, link: renderLinkForm,
-         person: renderPersonForm, edit: renderEditForm, control: renderControlForm })[m[1]](fid);
+         person: renderPersonForm, edit: renderEditForm, control: renderControlForm, garage: renderGarageForm })[m[1]](fid);
     }
     else if (h === "queue") renderQueue();
     else if ((m = /^receipt\/([\w-]+)$/.exec(h))) renderReceipt(m[1]);
-    else if ((m = /^g\/(\d+)$/.exec(h))) renderGarage(parseInt(m[1], 10));
-    else if ((m = /^p\/(\d+)$/.exec(h))) renderPerson(parseInt(m[1], 10));
+    else if ((m = /^g\/(\d+|new:[\w-]+)$/.exec(h))) renderGarage(parseId(m[1]));
+    else if ((m = /^p\/(\d+|new:[\w-]+)$/.exec(h))) renderPerson(parseId(m[1]));
     else if ((m = /^o\/(\d+)$/.exec(h))) renderObject(parseInt(m[1], 10));
     else if ((m = /^w\/(\d+)$/.exec(h))) renderWikiPage(parseInt(m[1], 10));
     else if ((m = /^map\/([go])\/(\d+)$/.exec(h))) renderMap({ kind: m[1], id: parseInt(m[2], 10) });
@@ -1225,7 +1426,7 @@
       return r;
     }).then(function (r) {
       rec = r;
-      idx = r ? buildIndex(r.data) : null;
+      rebuild();
       renderStamp();
       renderBanner(note);
       if (!rec) { renderEmpty(); return loadQueue(); }

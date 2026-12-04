@@ -24,6 +24,18 @@ app/offline.py), — приём с телефона и внесение в уч�
                    полей — если на сайте поле успели изменить, запись
                    ждёт разбора, чужая правка не затирается
   link             привязать человека к гаражу (собственник / контакт)
+  unlink           снять собственника (как «удалить» на карточке гаража:
+                   доли оставшихся пересчитываются, остаток счетов — за
+                   выбывшим) или лицо для связи
+  share            доля совладельца (со сверкой прежней, как person_edit)
+  person_archive   человек в архив (те же права, что на сайте)
+  garage_create    новый гараж (номер, площадь, приватизация, комментарий)
+  garage_edit      правка гаража (со сверкой прежних значений)
+
+Новый гараж или человек, созданный записью без сети, в следующих записях
+указывается как «new:<uuid записи>» — сервер находит, что создала та
+запись (_ref), даже если записи пришли разными пачками. Удаления нет —
+человек уходит в архив; гараж из поля не удаляется.
 
 Не прошедшее проверку не теряется: статус review, правление решает на
 странице /offline/entries (повторить, отклонить, отметить сделанным на
@@ -53,14 +65,17 @@ from .permissions import is_board, is_privileged
 
 bp = Blueprint("offline_sync", __name__, url_prefix="/offline")
 
-KINDS = ("reading", "control_reading", "meter", "payment", "person_create", "person_edit", "link")
+KINDS = ("reading", "control_reading", "meter", "payment", "person_create", "person_edit", "link",
+         "unlink", "share", "person_archive", "garage_create", "garage_edit")
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_ENTRIES = 200
 
 KIND_LABELS = {
     "reading": "Показания счётчика", "control_reading": "Показания контрольного счётчика",
     "meter": "Новый счётчик", "payment": "Оплата", "person_create": "Новый человек",
-    "person_edit": "Правка карточки", "link": "Привязка к гаражу",
+    "person_edit": "Правка карточки", "link": "Привязка к гаражу", "unlink": "Снять с гаража",
+    "share": "Доля совладельца", "person_archive": "В архив", "garage_create": "Новый гараж",
+    "garage_edit": "Правка гаража",
 }
 STATUS_LABELS = {
     "applied": "внесено", "pending": "ждёт подтверждения", "review": "требует разбора",
@@ -103,15 +118,39 @@ def _date(value, what: str) -> dt.date:
         raise EntryProblem(f"Некорректная дата: {what}.")
 
 
+NEW_PREFIX = "new:"
+
+
+def _ref(value, entity_type: str, what: str) -> int:
+    """id из записи: число или «new:<uuid>» — то, что создала запись без
+    сети с этим uuid (новый гараж, новый человек)."""
+    if isinstance(value, str) and value.startswith(NEW_PREFIX):
+        source = database.db_session.query(FieldEntry).filter_by(uuid=value[len(NEW_PREFIX):][:36]).first()
+        if source is None or source.entity_type != entity_type or not source.entity_id:
+            raise EntryProblem(f"{what} из записи без сети ещё не внесён — сначала разберите ту запись, потом повторите эту.")
+        return source.entity_id
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _created_offline(value) -> bool:
+    """Ссылка «new:<uuid>» — объект создан с этого же телефона, его
+    серверной версии (с пометкой «внесено без сети» в комментарии) телефон
+    не видел: сверять прежние значения не с чем."""
+    return isinstance(value, str) and value.startswith(NEW_PREFIX)
+
+
 def _garage(payload) -> Garage:
-    garage = database.db_session.get(Garage, payload.get("garage_id") or 0)
+    garage = database.db_session.get(Garage, _ref(payload.get("garage_id"), "garage", "Новый гараж"))
     if garage is None:
         raise EntryProblem("Гараж не найден (удалён на сайте?).")
     return garage
 
 
 def _person(person_id) -> Person:
-    person = database.db_session.get(Person, person_id or 0)
+    person = database.db_session.get(Person, _ref(person_id, "person", "Новый человек"))
     if person is None:
         raise EntryProblem("Человек не найден (удалён на сайте?).")
     return person
@@ -278,7 +317,10 @@ def _apply_payment(entry: FieldEntry, p: dict, confirm: bool = False) -> tuple[s
     comment = _payment_comment(entry, p)
     if target == "electricity":
         garage = _garage(p)
-        payer = p.get("payer_person_id")
+        try:
+            payer = _ref(p.get("payer_person_id"), "person", "Плательщик") if p.get("payer_person_id") else None
+        except EntryProblem:
+            payer = None
         payment = Payment(
             garage_id=garage.id, date=day, amount=amount, comment=comment,
             payer_person_id=payer if payer and database.db_session.get(Person, payer) else None,
@@ -427,7 +469,7 @@ def _apply_person_edit(entry: FieldEntry, p: dict, force: bool = False) -> tuple
         norm = (lambda v: [str(x).strip() for x in v or []]) if key == "phones" else (lambda v: (v or "").strip())
         if norm(current) not in (norm(old), norm(new)):
             conflicts.append((key, current, new))
-    if conflicts and not force:
+    if conflicts and not force and not _created_offline(p.get("person_id")):
         raise EntryProblem("Пока вы были без сети, на сайте изменили: " + "; ".join(
             f"{k}: на сайте «{', '.join(c) if isinstance(c, list) else c or '—'}», у вас «{', '.join(n) if isinstance(n, list) else n or '—'}»"
             for k, c, n in conflicts
@@ -457,6 +499,155 @@ def _apply_link(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
     return "person", person.id, f"{person.full_name}: {_link(entry, person, p.get('link'))}"
 
 
+def _apply_unlink(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
+    from .garages import _remove_owner_and_redistribute
+
+    garage = _garage(p)
+    person = _person(p.get("person_id"))
+    reason = (p.get("reason") or "").strip()
+    note = _field_note(entry)
+    if p.get("role") == "contact":
+        contacts = database.db_session.query(GarageContact).filter_by(garage_id=garage.id, person_id=person.id).all()
+        for contact in contacts:
+            database.db_session.delete(contact)
+        if contacts:
+            database.db_session.expire(garage, ["contacts"])
+            audit.record("garage_contact.remove", entity_type="garage", entity_id=garage.id,
+                         summary=f"Гараж №{garage.number}: удалено лицо для связи {person.full_name} ({note})")
+            return "garage", garage.id, f"{person.full_name} больше не лицо для связи гаража №{garage.number}"
+        return "garage", garage.id, f"{person.full_name} уже не лицо для связи гаража №{garage.number}"
+    if p.get("role") != "owner":
+        raise EntryProblem("Не указано, кого снять: собственника или лицо для связи.")
+    ownership = database.db_session.query(GarageOwnership).filter_by(garage_id=garage.id, person_id=person.id).first()
+    if ownership is None:
+        return "garage", garage.id, f"{person.full_name} уже не собственник гаража №{garage.number}"
+    _remove_owner_and_redistribute(garage, ownership, f"{reason} ({note})" if reason else _upper_first(note),
+                                   entry.user_id)
+    database.db_session.flush()
+    database.db_session.expire(garage, ["ownerships", "contacts"])
+    return "garage", garage.id, f"{person.full_name} снят(а) с собственников гаража №{garage.number}"
+
+
+def _apply_share(entry: FieldEntry, p: dict, force: bool = False) -> tuple[str, int, str]:
+    from .models import GarageOwnershipEvent, GarageOwnershipEventType
+
+    garage = _garage(p)
+    person = _person(p.get("person_id"))
+    ownership = database.db_session.query(GarageOwnership).filter_by(garage_id=garage.id, person_id=person.id).first()
+    if ownership is None:
+        raise EntryProblem(f"{person.full_name} уже не собственник гаража №{garage.number}.")
+    share = _decimal(p.get("share"), "доля")
+    if not (0 < share <= 1):
+        raise EntryProblem("Доля должна быть больше 0 и не больше 1.")
+    if ownership.share == share:
+        return "garage", garage.id, f"Гараж №{garage.number}: доля {person.full_name} уже {share.normalize()}"
+    old = p.get("old_share")
+    if old not in (None, "") and _decimal(old, "прежняя доля") != ownership.share and not force:
+        raise EntryProblem(f"Пока вы были без сети, долю {person.full_name} на сайте изменили: сейчас "
+                           f"{ownership.share.normalize()}, у вас {share.normalize()}. «Применить мои» — записать вашу.")
+    ownership.share = share
+    database.db_session.add(GarageOwnershipEvent(
+        garage_id=garage.id, person_id=person.id, event_type=GarageOwnershipEventType.SHARE_CHANGED,
+        share=share, comment=_upper_first(_field_note(entry)), created_by_user_id=entry.user_id,
+    ))
+    audit.record("garage_owner.share_change",
+                 f"Изменена доля собственника гаража №{garage.number}: {person.full_name} — {share} (без сети)",
+                 entity_type="person", entity_id=person.id)
+    return "garage", garage.id, f"Гараж №{garage.number}: доля {person.full_name} — {share.normalize()}"
+
+
+def _apply_person_archive(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
+    from .persons import archive, archive_problem
+
+    person = _person(p.get("person_id"))
+    if person.is_archived:
+        return "person", person.id, f"{person.full_name} уже в архиве"
+    problem = archive_problem(person)
+    if problem:
+        raise EntryProblem(str(problem))
+    reason = (p.get("reason") or "").strip() or None
+    archive(person, reason, note=_field_note(entry))
+    return "person", person.id, f"{person.full_name} — в архиве"
+
+
+GARAGE_FIELDS = ("number", "area_sqm", "land_privatized", "comment")
+
+
+def _garage_value(key: str, value):
+    """Значение поля гаража из записи -> как в базе."""
+    if key == "number":
+        number = " ".join(str(value or "").split())
+        if not number:
+            raise EntryProblem("Не указан номер гаража.")
+        return number
+    if key == "area_sqm":
+        area = _decimal(value, "площадь")
+        if area <= 0:
+            raise EntryProblem("Площадь должна быть больше нуля.")
+        return area
+    if key == "land_privatized":
+        return bool(value)
+    return (str(value or "")).strip() or None
+
+
+def _number_taken(number: str, exclude_id: int | None = None) -> None:
+    from .garages import _garage_number_taken
+
+    if _garage_number_taken(number, exclude_id):
+        raise EntryProblem(f"Гараж №{number} уже есть.")
+
+
+def _apply_garage_create(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
+    from .garages import open_garage
+
+    number = _garage_value("number", p.get("number"))
+    _number_taken(number)
+    comment = _garage_value("comment", p.get("comment"))
+    note = _upper_first(_field_note(entry))
+    garage = Garage(number=number, area_sqm=_garage_value("area_sqm", p.get("area_sqm")), coefficient=Decimal("1"),
+                    land_privatized=_garage_value("land_privatized", p.get("land_privatized")),
+                    comment=f"{comment}\n{note}" if comment else note)
+    open_garage(garage)
+    audit.record("garage.create", f"Создан гараж №{garage.number}, лицевой счёт открыт (без сети)",
+                 entity_type="garage", entity_id=garage.id)
+    return "garage", garage.id, f"Гараж №{garage.number}"
+
+
+def _apply_garage_edit(entry: FieldEntry, p: dict, force: bool = False) -> tuple[str, int, str]:
+    garage = _garage(p)
+    changes = {k: v for k, v in (p.get("changes") or {}).items() if k in GARAGE_FIELDS and isinstance(v, list) and len(v) == 2}
+    conflicts = []
+    for key, (old, new) in changes.items():
+        current = getattr(garage, key)
+        old_v = _garage_value(key, old) if key != "number" or old else old
+        new_v = _garage_value(key, new)
+        if current not in (old_v, new_v):
+            conflicts.append(f"{GARAGE_FIELD_NAMES[key]}: на сайте «{_shown(current)}», у вас «{_shown(new_v)}»")
+    if conflicts and not force and not _created_offline(p.get("garage_id")):
+        raise EntryProblem("Пока вы были без сети, на сайте изменили: " + "; ".join(conflicts)
+                           + ". «Применить мои» — записать ваши значения.")
+    for key, (_old, new) in changes.items():
+        value = _garage_value(key, new)
+        if key == "number":
+            _number_taken(value, garage.id)
+        setattr(garage, key, value)
+    audit.record("garage.edit", f"Изменены данные гаража №{garage.number} (без сети)",
+                 entity_type="garage", entity_id=garage.id)
+    return "garage", garage.id, f"Гараж №{garage.number}: " + ", ".join(GARAGE_FIELD_NAMES[k] for k in changes)
+
+
+GARAGE_FIELD_NAMES = {"number": "номер", "area_sqm": "площадь", "land_privatized": "приватизация земли",
+                      "comment": "комментарий"}
+
+
+def _shown(value) -> str:
+    if isinstance(value, bool):
+        return "да" if value else "нет"
+    if isinstance(value, Decimal):
+        return f"{value.normalize():f}"
+    return value or "—"
+
+
 def apply_entry(entry: FieldEntry, force: bool = False, confirm: bool = False) -> None:
     """Внести запись в учёт; итог — в entry.status/message/entity_*.
     Изменения — в savepoint: ошибка одной записи не трогает остальные."""
@@ -479,6 +670,16 @@ def apply_entry(entry: FieldEntry, force: bool = False, confirm: bool = False) -
             result = _apply_person_edit(entry, p, force=force)
         elif entry.kind == "link":
             result = _apply_link(entry, p)
+        elif entry.kind == "unlink":
+            result = _apply_unlink(entry, p)
+        elif entry.kind == "share":
+            result = _apply_share(entry, p, force=force)
+        elif entry.kind == "person_archive":
+            result = _apply_person_archive(entry, p)
+        elif entry.kind == "garage_create":
+            result = _apply_garage_create(entry, p)
+        elif entry.kind == "garage_edit":
+            result = _apply_garage_edit(entry, p, force=force)
         else:
             raise EntryProblem("Неизвестный вид записи.")
     except EntryProblem as problem:
@@ -498,7 +699,10 @@ def apply_entry(entry: FieldEntry, force: bool = False, confirm: bool = False) -
 # ---------------------------------------------------------------------------
 
 def _entry_result(entry: FieldEntry) -> dict:
-    return {"uuid": entry.uuid, "status": entry.status, "message": entry.message}
+    """Итог для телефона; entity_* — что создано (новый гараж или человек:
+    телефон подменяет «new:<uuid>» настоящим id)."""
+    return {"uuid": entry.uuid, "status": entry.status, "message": entry.message,
+            "entity_type": entry.entity_type, "entity_id": entry.entity_id}
 
 
 def _save_photo(file_storage) -> str | None:
@@ -628,11 +832,21 @@ def open_count() -> int:
     return query.filter(FieldEntry.status == "review").count()
 
 
+def _lookup(model, value, entity_type: str):
+    """Для описания: объект по id или «new:<uuid>» (не найден — None)."""
+    try:
+        return database.db_session.get(model, _ref(value, entity_type, "")) if value else None
+    except EntryProblem:
+        return None
+
+
 def describe(entry: FieldEntry) -> str:
     """Что записали — одной строкой для страницы разбора."""
     p = json.loads(entry.payload)
-    garage = database.db_session.get(Garage, p.get("garage_id") or (p.get("link") or {}).get("garage_id") or 0)
-    gnum = f"гараж №{garage.number}" if garage else ""
+    garage = _lookup(Garage, p.get("garage_id") or (p.get("link") or {}).get("garage_id"), "garage")
+    gnum = f"гараж №{garage.number}" if garage else ("новый гараж" if str(p.get("garage_id") or "").startswith(NEW_PREFIX) else "")
+    person = _lookup(Person, p.get("person_id"), "person")
+    pname = person.full_name if person else "?"
     if entry.kind == "reading":
         return f"{gnum}, счётчик {p.get('meter_number') or '—'}: {p.get('value')} на {p.get('date')}"
     if entry.kind == "control_reading":
@@ -650,11 +864,20 @@ def describe(entry: FieldEntry) -> str:
     if entry.kind == "person_create":
         return (p.get("fields") or {}).get("full_name", "") + (f" — {gnum}" if gnum else "")
     if entry.kind == "person_edit":
-        person = database.db_session.get(Person, p.get("person_id") or 0)
-        return (person.full_name if person else "?") + ": " + ", ".join((p.get("changes") or {}).keys())
+        return pname + ": " + ", ".join((p.get("changes") or {}).keys())
     if entry.kind == "link":
-        person = database.db_session.get(Person, p.get("person_id") or 0)
-        return f"{person.full_name if person else '?'} — {gnum}"
+        return f"{pname} — {gnum}"
+    if entry.kind == "unlink":
+        return f"{pname} — {gnum}: снять " + ("лицо для связи" if p.get("role") == "contact" else "собственника") + (
+            f" ({p['reason']})" if p.get("reason") else "")
+    if entry.kind == "share":
+        return f"{pname} — {gnum}: доля {p.get('share')} (была {p.get('old_share') or '—'})"
+    if entry.kind == "person_archive":
+        return pname + (f": {p['reason']}" if p.get("reason") else "")
+    if entry.kind == "garage_create":
+        return f"№{p.get('number')}, {p.get('area_sqm')} м²"
+    if entry.kind == "garage_edit":
+        return f"{gnum}: " + ", ".join(GARAGE_FIELD_NAMES.get(k, k) for k in (p.get("changes") or {}))
     return ""
 
 

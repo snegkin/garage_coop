@@ -117,3 +117,28 @@ def test_upload_adds_missing_lines_settles_invoice_and_skips_api_duplicates(app,
     assert upload().status_code == 302
     assert db.query(BankStatementLine).filter_by(bank_account_id=account.id).count() == 3
     assert db.query(CounterpartyPayment).count() == 1
+
+
+def _sber_day(day, start, end, *docs):
+    """Как СберБизнес: UTF-8, по секции остатков на каждый день."""
+    sections = "".join(
+        f"СекцияРасчСчет\nДатаНачала={d}\nДатаКонца={d}\nНачальныйОстаток={s}\nРасчСчет={OWN}\nКонечныйОстаток={e}\nКонецРасчСчет\n"
+        for d, s, e in day)
+    return (f"1CClientBankExchange\nВерсияФормата=1.03\nКодировка=UTF-8\nДатаНачала={start}\nДатаКонца={end}\n"
+            f"РасчСчет={OWN}\n" + sections + "".join(docs) + "КонецФайла\n").encode("utf-8")
+
+
+def test_zip_with_several_files_and_daily_balance_sections():
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("kl_to_1c.txt", _sber_day([("29.11.2026", "20286.04", "19796.04"),
+                                               ("30.11.2026", "19796.04", "18022.04")],
+                                              "29.11.2026", "30.11.2026", OZON_0012))
+        z.writestr("kl_to_1c_1.txt", _sber_day([("26.11.2026", "20847.04", "20286.04")],
+                                                "26.11.2026", "26.11.2026", OZON_0011))
+    first, second = statement_1c.parse_upload(buf.getvalue(), OWN)
+    assert (first.date_from, first.date_to, first.closing_balance) == (
+        dt.date(2026, 11, 29), dt.date(2026, 11, 30), Decimal("18022.04"))
+    assert second.closing_balance == Decimal("20286.04")
+    assert [len(first.lines), len(second.lines)] == [1, 1]

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import uuid
+import zipfile
 from decimal import Decimal, InvalidOperation
 
 from cryptography.hazmat.primitives.serialization import pkcs12, Encoding, PrivateFormat, NoEncryption
@@ -640,25 +641,33 @@ def upload_statement_file(account_id):
         flash(_("Выберите файл выписки."), "danger")
         return back
     try:
-        parsed = statement_1c.parse(file_storage.read(), account.checking_account)
-    except statement_1c.Statement1CError as exc:
+        statements = statement_1c.parse_upload(file_storage.read(), account.checking_account)
+    except (statement_1c.Statement1CError, zipfile.BadZipFile) as exc:
         flash(str(exc), "danger")
         return back
-    fresh = [line for line in parsed.lines if not _same_operation_exists(account, line)]
-    dates = [line.operation_date for line in parsed.lines]
-    date_from = parsed.date_from or (min(dates) if dates else dt.date.today())
-    date_to = parsed.date_to or (max(dates) if dates else dt.date.today())
+    all_lines = [line for st in statements for line in st.lines]
+    fresh = []
+    for line in all_lines:
+        if not _same_operation_exists(account, line) and all(line.external_uid != f.external_uid for f in fresh):
+            fresh.append(line)
+    dates = [line.operation_date for line in all_lines]
+    starts = [st.date_from for st in statements if st.date_from] + dates
+    ends = [st.date_to for st in statements if st.date_to] + dates
+    date_from = min(starts) if starts else dt.date.today()
+    date_to = max(ends) if ends else dt.date.today()
     added, auto_allocated = _save_fetched_statement(account, fresh, date_from, date_to)
     database.db_session.flush()
     from .year_report import auto_settle_statement_lines
     settled = auto_settle_statement_lines()
-    # Остаток на конец выписки — если она не старее уже известного.
-    if parsed.closing_balance is not None and (account.balance_updated_at is None or date_to >= account.balance_updated_at):
-        account.balance = parsed.closing_balance
-        account.balance_updated_at = date_to
+    # Остаток на конец самой поздней выписки — если она не старее уже известного.
+    latest = max((st for st in statements if st.closing_balance is not None and st.date_to),
+                 key=lambda st: st.date_to, default=None)
+    if latest is not None and (account.balance_updated_at is None or latest.date_to >= account.balance_updated_at):
+        account.balance = latest.closing_balance
+        account.balance_updated_at = latest.date_to
     database.db_session.commit()
     flash(_("Из файла: операций {total}, новых {added}, разнесено зачислений {allocated}, оплачено счетов {settled}.",
-            total=len(parsed.lines), added=added, allocated=auto_allocated, settled=settled), "success")
+            total=len(all_lines), added=added, allocated=auto_allocated, settled=settled), "success")
     return redirect(url_for("bank_sync.statement", account_id=account.id,
                             date_from=date_from.isoformat(), date_to=date_to.isoformat()))
 

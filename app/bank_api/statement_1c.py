@@ -10,7 +10,9 @@
 import dataclasses
 import datetime as dt
 import hashlib
+import io
 import re
+import zipfile
 from decimal import Decimal, InvalidOperation
 
 from .base import StatementLine
@@ -71,6 +73,8 @@ def parse(data: bytes, own_account: str) -> Statement1C:
     own = _digits(own_account)
     header: dict = {}
     sections: list[dict] = []
+    # Секций остатков бывает несколько — СберБизнес пишет по одной на день.
+    account_sections: list[dict] = []
     account_section: dict | None = None
     current: dict | None = None
     for raw in text.splitlines():
@@ -88,15 +92,17 @@ def parse(data: bytes, own_account: str) -> Statement1C:
             account_section = {}
         elif key == "КонецРасчСчет":
             if account_section is not None:
-                account_section["_closed"] = True
+                account_sections.append(account_section)
+            account_section = None
         elif current is not None:
             current[key] = value
-        elif account_section is not None and not account_section.get("_closed"):
+        elif account_section is not None:
             account_section[key] = value
         else:
             header[key] = value
 
-    file_account = _digits((account_section or {}).get("РасчСчет") or header.get("РасчСчет"))
+    accounts = {_digits(sec.get("РасчСчет")) for sec in account_sections if sec.get("РасчСчет")}
+    file_account = _digits(header.get("РасчСчет")) or (accounts.pop() if len(accounts) == 1 else "")
     if file_account and own and file_account != own:
         raise Statement1CError(f"Выписка по другому счёту ({file_account}), а не по {own}")
 
@@ -127,11 +133,24 @@ def parse(data: bytes, own_account: str) -> Statement1C:
             counterparty_account=_digits(doc.get(f"{side}Счет")) or None,
             payment_purpose=purpose, document_number=number,
         ))
-    section = account_section or {}
+    starts = [d for d in (_date(sec.get("ДатаНачала")) for sec in account_sections) if d]
+    ends = [(d, sec) for d, sec in ((_date(sec.get("ДатаКонца")), sec) for sec in account_sections) if d]
+    last = max(ends, key=lambda pair: pair[0])[1] if ends else {}
     return Statement1C(
         account=file_account or own,
-        date_from=_date(section.get("ДатаНачала") or header.get("ДатаНачала")),
-        date_to=_date(section.get("ДатаКонца") or header.get("ДатаКонца")),
-        closing_balance=_amount(section.get("КонечныйОстаток")) if section.get("КонечныйОстаток") else None,
+        date_from=_date(header.get("ДатаНачала")) or (min(starts) if starts else None),
+        date_to=_date(header.get("ДатаКонца")) or (max(d for d, _s in ends) if ends else None),
+        closing_balance=_amount(last.get("КонечныйОстаток")) if last.get("КонечныйОстаток") else None,
         lines=lines,
     )
+
+
+def parse_upload(data: bytes, own_account: str) -> list[Statement1C]:
+    """Файл выписки или zip с несколькими (СберБизнес выгружает архивом)."""
+    if data[:4] != b"PK\x03\x04":
+        return [parse(data, own_account)]
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = [n for n in archive.namelist() if n.lower().endswith(".txt") and not n.endswith("/")]
+        if not names:
+            raise Statement1CError("В архиве нет файлов выписки (.txt)")
+        return [parse(archive.read(name), own_account) for name in sorted(names)]

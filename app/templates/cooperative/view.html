@@ -14,15 +14,16 @@
   <tr><th class="table-label">{{ _("Полное наименование") }}</th><td>{{ coop.full_name }}</td></tr>
   <tr><th>{{ _("Краткое наименование") }}</th><td>{{ coop.short_name or "—" }}</td></tr>
   <tr><th>{{ _("Дата регистрации") }}</th><td>{{ fmt_date(coop.registration_date) }}</td></tr>
-  <tr><th>{{ _("Email") }}</th><td>{% if coop.email %}<a href="mailto:{{ coop.email }}">{{ coop.email }}</a>{% else %}—{% endif %}</td></tr>
-  <tr><th>{{ _("Сайт") }}</th><td>{% if coop.website %}<a href="{{ coop.website }}" target="_blank" rel="noopener">{{ coop.website }}</a>{% else %}—{% endif %}</td></tr>
+  <tr><th>{{ _("Email") }}</th><td>{% if coop.email %}<a href="mailto:{{ coop.email }}" class="text-break">{{ coop.email }}</a>{% else %}—{% endif %}</td></tr>
+  <tr><th>{{ _("Сайт") }}</th><td>{% if coop.website %}<a href="{{ coop.website }}" target="_blank" rel="noopener" class="text-break">{{ coop.website }}</a>{% else %}—{% endif %}</td></tr>
   <tr><th>{{ _("Телефон") }}</th><td>{{ phone_link(coop.phone) }}</td></tr>
   <tr><th class="align-middle">{{ _("Группы в соцсетях и мессенджерах") }}</th><td>
     {% if social_links %}
     {% set qrs = social_links|selectattr("qr")|list %}
     <div class="d-flex gap-3 align-items-center">
-      <div class="flex-shrink-0">
-        {% for s in social_links %}<div>{{ s.before }}{% if s.href %}<a href="{{ s.href }}" target="_blank" rel="noopener">{{ s.url_text }}</a>{{ s.after }}{% endif %}</div>{% endfor %}
+      {# На телефоне QR скрыт, длинные ссылки переносятся, а не растягивают таблицу. #}
+      <div class="flex-md-shrink-0" style="min-width: 0;">
+        {% for s in social_links %}<div>{{ s.before }}{% if s.href %}<a href="{{ s.href }}" target="_blank" rel="noopener" class="text-break">{{ s.url_text }}</a>{{ s.after }}{% endif %}</div>{% endfor %}
       </div>
       {% if qrs %}
       {# На телефоне QR не нужен — там просто нажимают ссылку. #}

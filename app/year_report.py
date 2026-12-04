@@ -35,7 +35,8 @@ from sqlalchemy.orm import selectinload
 
 from . import audit, database, gifts
 from .accounting import (
-    available_statement_lines, counterparty_amount_to_pay, counterparty_balance, current_tariff, get_electricity_settings, lighting_watts, outdoor_lighting,
+    available_statement_lines, counterparty_amount_to_pay, counterparty_balance, current_tariff, expense_refs,
+    ref_in_text, get_electricity_settings, lighting_watts, outdoor_lighting,
     night_hours, pay_counterparty,
     reallocate_counterparty_expenses,
 )
@@ -661,13 +662,6 @@ def book_line(line: BankStatementLine, counterparty: Counterparty, category: str
 # та же сумма; единственный неоплаченный счёт контрагента на ровно эту
 # сумму; сумма, закрывающая всё, что сейчас к оплате.
 
-ORDER_NUMBER_RE = re.compile(r"(?<![\d-])(\d{10}-\d{4})(?![\d-])")
-
-
-def _ref_in_text(ref: str, text: str) -> bool:
-    return bool(re.search(r"(?<![\w-])" + re.escape(ref) + r"(?![\w-])", text))
-
-
 def _unpaid_expenses(counterparty: Counterparty) -> list[tuple[Expense, Decimal]]:
     kind = ExpenseKind.INVOICE if counterparty.prepaid else ExpenseKind.CHARGE
     result = []
@@ -684,22 +678,32 @@ def settles_existing(line: BankStatementLine, counterparty: Counterparty) -> boo
     """Списание — оплата уже заведённого счёта (нового расхода не нужно)."""
     unpaid = _unpaid_expenses(counterparty)
     if not unpaid:
-        return False
+        return _owes_exactly(line, counterparty)
     purpose = line.payment_purpose or ""
     for expense, left in unpaid:
-        refs = {d.number.strip() for d in expense.documents if d.number and len(d.number.strip()) >= 3}
-        refs |= set(ORDER_NUMBER_RE.findall(expense.description or ""))
-        if left == line.amount and any(_ref_in_text(ref, purpose) for ref in refs):
+        if left == line.amount and any(ref_in_text(ref, purpose) for ref in expense_refs(expense)):
             return True
     if sum(1 for _e, left in unpaid if left == line.amount) == 1:
         return True
-    return counterparty_amount_to_pay(counterparty) == line.amount
+    return counterparty_amount_to_pay(counterparty) == line.amount or _owes_exactly(line, counterparty)
+
+
+def _owes_exactly(line: BankStatementLine, counterparty: Counterparty) -> bool:
+    """У предоплатного контрагента акт/УПД, заведённый раньше оплаты
+    (вручную, без счёта), — долг по балансу; списание ровно на него — оплата."""
+    return counterparty.prepaid and -counterparty_balance(counterparty) == line.amount
 
 
 def pay_from_line(line: BankStatementLine, counterparty: Counterparty):
-    return pay_counterparty(counterparty, line.operation_date, line.amount, bank_account=line.bank_account,
-                            comment=(line.payment_purpose or "").strip()[:500] or None, adjust_balance=False,
-                            bank_statement_line_id=line.id)
+    payment = pay_counterparty(counterparty, line.operation_date, line.amount, bank_account=line.bank_account,
+                               comment=(line.payment_purpose or "").strip()[:500] or None, adjust_balance=False,
+                               bank_statement_line_id=line.id)
+    # Разнесение добавлено через session.add — прежние коллекции устарели
+    # (следующая строка той же выписки должна видеть счёт оплаченным).
+    database.db_session.flush()
+    for expense in counterparty.expenses:
+        database.db_session.expire(expense, ["allocations"])
+    return payment
 
 
 def auto_settle_statement_lines() -> int:

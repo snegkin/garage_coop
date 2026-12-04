@@ -541,25 +541,52 @@ def reallocate_counterparty_expenses(counterparty: Counterparty) -> None:
     def _effective(payment):
         return payment.amount + reversal_totals.get(payment.id, Decimal("0"))
 
-    payments_iter = iter(originals)
-    current_payment = next(payments_iter, None)
-    payment_left = _effective(current_payment) if current_payment else Decimal("0")
+    payment_left = {p.id: _effective(p) for p in originals}
+    expense_left = {e.id: e.amount for e in expenses}
 
+    def _allocate(expense, payment, amount):
+        database.db_session.add(ExpenseAllocation(expense_id=expense.id, payment_id=payment.id, amount=amount))
+        expense_left[expense.id] -= amount
+        payment_left[payment.id] -= amount
+
+    # Сначала — платёж, в назначении которого номер счёта/заказа расхода
+    # (Озон: «Оплата по заказу 0161382282-0013»), гасит именно этот расход,
+    # а не самый старый неоплаченный: иначе оплата нового заказа числилась
+    # бы за прошлым, а новый висел бы «не оплачен».
+    for payment in originals:
+        text = " ".join(filter(None, [
+            payment.comment, payment.bank_statement_line.payment_purpose if payment.bank_statement_line else None,
+        ]))
+        if not text:
+            continue
+        for expense in expenses:
+            if (expense_left[expense.id] == expense.amount and 0 < expense.amount <= payment_left[payment.id]
+                    and any(ref_in_text(ref, text) for ref in expense_refs(expense))):
+                _allocate(expense, payment, expense.amount)
+
+    # Остальное — FIFO по датам.
+    pending = iter(originals)
+    current_payment = next(pending, None)
     for expense in expenses:
-        expense_left = expense.amount
-        while expense_left > 0 and current_payment is not None:
-            if payment_left <= 0:
-                current_payment = next(payments_iter, None)
-                payment_left = _effective(current_payment) if current_payment else Decimal("0")
+        while expense_left[expense.id] > 0 and current_payment is not None:
+            if payment_left[current_payment.id] <= 0:
+                current_payment = next(pending, None)
                 continue
-            alloc_amount = min(expense_left, payment_left)
-            database.db_session.add(ExpenseAllocation(
-                expense_id=expense.id,
-                payment_id=current_payment.id,
-                amount=alloc_amount,
-            ))
-            expense_left -= alloc_amount
-            payment_left -= alloc_amount
+            _allocate(expense, current_payment, min(expense_left[expense.id], payment_left[current_payment.id]))
+
+
+ORDER_NUMBER_RE = re.compile(r"(?<![\d-])(\d{10}-\d{4})(?![\d-])")
+
+
+def ref_in_text(ref: str, text: str) -> bool:
+    return bool(re.search(r"(?<![\w-])" + re.escape(ref) + r"(?![\w-])", text))
+
+
+def expense_refs(expense: Expense) -> set[str]:
+    """Номера, по которым платёж узнаёт свой расход: номера приложенных
+    документов (счёт, УПД) и номер заказа маркетплейса в описании."""
+    refs = {d.number.strip() for d in expense.documents if d.number and len(d.number.strip()) >= 3}
+    return refs | set(ORDER_NUMBER_RE.findall(expense.description or ""))
 
 
 def expense_paid_amount(expense: Expense) -> Decimal:

@@ -229,3 +229,19 @@ def test_statement_ambiguous_or_new_spending_left_for_manual_booking(app, db):
     assert settles_existing(ambiguous, cp) is False
     assert settles_existing(new_spending, cp) is False
     assert auto_settle_statement_lines() == 0
+
+
+def test_payment_with_order_number_pays_its_own_expense_not_oldest(app, db):
+    """FIFO отдал бы оплату заказа 0013 старому неоплаченному 0012."""
+    account = _bank(db)
+    cp = _ozon(db, prepaid=False)
+    older = _invoice(db, cp, "1774.00", "Картридж", kind=ExpenseKind.CHARGE)
+    newer = _invoice(db, cp, "251.00", "Заказ Ozon 0161382282-0013: клемма", kind=ExpenseKind.CHARGE,
+                     number="0161382282-0013")
+    _debit(db, account, "251.00", mail_invoices.OZON_INN, "Оплата по заказу 0161382282-0013 от 04.12.2026", day=4)
+    db.commit()
+
+    assert auto_settle_statement_lines() == 1
+    db.expire_all()
+    assert sum(a.amount for a in db.get(Expense, newer.id).allocations) == Decimal("251.00")
+    assert db.get(Expense, older.id).allocations == []

@@ -188,6 +188,26 @@ def _category(invoice: MailInvoice) -> str:
     return rules.by_keywords(" ".join(item.name for item in invoice.items)) or rules.default
 
 
+def _norm(text: str | None) -> str:
+    return re.sub(r"[^0-9a-zа-яё]+", "", (text or "").lower())
+
+
+def _same_order(expense: Expense, invoice: MailInvoice) -> bool:
+    """Расход по этому заказу, заведённый раньше письма: номер заказа в
+    описании или в назначении платежа, которым он заведён по выписке
+    (booked_payment), либо та же сумма, дата рядом и название товара в
+    описании (внесён вручную из личного кабинета Озона)."""
+    if invoice.number in (expense.description or ""):
+        return True
+    payment = expense.booked_payment
+    if payment is not None and invoice.number in (payment.comment or ""):
+        return True
+    if expense.amount != invoice.amount or abs((expense.date - invoice.date).days) > 10 or not invoice.items:
+        return False
+    first = _norm(invoice.items[0].name)[:25]
+    return bool(first) and first in _norm(expense.description)
+
+
 def import_ozon_invoice(invoice: MailInvoice, pdf: bytes) -> str | None:
     """Заводит счёт (или прикладывает его к уже заведённому по заказу
     расходу). Возвращает строку для лога; None — уже был. Без commit."""
@@ -199,8 +219,8 @@ def import_ozon_invoice(invoice: MailInvoice, pdf: bytes) -> str | None:
         return f"Счёт Ozon {invoice.number}: плательщик ИНН {invoice.payer_inn} — не наш, пропущен"
 
     expense = next((e for e in counterparty.expenses
-                    if invoice.number in (e.description or "")
-                    and not any(d.doc_type == DocumentType.INVOICE for d in e.documents)), None)
+                    if not any(d.doc_type == DocumentType.INVOICE for d in e.documents)
+                    and _same_order(e, invoice)), None)
     created = expense is None
     if created:
         expense = Expense(

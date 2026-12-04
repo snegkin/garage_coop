@@ -497,6 +497,10 @@ class IncomingMailClient(abc.ABC):
     def get_attachment(self, uid: str, index: int, folder: str = DEFAULT_FOLDER) -> tuple[AttachmentPart, bytes]: ...
 
     @abc.abstractmethod
+    def get_raw(self, uid: str, folder: str = DEFAULT_FOLDER) -> bytes:
+        """Исходный текст письма (RFC 822) — для сохранения в .eml."""
+
+    @abc.abstractmethod
     def delete_message(self, uid: str, folder: str = DEFAULT_FOLDER) -> None: ...
 
     def set_state(self, uid: str, state: str, folder: str = DEFAULT_FOLDER) -> None:
@@ -661,6 +665,9 @@ class ImapMailClient(IncomingMailClient):
 
     def get_message(self, uid: str, folder: str = DEFAULT_FOLDER) -> MessageDetail:
         return _parse_message(uid, self._fetch_raw(uid, folder))
+
+    def get_raw(self, uid: str, folder: str = DEFAULT_FOLDER) -> bytes:
+        return self._fetch_raw(uid, folder)
 
     def get_attachment(self, uid: str, index: int, folder: str = DEFAULT_FOLDER) -> tuple[AttachmentPart, bytes]:
         result = _extract_attachment(self._fetch_raw(uid, folder), index)
@@ -874,6 +881,10 @@ class Pop3MailClient(IncomingMailClient):
     def get_message(self, uid: str, folder: str = DEFAULT_FOLDER) -> MessageDetail:
         self._check_folder(folder)
         return _parse_message(uid, self._fetch_raw(int(uid)))
+
+    def get_raw(self, uid: str, folder: str = DEFAULT_FOLDER) -> bytes:
+        self._check_folder(folder)
+        return self._fetch_raw(int(uid))
 
     def get_attachment(self, uid: str, index: int, folder: str = DEFAULT_FOLDER) -> tuple[AttachmentPart, bytes]:
         self._check_folder(folder)

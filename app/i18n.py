@@ -3617,6 +3617,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Не удалось подключиться к почте: {error}": "Could not connect to the mailbox: {error}",
         "Не удалось открыть письмо: {error}": "Could not open the email: {error}",
         "Не удалось скачать вложение: {error}": "Could not download the attachment: {error}",
+        "Не удалось сохранить письмо: {error}": "Could not save the message: {error}",
+        "Сохранить письмо (.eml)": "Save message (.eml)",
         "Не удалось удалить письмо: {error}": "Could not delete the email: {error}",
         "Письмо перемещено в корзину.": "The email has been moved to the trash.",
         "Письмо удалено.": "The email has been deleted.",

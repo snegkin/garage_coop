@@ -633,6 +633,31 @@ def download_attachment(uid, index):
     )
 
 
+@bp.route("/messages/<uid>/eml")
+@roles_required(RoleEnum.BOARD)
+def download_eml(uid):
+    """Письмо целиком в .eml — открывается почтовым клиентом, сохраняется
+    в архив или передаётся дальше со всеми вложениями и заголовками."""
+    settings = _get_or_create_settings()
+    if not _is_configured(settings):
+        abort(404)
+
+    folder = _folder_from_request(settings)
+    try:
+        with mail_client.get_incoming_client(settings) as client:
+            raw = client.get_raw(uid, folder=folder)
+    except MailError as exc:
+        _record_connection_error(settings, exc)
+        flash(_("Не удалось сохранить письмо: {error}", error=str(exc)), "danger")
+        return redirect(url_for("mailbox.view_message", uid=uid, folder=folder))
+
+    detail = mail_client._parse_message(uid, raw)
+    stamp = detail.date.strftime("%Y-%m-%d %H-%M") if detail.date else ""
+    subject = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", detail.subject or "").strip()[:80]
+    name = " ".join(filter(None, [stamp, subject])) or f"message-{uid}"
+    return send_file(io.BytesIO(raw), mimetype="message/rfc822", as_attachment=True, download_name=f"{name}.eml")
+
+
 @bp.route("/messages/<uid>/delete", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def delete_message(uid):

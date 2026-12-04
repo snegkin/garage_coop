@@ -1750,3 +1750,22 @@ def test_inbox_second_page_renders(db, client, monkeypatch):
     html = resp.get_data(as_text=True)
     assert "page=1&amp;" in html or "page=1&" in html  # «Назад» ведёт на первую
     assert "page=3" in html  # ссылка «Вперёд» (disabled — писем 30, страниц 2)
+
+
+def test_download_eml_returns_raw_message(db, client, monkeypatch):
+    _make_board(db)
+    _make_settings(db)
+    raw = _test_email(subject="Счёт на заказ 0161382282-0011").as_bytes()
+    _mock_imap(monkeypatch, {1: raw})
+    login(client, "board1", "pass1234")
+
+    page = client.get("/mailbox/messages/1").get_data(as_text=True)
+    assert "/mailbox/messages/1/eml" in page
+
+    resp = client.get("/mailbox/messages/1/eml")
+    assert resp.status_code == 200
+    assert resp.mimetype == "message/rfc822"
+    assert resp.get_data() == raw
+    disposition = resp.headers["Content-Disposition"]
+    assert disposition.startswith("attachment")
+    assert ".eml" in disposition and "2026-09-04" in disposition

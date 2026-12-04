@@ -540,7 +540,8 @@ def _split_attachments(item: News, upload_folder: str):
     return photos, documents, skipped
 
 
-def _upload(settings: TelegramSettings, method: str, data: dict, files: dict) -> None:
+def _upload(settings: TelegramSettings, method: str, data: dict, files: dict):
+    """-> result ответа Bot API (сообщение или, у sendMediaGroup, список)."""
     token = _token(settings)
     handles = {}
     try:
@@ -557,6 +558,22 @@ def _upload(settings: TelegramSettings, method: str, data: dict, files: dict) ->
             fh.close()
     if resp.status_code != 200:
         raise _status_error(resp)
+    try:
+        return resp.json().get("result")
+    except ValueError:
+        return None
+
+
+# external_id новости в очереди: id сообщения с текстом новости — само
+# текстовое сообщение или (префикс CAPTION_PREFIX) первое фото альбома,
+# под которым текст подписью. По нему правка новости меняет пост (edit_news).
+CAPTION_PREFIX = "c:"
+
+
+def _first_message_id(result) -> str | None:
+    message = result[0] if isinstance(result, list) and result else result
+    message_id = message.get("message_id") if isinstance(message, dict) else None
+    return str(message_id) if message_id is not None else None
 
 
 def _album_steps(settings: TelegramSettings, photos, caption: str | None, silent: bool = False) -> list:
@@ -577,7 +594,8 @@ def _album_steps(settings: TelegramSettings, photos, caption: str | None, silent
             if with_caption:
                 data.update(caption=with_caption, parse_mode="HTML")
             files = {"photo": (att.original_filename, path)}
-            steps.append(lambda data=data, files=files: _upload(settings, "sendPhoto", data, files))
+            steps.append(lambda data=data, files=files, cap=bool(with_caption):
+                         _caption_id(_upload(settings, "sendPhoto", data, files), cap))
             continue
         media, files = [], {}
         for n, (att, path) in enumerate(chunk):
@@ -587,8 +605,15 @@ def _album_steps(settings: TelegramSettings, photos, caption: str | None, silent
             media.append(entry)
             files[f"file{n}"] = (att.original_filename, path)
         data = {**base, "media": json.dumps(media)}
-        steps.append(lambda data=data, files=files: _upload(settings, "sendMediaGroup", data, files))
+        steps.append(lambda data=data, files=files, cap=bool(with_caption):
+                     _caption_id(_upload(settings, "sendMediaGroup", data, files), cap))
     return steps
+
+
+def _caption_id(result, with_caption: bool) -> str | None:
+    """Шаг альбома -> external_id, если текст новости в его подписи."""
+    message_id = _first_message_id(result) if with_caption else None
+    return CAPTION_PREFIX + message_id if message_id else None
 
 
 def news_steps(settings: TelegramSettings, item: News, url: str, upload_folder: str,
@@ -608,7 +633,9 @@ def news_steps(settings: TelegramSettings, item: News, url: str, upload_folder: 
     photos, documents, skipped = _split_attachments(item, upload_folder)
 
     def send_text():
-        send_message(settings, settings.news_chat_id, text, parse_mode="HTML", disable_preview=True, silent=silent)
+        message_id = send_message(settings, settings.news_chat_id, text, parse_mode="HTML",
+                                  disable_preview=True, silent=silent)
+        return str(message_id) if message_id is not None else None
 
     if not photos:
         steps = [send_text]
@@ -624,8 +651,44 @@ def news_steps(settings: TelegramSettings, item: News, url: str, upload_folder: 
         doc_data["disable_notification"] = "true"
     for att, path in documents:
         files = {"document": (att.original_filename, path)}
-        steps.append(lambda files=files: _upload(settings, "sendDocument", doc_data, files))
+        steps.append(lambda files=files: _upload(settings, "sendDocument", doc_data, files) and None)
     return steps, skipped
+
+
+def _news_caption(title: str, body: str, url: str) -> str:
+    """Текст новости для подписи к альбому: длинный обрезается по абзацам
+    до CAPTION_LIMIT (новость, отправленную одним постом, правкой
+    удлинили)."""
+    from markupsafe import escape
+    from .news_format import telegram_html, excerpt
+
+    text = news_text(title, body, url)
+    if _visible_length(text) <= CAPTION_LIMIT:
+        return text
+    limit = CAPTION_LIMIT - _visible_length(news_text(title, "", url)) - 2
+    rendered = telegram_html(body, base_url=url)
+    short = _truncate_blocks(rendered, limit) or str(escape(excerpt(body, max(limit - 1, 1))[0]))
+    return f"<b>{escape(title)}</b>\n\n{short}\n\n<a href=\"{escape(url)}\">Читать на сайте</a>"
+
+
+def edit_news(settings: TelegramSettings, chat_id, external_id: str, item: News, url: str) -> None:
+    """Правка новости на сайте -> новый текст поста (очередь kind="news_edit").
+    Фото и файлы не меняются. Текст тот же — «not modified», не ошибка."""
+    if external_id.startswith(CAPTION_PREFIX):
+        method, field = "editMessageCaption", "caption"
+        text = _news_caption(item.title, item.body, url)
+    else:
+        method, field = "editMessageText", "text"
+        text = news_text(item.title, item.body, url)
+    payload = {"chat_id": chat_id, "message_id": _message_id(external_id.removeprefix(CAPTION_PREFIX)),
+               field: text, "parse_mode": "HTML"}
+    if field == "text":
+        payload["link_preview_options"] = {"is_disabled": True}
+    try:
+        _call(settings, method, payload)
+    except TelegramError as exc:
+        if "not modified" not in str(exc):
+            raise
 
 
 def publish_news(settings: TelegramSettings, item: News, url: str, upload_folder: str,

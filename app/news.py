@@ -292,9 +292,14 @@ def edit(news_id):
 
         _sync_inline_attachments(item, f["body"])
         _save_attachments(item)
+        # Посты в Telegram/MAX — новый текст (фото и файлы там не меняются).
+        stale = messenger_outbox.enqueue_news_edit(item)
         audit.record("news.edit", f"Изменена новость «{item.title}»", entity_type="news", entity_id=item.id)
         database.db_session.commit()
         flash(_("Новость обновлена."), "success")
+        if stale:
+            flash(_("В {channels} пост отправлен раньше, чем сайт начал запоминать посты, — его текст не изменится.",
+                    channels=", ".join(stale)), "warning")
         return redirect(url_for("main.index"))
 
     return render_template("news/form.html", item=item)

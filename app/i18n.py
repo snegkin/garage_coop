@@ -411,6 +411,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Удалить новость?": "Delete this news item?",
         "Новость добавлена.": "News item added.",
         "Новость обновлена.": "News item updated.",
+        "В {channels} пост отправлен раньше, чем сайт начал запоминать посты, — его текст не изменится.":
+            "The post in {channels} was sent before the site started tracking posts — its text will not change.",
         "Новость удалена.": "News item deleted.",
         "Новая новость": "New news item",
         "Редактирование новости": "Edit news item",
@@ -2508,6 +2510,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Новость": "News",
         "(удалена)": "(deleted)",
         "частей отправлено: {n}": "parts sent: {n}",
+        "Правка новости": "News edit",
         "попытка {n}": "attempt {n}",
         "неизвестно": "unknown",
         "Запрос ушёл, но ответа не было — Telegram мог его принять. Проверьте группу, прежде чем отправлять повторно.":

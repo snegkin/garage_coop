@@ -19,6 +19,8 @@
         {{ _("Новость") }}: {{ item.news.title if item.news else _("(удалена)") }}
         {% if item.steps_done %}<span class="text-muted small">({{ _("частей отправлено: {n}", n=item.steps_done) }})</span>{% endif %}
         {% if item.silent %}<span class="text-muted small" title="{{ _('Без звука') }}"><i class="bi bi-bell-slash" aria-hidden="true"></i></span>{% endif %}
+      {% elif item.kind == "news_edit" %}
+        {{ _("Правка новости") }}: {{ item.news.title if item.news else _("(удалена)") }}
       {% else %}
         {# копии чата правления — HTML (board_chat.copy_text) #}
         {{ ((item.text or "")|striptags if item.kind.startswith("group") else (item.text or ""))[:80] }}

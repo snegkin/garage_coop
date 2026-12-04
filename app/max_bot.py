@@ -296,6 +296,13 @@ def edit_group_message(settings: MaxSettings, chat_id, external_id: str, text: s
              payload={"text": text, "format": "html"})
 
 
+def edit_news(settings: MaxSettings, chat_id, external_id: str, item: News, url: str) -> None:
+    """Правка новости на сайте -> новый текст поста (очередь kind="news_edit").
+    attachments не передаём — картинки поста остаются как были."""
+    _request(settings, "PUT", "/messages", idempotent=True, params={"message_id": external_id},
+             payload={"text": news_text(item.title, item.body, url), "format": "html"})
+
+
 def delete_group_message(settings: MaxSettings, chat_id, external_id: str) -> None:
     _request(settings, "DELETE", "/messages", idempotent=True, params={"message_id": external_id})
 
@@ -543,8 +550,10 @@ def news_steps(settings: MaxSettings, item: News, url: str, upload_folder: str,
             _sleep(SEND_PAUSE)
         attachments = [{"type": "image", "payload": {"token": upload(settings, "image", att.original_filename, path)}}
                        for att, path in chunk]
-        send_message(settings, chat_id, text if with_text else None, attachments=attachments,
-                     html=with_text, notify=not silent, disable_link_preview=with_text)
+        result = send_message(settings, chat_id, text if with_text else None, attachments=attachments,
+                              html=with_text, notify=not silent, disable_link_preview=with_text) or {}
+        # mid сообщения с текстом — по нему правка новости (edit_news)
+        return ((result.get("message") or {}).get("body") or {}).get("mid") if with_text else None
 
     steps = [lambda n=n, chunk=chunk: send(chunk, with_text=(n == 0), pause=(n > 0))
              for n, chunk in enumerate(chunks)]

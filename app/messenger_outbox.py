@@ -59,6 +59,9 @@ PERMANENT_STATUS_CODES = {0, 400, 403, 404}
 
 KIND_MESSAGE = "message"
 KIND_NEWS = "news"
+# Правка новости на сайте: новый текст во все отправленные посты этой
+# новости в мессенджере (external_id поста — у записи kind="news").
+KIND_NEWS_EDIT = "news_edit"
 # Сообщение в группу (мост чата правления, app/board_chat.py) — не в
 # личный диалог: MAX различает user_id и chat_id получателя.
 KIND_GROUP = "group"
@@ -198,6 +201,57 @@ def enqueue_news(news: News, url: str, album_first: bool = False, silent: bool =
     return item
 
 
+def _news_copies(news: News, channel: str) -> list[MessengerOutbox]:
+    return (
+        database.db_session.query(MessengerOutbox)
+        .filter(MessengerOutbox.kind == KIND_NEWS, MessengerOutbox.channel == channel,
+                MessengerOutbox.news_id == news.id,
+                MessengerOutbox.status.in_([MessengerOutboxStatus.PENDING, MessengerOutboxStatus.SENT,
+                                            MessengerOutboxStatus.UNCERTAIN]))
+        .order_by(MessengerOutbox.id)
+        .all()
+    )
+
+
+def enqueue_news_edit(news: News) -> list[str]:
+    """Новость изменили на сайте — поправить её посты в мессенджерах. Пост
+    ещё ждёт отправки целиком — уйдёт уже с новым текстом, правка не
+    нужна. Текст берётся при отправке правки, поэтому повторное сохранение
+    до неё новой записи не добавляет. Без commit.
+    -> мессенджеры, где пост есть, но поправить его нельзя (отправлен до
+    того, как сайт стал запоминать id поста)."""
+    stale = []
+    for channel in BOTS:
+        copies = [c for c in _news_copies(news, channel)
+                  if c.external_id or c.steps_done or c.status != MessengerOutboxStatus.PENDING]
+        if not copies:
+            continue
+        if not any(c.external_id or c.status == MessengerOutboxStatus.PENDING for c in copies):
+            stale.append(LABELS[channel])
+            continue
+        pending_edit = (
+            database.db_session.query(MessengerOutbox)
+            .filter_by(kind=KIND_NEWS_EDIT, channel=channel, news_id=news.id,
+                       status=MessengerOutboxStatus.PENDING)
+            .first()
+        )
+        if pending_edit is None:
+            database.db_session.add(MessengerOutbox(kind=KIND_NEWS_EDIT, channel=channel, news=news,
+                                                    text=news.title))
+    return stale
+
+
+def _edit_news(bot, settings, item: MessengerOutbox) -> None:
+    """Новый текст во все отправленные посты новости. Пост ещё
+    отправляется (текст не ушёл) — подождать: повторяемая ошибка."""
+    for copy in _news_copies(item.news, item.channel):
+        if copy.external_id:
+            bot.edit_news(settings, copy.chat_id or settings.news_chat_id, copy.external_id,
+                          item.news, copy.url)
+        elif copy.status == MessengerOutboxStatus.PENDING and copy.steps_done:
+            raise MessengerError("Новость ещё отправляется в группу — поправим позже", status_code=503)
+
+
 def _retry_delay(attempts: int) -> dt.timedelta:
     return dt.timedelta(minutes=RETRY_DELAYS[min(attempts, len(RETRY_DELAYS)) - 1])
 
@@ -229,13 +283,19 @@ def _send(bot, settings, item: MessengerOutbox, upload_folder: str) -> None:
         return
     if item.news is None:
         raise MessengerError("Новость удалена с сайта", status_code=0)
+    if item.kind == KIND_NEWS_EDIT:
+        _edit_news(bot, settings, item)
+        return
     if not settings.news_chat_id:
         raise MessengerError("Группа для новостей не задана в настройках", status_code=0)
+    item.chat_id = str(settings.news_chat_id)  # куда ушёл пост — для правки, даже если группу потом сменят
     steps, _skipped = bot.news_steps(
         settings, item.news, item.url, upload_folder, item.album_first, item.silent,
     )
     for step in steps[item.steps_done:]:
-        step()
+        external_id = step()
+        if external_id:
+            item.external_id = str(external_id)
         item.steps_done += 1
         database.db_session.commit()  # шаг ушёл — при сбое следующего не повторять его
 

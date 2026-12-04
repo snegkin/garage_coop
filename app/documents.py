@@ -50,7 +50,8 @@ from .i18n import translate as _
 from .legal_docs import _render_pdf_or_fallback, _coop_and_chairman
 from .models import garage_sort_key, short_name_of
 from .models import (
-    Application, ApplicationKind, ApplicationStatus, Counterparty, DocumentCounter, DocumentTemplate, ElectricitySettings,
+    Application, ApplicationKind, ApplicationStatus, BankAccount, Counterparty, DocumentCounter, DocumentTemplate,
+    ElectricitySettings,
     Garage, GarageOwnership, IssuedDocument, MemberAccount, Person, RoleEnum,
 )
 from .permissions import is_board, is_chairman
@@ -347,6 +348,16 @@ class Context:
     def bank_attr(self, name: str) -> str:
         return (getattr(self.bank, name, None) or "") if self.bank else ""
 
+    def old_bank_attr(self, name: str) -> str:
+        """Реквизиты прежнего счёта — последнего ушедшего в архив (письмо о
+        смене реквизитов). В общедоступном бланке — прочерк, как и у
+        действующего."""
+        if not hasattr(self, "_old_bank"):
+            self._old_bank = None if self.bank is None else (
+                database.db_session.query(BankAccount).filter(BankAccount.is_archived.is_(True))
+                .order_by(BankAccount.id.desc()).first())
+        return (getattr(self._old_bank, name, None) or "") if self._old_bank else ""
+
     def person_attr(self, fn) -> str:
         return fn(self.person) if self.person is not None else ""
 
@@ -387,6 +398,12 @@ VARIABLES = [
     ("БИК", "БИК банка", "Кооператив", lambda c: c.bank_attr("bik")),
     ("расчётный_счёт", "расчётный счёт", "Кооператив", lambda c: c.bank_attr("checking_account")),
     ("корр_счёт", "корреспондентский счёт", "Кооператив", lambda c: c.bank_attr("correspondent_account")),
+    ("прежний_банк", "банк прежнего (последнего закрытого, в архиве) расчётного счёта", "Кооператив",
+     lambda c: c.old_bank_attr("bank_name")),
+    ("прежний_БИК", "БИК банка прежнего счёта", "Кооператив", lambda c: c.old_bank_attr("bik")),
+    ("прежний_расчётный_счёт", "прежний расчётный счёт", "Кооператив", lambda c: c.old_bank_attr("checking_account")),
+    ("прежний_корр_счёт", "корреспондентский счёт прежнего банка", "Кооператив",
+     lambda c: c.old_bank_attr("correspondent_account")),
     ("председатель", "ФИО председателя полностью", "Кооператив",
      lambda c: c.chairman.full_name if c.chairman else ""),
     ("председатель_кратко", "председатель: «Иванов И.И.»", "Кооператив",
@@ -1095,6 +1112,38 @@ DEFAULT_TEMPLATES = [
         "body_html": (
             "<p style=\"text-align: center; text-indent: 0\">Уважаемые коллеги!</p>"
             "<p>Текст письма.</p>"
+            + _CONTRACTOR_REPLY
+        ),
+    },
+    {
+        # Переход на новый банк: прежний счёт уходит в архив, новый —
+        # основной. Реквизиты подставляются из «Банковских счетов»:
+        # действующий — основной, прежний — последний архивный.
+        "name": "Письмо контрагенту о смене банковских реквизитов",
+        "hint": (
+            "Новые реквизиты берутся из основного расчётного счёта кооператива, прежние — из последнего "
+            "счёта, переведённого в архив (раздел «Реквизиты кооператива» → «Банковские счета»). Если "
+            "прежний счёт не в архиве, его реквизиты останутся прочерками — впишите их в текст письма."
+        ),
+        "title": "",
+        "recipient": "contractor",
+        "signer_role": "Председатель правления",
+        "addressee_html": _TO_CONTRACTOR,
+        "body_html": (
+            "<p style=\"text-align: center; text-indent: 0\">Уважаемые коллеги!</p>"
+            "<p>{{кооператив}} (ИНН {{ИНН}}, КПП {{КПП}}) уведомляет об изменении банковских реквизитов. "
+            "Расчётный счёт № {{прежний_расчётный_счёт}} в {{прежний_банк}} (БИК {{прежний_БИК}}) закрыт, "
+            "платежи на него больше не принимаются.</p>"
+            "<p>Начиная с {{сегодня}} просим перечислять денежные средства "
+            "по договору {{договор_контрагента|______________}} по новым реквизитам:</p>"
+            "<p style=\"text-indent: 0\">Получатель: {{кооператив}}<br>"
+            "ИНН {{ИНН}}, КПП {{КПП}}<br>"
+            "Расчётный счёт: {{расчётный_счёт}}<br>"
+            "Банк: {{банк}}<br>"
+            "БИК: {{БИК}}<br>"
+            "Корреспондентский счёт: {{корр_счёт}}</p>"
+            "<p>Прочие реквизиты кооператива остаются без изменений. Просим внести изменения в карточку "
+            "контрагента в вашей учётной системе и подтвердить получение настоящего письма.</p>"
             + _CONTRACTOR_REPLY
         ),
     },

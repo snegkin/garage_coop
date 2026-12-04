@@ -551,6 +551,26 @@ def test_contractor_letters(db, client):
     assert "ООО «Хостинг»" in client.get(f"/documents/{doc.id}").get_data(as_text=True)
 
 
+def test_bank_change_letter(db, client):
+    from app.models import Counterparty
+    _setup(db)
+    db.add(BankAccount(bank_name="ПАО Сбербанк", bik="044525225", checking_account="40703810900000000099",
+                       correspondent_account="30101810400000000225", is_archived=True))
+    host = Counterparty(name="ООО «Хостинг»", inn="7800000000", contract_number="15-Э")
+    db.add(host)
+    db.commit()
+    login(client, "board1", "pass1234")
+    client.post("/documents/templates/defaults")
+    letter = db.query(DocumentTemplate).filter_by(name="Письмо контрагенту о смене банковских реквизитов").one()
+    assert letter.recipient == "contractor" and letter.show_signature
+    page = client.get(f"/documents/new?template_id={letter.id}&counterparty_id={host.id}").get_data(as_text=True)
+    body = page.split('id="docBody"')[1].split("</div>")[0]
+    assert "{{" not in body and "по договору № 15-Э" in body
+    # Прежний — архивный Сбер, новый — основной счёт.
+    assert "40703810900000000099" in body and "ПАО Сбербанк" in body and "044525225" in body
+    assert "40703810000000000001" in body and "АО «Банк»" in body
+
+
 def test_self_employed_contract(db, client):
     from app.models import Counterparty
     _setup(db)

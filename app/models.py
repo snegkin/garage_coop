@@ -1826,6 +1826,10 @@ class User(Base):
     # быть несколько; последнего снимают только командой на сервере
     # (scripts/set_admin.py).
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Ключ шифрования файлов обмена оффлайн-страницы с сервером через бота
+    # MAX (app/offline_transfer.py): AES-256, base64, сам зашифрован
+    # bank_api.crypto. Телефон получает его со слепком, пока есть интернет.
+    offline_transfer_key: Mapped[str | None] = mapped_column(String(255))
     # Технические разделы, которые админ сам убрал из своего меню (передал их
     # другому админу) — доступ остаётся, пропадают только пункты меню
     # (permissions.shows). Коды через запятую.

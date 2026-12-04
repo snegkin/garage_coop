@@ -192,6 +192,18 @@ def _handle_choice(settings, update: dict, known: dict[str, str]) -> None:
                               f"Работаем с «{name}». Сменить — команда «кооператив».")
 
 
+def _transfer_code(update: dict) -> str | None:
+    """Метка кооператива в имени файла обмена оффлайн-страницы (app/offline_transfer.py)."""
+    from .offline_transfer import file_code
+
+    for att in (((update.get("message") or {}).get("body") or {}).get("attachments") or []):
+        if att.get("type") == "file":
+            code = file_code(att.get("filename"))
+            if code:
+                return code
+    return None
+
+
 def _route_dialog(update: dict, settings, known: dict[str, str]) -> str | None:
     """Куда отдать сообщение или нажатие в личном диалоге: код кооператива
     (LOCAL — себе) или None — обработано здесь (выбор кооператива)."""
@@ -205,6 +217,14 @@ def _route_dialog(update: dict, settings, known: dict[str, str]) -> str | None:
         code, sep, _rest = payload.partition(":")
         return code if sep and code in known else LOCAL
     codes = _targets(max_user_id, known)
+    file_code = _transfer_code(update)
+    if file_code is not None:
+        # Файл оффлайн-страницы помечен кооперативом — ему и отдаём,
+        # если человек там в правлении (проверит сам кооператив).
+        if file_code == coop_code() and LOCAL in codes:
+            return LOCAL
+        if file_code in known and file_code in codes:
+            return file_code
     text = " ".join((((update.get("message") or {}).get("body") or {}).get("text") or "").split()).lower()
     if len(codes) > 1 and (text in ("кооператив", "/coop") or _selected(max_user_id, codes) is None):
         _send_choice(settings, max_user_id, codes, known)

@@ -18,9 +18,16 @@
  *   queueRemove(uuid) → Promise — удалить НЕотправленную запись (ошиблись)
  *   sendQueue()       → Promise<{sent, result}> — отправить неотправленное
  *   nextReceipt(user) → Promise<"<id пользователя>-<номер>"> — номер квитанции
+ *   exportQueue()     → Promise<{file, count}> — неотправленное файлом для бота
+ *                       MAX (app/offline_transfer.py), зашифровано ключом из слепка
+ *   markExported(uuids) → Promise — отметить отправленными через MAX (ждём ответ)
+ *   importReply(file) → Promise<{results, snapshot}> — файл ответа бота: итоги
+ *                       записей и свежий слепок
  *
  * Запись очереди: {uuid, kind, payload, captured_at, seq, photo (Blob),
- * state: "local" | "sent", result: {status, message}, sent_at}. После
+ * state: "local" | "sent", result: {status, message}, sent_at, max_sent_at}.
+ * max_sent_at — файл с записью ушёл боту MAX, ответа ещё нет: запись
+ * остаётся «local» (отправится и на сайт — сервер вернёт прежний итог). После
  * отправки фото и паспортные данные из записи стираются, сама она хранится
  * ещё SENT_KEEP_DAYS для просмотра итога.
  *
@@ -233,6 +240,28 @@
     return tx(QUEUE, "readwrite", function (s) { old.forEach(function (e) { s.delete(e.uuid); }); });
   }
 
+  // Итоги сервера -> записи очереди «отправлено»; фото и паспортные данные
+  // стираются. -> сколько записей отмечено.
+  function markSent(local, results, receiptSeq) {
+    var byId = {};
+    (results || []).forEach(function (r) { byId[r.uuid] = r; });
+    var done = local.filter(function (e) { return byId[e.uuid]; });
+    return tx(QUEUE, "readwrite", function (s) {
+      done.forEach(function (e) {
+        e.state = "sent";
+        e.sent_at = Date.now();
+        e.result = { status: byId[e.uuid].status, message: byId[e.uuid].message };
+        e.photo = null;
+        if (e.payload && e.payload.fields) SECRET_FIELDS.forEach(function (k) { delete e.payload.fields[k]; });
+        s.put(e);
+      });
+    }).then(function () {
+      return receiptSeq ? kvGet("receiptSeq").then(function (v) {
+        if ((v || 0) < receiptSeq) return kvPut("receiptSeq", receiptSeq);
+      }) : null;
+    }).then(function () { return done.length; });
+  }
+
   // Отправить неотправленное. result: "nothing" | "sent" | "login" | "denied" | "failed".
   var sending = null;
   function sendQueue() {
@@ -258,23 +287,9 @@
               if (resp.status === 403) return { sent: 0, result: "denied" };
               if (!resp.ok) return { sent: 0, result: "failed" };
               return resp.json().then(function (data) {
-                var byId = {};
-                (data.results || []).forEach(function (r) { byId[r.uuid] = r; });
-                var done = local.filter(function (e) { return byId[e.uuid]; });
-                return tx(QUEUE, "readwrite", function (s) {
-                  done.forEach(function (e) {
-                    e.state = "sent";
-                    e.sent_at = Date.now();
-                    e.result = { status: byId[e.uuid].status, message: byId[e.uuid].message };
-                    e.photo = null;
-                    if (e.payload && e.payload.fields) SECRET_FIELDS.forEach(function (k) { delete e.payload.fields[k]; });
-                    s.put(e);
-                  });
-                }).then(function () {
-                  return data.receipt_seq ? kvGet("receiptSeq").then(function (v) {
-                    if ((v || 0) < data.receipt_seq) return kvPut("receiptSeq", data.receipt_seq);
-                  }) : null;
-                }).then(function () { return { sent: done.length, result: "sent" }; });
+                return markSent(local, data.results, data.receipt_seq).then(function (n) {
+                  return { sent: n, result: "sent" };
+                });
               });
             });
           });
@@ -330,9 +345,156 @@
     }).catch(function () { return "failed"; });
   }
 
+  // ------------------------------------------------- обмен файлом через MAX
+  // Формат — app/offline_transfer.py: MAGIC + nonce + AES-GCM(gzip(JSON)).
+  var MAGIC = "COOPX1";
+  var TRANSFER_VERSION = 1;
+
+  function TransferError(message) { this.message = message; }
+
+  function b64ToBytes(b64) {
+    var s = atob(b64), a = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+    return a;
+  }
+  function blobToDataUrl(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = function () { reject(r.error); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function readBytes(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(new Uint8Array(r.result)); };
+      r.onerror = function () { reject(r.error); };
+      r.readAsArrayBuffer(blob);
+    });
+  }
+  function piped(bytes, stream) {
+    return new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()
+      .then(function (b) { return new Uint8Array(b); });
+  }
+  function aesKey(b64) {
+    if (!window.crypto || !crypto.subtle) throw new TransferError("Браузер не умеет шифровать — обновите его.");
+    return crypto.subtle.importKey("raw", b64ToBytes(b64), "AES-GCM", false, ["encrypt", "decrypt"]);
+  }
+  function magicBytes() { return new TextEncoder().encode(MAGIC); }
+
+  function seal(obj, keyB64) {
+    var plain = new TextEncoder().encode(JSON.stringify(obj));
+    var packed = window.CompressionStream ? piped(plain, new CompressionStream("gzip")) : Promise.resolve(plain);
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    return Promise.all([packed, aesKey(keyB64)]).then(function (r) {
+      return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv, additionalData: magicBytes() }, r[1], r[0]);
+    }).then(function (ct) {
+      var head = magicBytes();
+      var out = new Uint8Array(head.length + iv.length + ct.byteLength);
+      out.set(head, 0); out.set(iv, head.length); out.set(new Uint8Array(ct), head.length + iv.length);
+      return out;
+    });
+  }
+
+  function unseal(bytes, keyB64) {
+    var head = magicBytes();
+    for (var i = 0; i < head.length; i++) {
+      if (bytes[i] !== head[i]) return Promise.reject(new TransferError("Это не файл ответа бота."));
+    }
+    var iv = bytes.slice(head.length, head.length + 12);
+    return Promise.resolve(aesKey(keyB64)).then(function (key) {
+      return crypto.subtle.decrypt({ name: "AES-GCM", iv: iv, additionalData: head }, key, bytes.slice(head.length + 12));
+    }).catch(function (e) {
+      if (e instanceof TransferError) throw e;
+      throw new TransferError("Файл не расшифровался: он для другого человека или другого телефона.");
+    }).then(function (plain) {
+      plain = new Uint8Array(plain);
+      if (plain[0] === 0x1f && plain[1] === 0x8b) {
+        if (!window.DecompressionStream) throw new TransferError("Браузер не умеет распаковывать файл — обновите его.");
+        return piped(plain, new DecompressionStream("gzip"));
+      }
+      return plain;
+    }).then(function (plain) { return JSON.parse(new TextDecoder().decode(plain)); });
+  }
+
+  function transferName(what, code) {
+    var d = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (code ? code + "__" : "") + what + "-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
+      "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".coop";
+  }
+
+  function exportQueue() {
+    return load().then(function (rec) {
+      var user = rec && rec.data.user;
+      if (!user || !user.transfer_key) {
+        throw new TransferError("Нет ключа для обмена через MAX: откройте эту страницу один раз с интернетом.");
+      }
+      return queueList().then(function (list) {
+        var local = list.filter(function (e) { return e.state === "local"; });
+        if (!local.length) throw new TransferError("Неотправленных записей нет.");
+        return Promise.all(local.map(function (e) {
+          return (e.photo ? blobToDataUrl(e.photo) : Promise.resolve(null)).then(function (photo) {
+            return { uuid: e.uuid, kind: e.kind, captured_at: e.captured_at, payload: e.payload, photo: photo };
+          });
+        })).then(function (entries) {
+          var code = (rec.data.coop && rec.data.coop.code) || null;
+          return seal({
+            type: "coop-entries", version: TRANSFER_VERSION, coop: code, user_id: user.id,
+            created_at: localIso(new Date()), entries: entries,
+          }, user.transfer_key).then(function (bytes) {
+            var name = transferName("zapisi", code);
+            return { file: new File([bytes], name, { type: "application/octet-stream" }), count: local.length,
+              uuids: local.map(function (e) { return e.uuid; }) };
+          });
+        });
+      });
+    });
+  }
+
+  function markExported(uuids) {
+    return tx(QUEUE, "readwrite", function (s) {
+      uuids.forEach(function (id) {
+        var req = s.get(id);
+        req.onsuccess = function () {
+          var e = req.result;
+          if (e && e.state === "local") { e.max_sent_at = Date.now(); s.put(e); }
+        };
+      });
+    });
+  }
+
+  function importReply(file) {
+    var rec;
+    return load().then(function (r) {
+      rec = r;
+      var user = rec && rec.data.user;
+      if (!user || !user.transfer_key) throw new TransferError("Нет ключа для обмена через MAX: откройте эту страницу один раз с интернетом.");
+      return readBytes(file).then(function (bytes) { return unseal(bytes, user.transfer_key); });
+    }).then(function (obj) {
+      if (!obj || obj.type !== "coop-reply") throw new TransferError("Это не файл ответа бота.");
+      if (obj.version !== TRANSFER_VERSION) throw new TransferError("Файл другой версии — обновите эту страницу с интернетом.");
+      if (obj.user_id !== rec.data.user.id) throw new TransferError("Файл для другой учётной записи.");
+      return queueList().then(function (list) {
+        var pending = list.filter(function (e) { return e.state === "local"; });
+        return markSent(pending, obj.results, obj.receipt_seq);
+      }).then(function (n) {
+        var snap = obj.snapshot;
+        // Более старый ответ, чем уже загруженный, слепок не откатывает.
+        var newer = !rec.replyAt || String(obj.created_at) >= rec.replyAt;
+        if (!snap || snap.format !== SNAPSHOT_FORMAT || !newer) return { results: n, snapshot: false };
+        // Картинки слепка через MAX не передаются — остаются прежние.
+        return save({ etag: obj.etag, fetchedAt: Date.now(), replyAt: String(obj.created_at), data: snap })
+          .then(function () { return { results: n, snapshot: true }; });
+      });
+    });
+  }
+
   window.coopOffline = {
     load: load, refresh: refresh, wipe: wipe, isExpired: isExpired, mediaStatus: mediaStatus,
     queueAdd: queueAdd, queueList: queueList, queueRemove: queueRemove, sendQueue: sendQueue,
     nextReceipt: nextReceipt, MAX_AGE_DAYS: MAX_AGE_DAYS,
+    exportQueue: exportQueue, markExported: markExported, importReply: importReply, TransferError: TransferError,
   };
 })();

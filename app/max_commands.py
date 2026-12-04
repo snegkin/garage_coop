@@ -10,6 +10,9 @@
   фото счётчика        распознать (app/meter_photos.py) и предложить показания
   долги                список должников
   кооператив           выбрать кооператив (если человек в правлении нескольких)
+  файл .coop           записи с оффлайн-страницы — внести и ответить файлом
+                       с итогами и свежим слепком (app/offline_transfer.py)
+  слепок               только свежий слепок файлом
   помощь
 
 Показания и оплата вносятся так же, как записи без сети (app/offline_sync.py:
@@ -26,6 +29,7 @@ import datetime as dt
 import json
 import os
 import re
+import tempfile
 import uuid as uuid_mod
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
@@ -51,6 +55,8 @@ HELP = (
     "• 15 взнос 2000 — принять оплату (за что — выберете кнопкой)\n"
     "• фото счётчика — распознаю номер и показания\n"
     "• долги — список должников\n"
+    "• файл с оффлайн-страницы («Отправить через MAX») — внесу записи и пришлю ответ с итогами и свежими данными\n"
+    "• слепок — свежие данные для оффлайн-страницы файлом\n"
     "• кооператив — сменить кооператив, если вы в правлении нескольких"
 )
 
@@ -423,6 +429,94 @@ def handle_photo(settings, max_user_id, user: User, url: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Обмен с оффлайн-страницей файлом
+# ---------------------------------------------------------------------------
+
+def _file_attachment(message: dict) -> dict | None:
+    for att in (message.get("body") or {}).get("attachments") or []:
+        if att.get("type") == "file" and (att.get("payload") or {}).get("url"):
+            return att
+    return None
+
+
+def _download(url: str, limit: int) -> bytes | None:
+    """Скачать вложение из MAX; больше limit — None."""
+    resp = requests.get(url, timeout=PHOTO_TIMEOUT, stream=True)
+    resp.raise_for_status()
+    content = resp.raw.read(limit + 1, decode_content=True)
+    return None if len(content) > limit else content
+
+
+def _send_file(settings, max_user_id, name: str, data: bytes) -> None:
+    from . import max_bot
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        token = max_bot.upload(settings, "file", name, path)
+    max_bot.send_message(settings, None, None, attachments=[{"type": "file", "payload": {"token": token}}],
+                         user_id=max_user_id)
+
+
+RESULT_WORDS = (("applied", "внесено"), ("pending", "ждут подтверждения"), ("review", "на разборе"),
+                ("rejected", "отклонено"))
+
+
+def _results_text(results: list[dict]) -> str:
+    if not results:
+        return "Записей в файле нет."
+    counts = {}
+    for r in results:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    lines = [f"Записей: {len(results)} — " + ", ".join(
+        f"{word} {counts[status]}" for status, word in RESULT_WORDS if counts.get(status))]
+    problems = [r for r in results if r["status"] in ("review", "rejected") and r.get("message")]
+    for r in problems[:10]:
+        lines.append(f"• {r['message']}")
+    if len(problems) > 10:
+        lines.append(f"…и ещё {len(problems) - 10} — на сайте, «Записи без сети».")
+    return "\n".join(lines)
+
+
+REPLY_HINT = "Откройте файл ниже на оффлайн-странице: «Записи без сети» → «Загрузить ответ из MAX»."
+
+
+def handle_transfer(settings, max_user_id, att: dict | None) -> None:
+    """Файл записей с оффлайн-страницы (или None — команда «слепок»)."""
+    from . import max_bot
+    from .max_router import coop_code
+    from .offline_transfer import MAX_FILE_BYTES, TransferError, filename, receive, snapshot_file
+
+    try:
+        if att is None:
+            results, data = None, snapshot_file()
+        else:
+            try:
+                content = _download(att["payload"]["url"], MAX_FILE_BYTES)
+            except requests.RequestException as exc:
+                current_app.logger.warning("MAX: файл не скачался: %s", exc)
+                _send(settings, max_user_id, "Не удалось получить файл — пришлите ещё раз.")
+                return
+            if content is None:
+                _send(settings, max_user_id, "Файл слишком большой.")
+                return
+            results, data = receive(content)
+    except TransferError as exc:
+        database.db_session.rollback()
+        _send(settings, max_user_id, str(exc))
+        return
+    database.db_session.commit()
+    text = ("Свежие данные для оффлайн-страницы." if results is None else _results_text(results))
+    _send(settings, max_user_id, f"{text}\n{REPLY_HINT}")
+    try:
+        _send_file(settings, max_user_id, filename("otvet", coop_code() or None), data)
+    except max_bot.MaxError as exc:
+        current_app.logger.warning("MAX: файл ответа не отправлен: %s", exc)
+        _send(settings, max_user_id, "Записи приняты, но файл ответа не отправился — напишите «слепок».")
+
+
+# ---------------------------------------------------------------------------
 # Вход: сообщение и нажатие кнопки
 # ---------------------------------------------------------------------------
 
@@ -445,9 +539,16 @@ def handle_message(settings, update: dict) -> None:
         _send(settings, max_user_id, "Уведомления с сайта приходят сюда. Команды бота — только для правления.")
         return
     text = " ".join(((message.get("body") or {}).get("text") or "").split())
+    from .offline_transfer import is_transfer_file
+
     with _as_user(user):
         url = _image_url(message)
-        if url:
+        att = _file_attachment(message)
+        if att and is_transfer_file(att.get("filename")):
+            handle_transfer(settings, max_user_id, att)
+        elif text.lower() in ("слепок", "данные", "/snapshot"):
+            handle_transfer(settings, max_user_id, None)
+        elif url:
             handle_photo(settings, max_user_id, user, url)
         elif not text or text.lower() in ("помощь", "/help", "/start", "?", "help", "start", "команды"):
             _send(settings, max_user_id, HELP)

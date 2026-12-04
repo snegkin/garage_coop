@@ -184,7 +184,8 @@
       refreshBtn.disabled = false;
       refreshBtn.innerHTML = '<i class="bi bi-arrow-clockwise" aria-hidden="true"></i>';
       var note = "";
-      if (result === "failed") note = '<div class="alert alert-secondary py-2">Сайт не отвечает — обновить не удалось. Показаны прежние данные.</div>';
+      if (result === "failed") note = '<div class="alert alert-secondary py-2">Сайт не отвечает — обновить не удалось. Показаны прежние данные. ' +
+        'Обновить через MAX — <a class="alert-link" href="#queue">записи без сети</a>.</div>';
       if (result === "denied") note = '<div class="alert alert-danger py-2">Нужно войти на сайт под учётной записью правления — данные на этом телефоне стёрты. <a class="alert-link" href="/auth/login?next=/offline/">Войти</a></div>';
       if (result === "login") note = '<div class="alert alert-warning py-2">Чтобы отправить записи и обновить данные, войдите на сайт. <a class="alert-link" href="/auth/login?next=/offline/">Войти</a></div>';
       return start(note);
@@ -630,7 +631,8 @@
 
   function entryHtml(e, withActions) {
     var res = e.result && RESULT_NAMES[e.result.status];
-    var badge = e.state === "local" ? '<span class="badge text-bg-warning">не отправлено</span>'
+    var badge = e.state === "local" ? (e.max_sent_at ? '<span class="badge text-bg-info">в MAX, ждём ответ</span>'
+      : '<span class="badge text-bg-warning">не отправлено</span>')
       : '<span class="badge text-bg-' + (res ? res[1] : "secondary") + '">' + (res ? res[0] : e.result && e.result.status) + "</span>";
     var html = '<div class="list-group-item"><div class="d-flex justify-content-between gap-2"><strong>' + esc(KIND_NAMES[e.kind] || e.kind) + "</strong>" + badge + "</div>" +
       "<div>" + esc(describeEntry(e)) + "</div>" +
@@ -639,7 +641,7 @@
     if (withActions) {
       html += '<div class="mt-2 d-flex gap-2">';
       if (e.kind === "payment") html += '<a class="btn btn-sm btn-outline-secondary" href="#receipt/' + e.uuid + '">Квитанция</a>';
-      if (e.state === "local") html += '<button type="button" class="btn btn-sm btn-outline-danger" data-remove="' + e.uuid + '">Удалить</button>';
+      if (e.state === "local" && !e.max_sent_at) html += '<button type="button" class="btn btn-sm btn-outline-danger" data-remove="' + e.uuid + '">Удалить</button>';
       html += "</div>";
     }
     return html + "</div>";
@@ -656,13 +658,73 @@
     var local = localEntries();
     var html = '<h4 class="mb-2">Записи без сети</h4>' +
       '<p class="small text-body-secondary">Отправляются сами, как только сайт станет доступен (при открытии сайта или этой страницы с интернетом). ' +
-      "Пока запись не отправлена, её можно удалить, если ошиблись.</p>";
-    if (local.length) html += '<button type="button" class="btn btn-primary mb-3" id="olSendNow">Отправить сейчас (' + local.length + ")</button>";
+      "Пока запись не отправлена, её можно удалить, если ошиблись.</p>" +
+      '<p class="small text-body-secondary">Сайт недоступен, а MAX работает — «Отправить через MAX»: файл с записями уйдёт боту, ' +
+      "он внесёт их и пришлёт файл ответа; его загрузите здесь — отметятся итоги и обновятся данные. " +
+      "Только свежие данные — напишите боту «слепок».</p>";
+    html += '<div class="d-flex flex-wrap gap-2 mb-3">';
+    if (local.length) {
+      html += '<button type="button" class="btn btn-primary" id="olSendNow">Отправить сейчас (' + local.length + ")</button>" +
+        '<button type="button" class="btn btn-outline-primary" id="olSendMax"><i class="bi bi-send me-1" aria-hidden="true"></i>Отправить через MAX</button>';
+    }
+    html += '<label class="btn btn-outline-secondary mb-0"><i class="bi bi-file-earmark-arrow-down me-1" aria-hidden="true"></i>Загрузить ответ из MAX' +
+      '<input type="file" id="olImport" class="d-none" accept=".coop,application/octet-stream"></label></div>';
     if (!queue.length) html += '<p class="text-body-secondary">Записей нет.</p>';
     html += '<div class="list-group mb-3">' + queue.slice().reverse().map(function (e) { return entryHtml(e, true); }).join("") + "</div>";
     view.innerHTML = html;
     var btn = document.getElementById("olSendNow");
     if (btn) btn.addEventListener("click", doRefresh);
+    var maxBtn = document.getElementById("olSendMax");
+    if (maxBtn) maxBtn.addEventListener("click", function () { sendViaMax(maxBtn); });
+    document.getElementById("olImport").addEventListener("change", function (evt) {
+      var file = evt.target.files && evt.target.files[0];
+      evt.target.value = "";
+      if (file) importFromMax(file);
+    });
+  }
+
+  function transferProblem(err) {
+    return '<div class="alert alert-danger py-2">' +
+      esc(err instanceof coopOffline.TransferError ? err.message : "Не получилось: " + (err && err.message || err)) + "</div>";
+  }
+
+  // Файл с записями — в MAX через «Поделиться»; не умеет — сохранить файлом.
+  function sendViaMax(btn) {
+    btn.disabled = true;
+    coopOffline.exportQueue().then(function (out) {
+      var shared;
+      if (navigator.canShare && navigator.canShare({ files: [out.file] })) {
+        shared = navigator.share({ files: [out.file], title: out.file.name }).then(function () { return "shared"; });
+      } else {
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(out.file);
+        a.download = out.file.name;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+        shared = Promise.resolve("saved");
+      }
+      return shared.then(function (how) {
+        return coopOffline.markExported(out.uuids).then(function () {
+          renderBanner('<div class="alert alert-info py-2">' + (how === "saved"
+            ? "Файл «" + esc(out.file.name) + "» сохранён — отправьте его боту в MAX."
+            : "Записей в файле: " + out.count + ". Бот пришлёт файл ответа — загрузите его здесь.") + "</div>");
+          return loadQueue().then(route);
+        });
+      });
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;  // передумали в меню «Поделиться»
+      renderBanner(transferProblem(err));
+    }).finally(function () { btn.disabled = false; });
+  }
+
+  function importFromMax(file) {
+    coopOffline.importReply(file).then(function (r) {
+      var parts = [];
+      if (r.results) parts.push("итоги записей: " + r.results);
+      parts.push(r.snapshot ? "данные обновлены" : "данные не изменились");
+      return start('<div class="alert alert-success py-2">Ответ загружен: ' + esc(parts.join(", ")) + ".</div>");
+    }).catch(function (err) { renderBanner(transferProblem(err)); });
   }
 
   view.addEventListener("click", function (evt) {

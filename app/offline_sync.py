@@ -4,7 +4,8 @@ app/offline.py), — приём с телефона и внесение в уч�
 
 Телефон копит записи в IndexedDB и, как только сайт снова доступен,
 отправляет их пачкой (POST /offline/sync) в том порядке, в каком их
-делали. Каждая запись — FieldEntry с uuid от телефона: повтор той же
+делали; при белых списках — файлом через бота MAX (app/offline_transfer.py),
+внесение то же (receive_entries). Каждая запись — FieldEntry с uuid от телефона: повтор той же
 записи (связь оборвалась на середине) возвращает её прежний итог, а не
 вносит второй раз.
 
@@ -513,6 +514,23 @@ def _save_photo(file_storage) -> str | None:
     return stored
 
 
+# Сигнатуры картинок -> расширение (фото, пришедшее файлом через MAX, —
+# только настоящая картинка, не что попало).
+IMAGE_MAGIC = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG", ".png"), (b"RIFF", ".webp"))
+
+
+def save_photo_bytes(data: bytes | None) -> str | None:
+    ext = next((e for magic, e in IMAGE_MAGIC if data and data.startswith(magic)), None)
+    if ext is None or (ext == ".webp" and data[8:12] != b"WEBP"):
+        return None
+    stored = f"{uuid_mod.uuid4().hex}{ext}"
+    path = os.path.join(current_app.config["UPLOAD_FOLDER"], stored)
+    with open(path, "wb") as f:
+        f.write(data)
+    shrink_image(path)
+    return stored
+
+
 def _receipt_ok(value) -> str | None:
     text = str(value or "").strip()
     return text[:30] or None
@@ -555,7 +573,15 @@ def sync():
         return jsonify(error="bad entries"), 400
     if not isinstance(items, list) or len(items) > MAX_ENTRIES:
         return jsonify(error="bad entries"), 400
+    results = receive_entries(items, lambda uid: _save_photo(request.files.get(f"photo_{uid}")))
+    return jsonify(results=results, receipt_seq=last_receipt_seq(g.user.id))
 
+
+def receive_entries(items: list, photo_for) -> list[dict]:
+    """Принять пачку записей от g.user (с сайта — POST /offline/sync, через
+    MAX — файлом, app/offline_transfer.py) и внести их по порядку.
+    photo_for(uuid) -> имя сохранённого фото показаний или None.
+    -> итоги [{uuid, status, message}]; каждая запись коммитится отдельно."""
     results = []
     for item in items:
         if not isinstance(item, dict):
@@ -579,13 +605,13 @@ def sync():
             receipt_number=_receipt_ok(item["payload"].get("receipt")) if kind == "payment" else None,
         )
         if kind == "reading":
-            entry.photo_path = _save_photo(request.files.get(f"photo_{uid}"))
+            entry.photo_path = photo_for(uid)
         database.db_session.add(entry)
         database.db_session.flush()
         apply_entry(entry)
         database.db_session.commit()
         results.append(_entry_result(entry))
-    return jsonify(results=results, receipt_seq=last_receipt_seq(g.user.id))
+    return results
 
 
 # ---------------------------------------------------------------------------

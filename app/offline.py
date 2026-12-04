@@ -48,7 +48,9 @@ from .models import (
     FeeType, Garage, GarageContact, GarageMapObject, GarageMapShape, GarageOwnership, MasterMeterReading,
     MemberAccount, Payment, Person, WikiPage,
 )
+from .max_router import coop_code
 from .offline_sync import last_receipt_seq
+from .offline_transfer import transfer_key
 from .permissions import is_board, is_privileged
 
 bp = Blueprint("offline", __name__, url_prefix="/offline")
@@ -203,9 +205,12 @@ def build_snapshot() -> dict:
 
     return {
         "format": SNAPSHOT_FORMAT,
-        "coop": {"name": (coop.short_name or coop.full_name) if coop else None},
+        # code — метка кооператива в имени файла для бота MAX (app/max_router.py)
+        "coop": {"name": (coop.short_name or coop.full_name) if coop else None, "code": coop_code() or None},
         "user": {
             "id": g.user.id, "username": g.user.username,
+            # ключ шифрования файлов обмена через MAX (app/offline_transfer.py)
+            "transfer_key": transfer_key(g.user),
             # оплату председатель и бухгалтер проводят сразу, остальные — к подтверждению
             "can_post_payments": is_privileged(),
             "receipt_seq": last_receipt_seq(g.user.id),
@@ -326,6 +331,13 @@ def _json_error(status: int, message: str) -> Response:
     return resp
 
 
+def snapshot_body() -> tuple[str, str]:
+    """Слепок для g.user JSON-строкой и его ETag (тот же слепок и через MAX,
+    app/offline_transfer.py)."""
+    body = json.dumps(build_snapshot(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return body, hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
+
+
 @bp.route("/snapshot.json")
 def snapshot():
     """Слепок для оффлайн-режима. JSON-ответы и при отказе (а не редирект на
@@ -334,9 +346,8 @@ def snapshot():
         return _json_error(401, "login required")
     if not is_board():
         return _json_error(403, "board only")
-    data = build_snapshot()
-    body = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    etag = hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
+    body, etag = snapshot_body()
+    database.db_session.commit()  # ключ обмена через MAX мог только что появиться
     if request.if_none_match.contains(etag):
         resp = Response(status=304)
     else:

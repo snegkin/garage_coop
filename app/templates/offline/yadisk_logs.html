@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Проверка связи: логи") }}{% endblock %}
+{% block content %}
+<h3 class="mb-2">{{ _("Проверка связи на территории: логи") }}</h3>
+<p class="text-muted small">{{ _("Прогоны со страницы") }} <a href="{{ url_for('yadisk_probe.page') }}">{{ _("«Проверка связи»") }}</a>{{ _(": что пропускают белые списки — сайт, MAX, Яндекс Диск, VK, Mail.ru, Авито. Лог приходит с телефона сам, когда сайт доступен.") }}</p>
+{% if not rows %}
+<p class="text-muted">{{ _("Логов пока нет.") }}</p>
+{% else %}
+<div class="table-responsive">
+<table class="table table-sm align-middle">
+  <thead><tr><th>{{ _("Когда") }}</th><th>{{ _("Кто") }}</th><th>{{ _("Работает") }}</th><th>{{ _("Не работает") }}</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="text-nowrap">{{ (r.started_at or "")[:16]|replace("T", " ") }}</td>
+    <td>{{ r.user or "—" }}</td>
+    <td class="text-nowrap">{{ r.ok }} / {{ r.total }}</td>
+    <td class="small">{{ (r.failed or [])|join(", ") }}</td>
+    <td><a href="{{ url_for('yadisk_probe.log_file', name=r.name) }}">JSON</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

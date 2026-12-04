@@ -112,6 +112,9 @@ self.addEventListener('notificationclick', function (event) {
 _OFFLINE_SERVICE_WORKER_JS = """
 var OFFLINE_CACHE = 'coop-offline-%(version)s';
 var OFFLINE_URL = %(offline_url)s;
+// Страницы, которые открываются из кеша и без сайта (оффлайн-страница и
+// проверка канала Яндекс Диска, app/yadisk_probe.py).
+var CACHED_PAGES = %(cached_pages)s;
 var PRECACHE = %(precache)s;
 var SLOW_MS = 8000;
 var PING_TIMEOUT_MS = 4000;
@@ -181,8 +184,10 @@ self.addEventListener('fetch', function (event) {
     return;
   }
   if (request.mode === 'navigate') {
-    if (url.pathname === OFFLINE_URL) {
-      event.respondWith(offlinePage().then(function (page) { return page || fetch(request); }));
+    if (CACHED_PAGES.indexOf(url.pathname) !== -1) {
+      event.respondWith(caches.open(OFFLINE_CACHE).then(function (cache) {
+        return cache.match(url.pathname);
+      }).then(function (page) { return page || fetch(request); }));
     } else {
       event.respondWith(networkOrOffline(request));
     }
@@ -206,6 +211,8 @@ def _offline_precache() -> list[str]:
         url_for("static", filename="offline/store.js"),
         url_for("static", filename="offline/map.js"),
         url_for("static", filename="offline/app.js"),
+        url_for("yadisk_probe.page"),
+        url_for("static", filename="offline/yadisk_test.js"),
         url_for("static", filename="favicon-32x32.png"),
         vendor_url("bootstrap", "bootstrap.min.css"),
         vendor_url("bootstrap-icons", "bootstrap-icons.min.css"),
@@ -220,12 +227,14 @@ def _offline_service_worker_js() -> str:
     precache = _offline_precache()
     digest = hashlib.sha256(json.dumps(precache).encode())
     digest.update(render_template("offline/app.html").encode())
-    for name in ("store.js", "map.js", "app.js"):
+    digest.update(render_template("offline/yadisk_test.html").encode())
+    for name in ("store.js", "map.js", "app.js", "yadisk_test.js"):
         with open(os.path.join(current_app.static_folder, "offline", name), "rb") as f:
             digest.update(f.read())
     return _OFFLINE_SERVICE_WORKER_JS % {
         "version": digest.hexdigest()[:16],
         "offline_url": json.dumps(url_for("offline.app_shell")),
+        "cached_pages": json.dumps([url_for("offline.app_shell"), url_for("yadisk_probe.page")]),
         "ping_url": json.dumps(url_for("offline.ping")),
         "precache": json.dumps(precache),
         "media_prefixes": json.dumps([

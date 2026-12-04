@@ -1,0 +1,90 @@
+<!doctype html>
+{# Проверка канала Яндекс Диска на территории ГСК (app/yadisk_probe.py,
+   static/offline/yadisk_test.js). Оболочка без данных, кешируется service
+   worker'ом (main.py) — открывается и без сайта. Тексты без _(), как у
+   оффлайн-страницы. #}
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d6efd">
+  <title>Проверка связи · {{ coop_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon-32x32.png') }}">
+  <link href="{{ vendor_url('bootstrap', 'bootstrap.min.css') }}" rel="stylesheet">
+  <link href="{{ vendor_url('bootstrap-icons', 'bootstrap-icons.min.css') }}" rel="stylesheet">
+  <script>
+    (function () {
+      var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.setAttribute("data-bs-theme", dark ? "dark" : "light");
+    })();
+  </script>
+  <style>
+    body { padding-bottom: env(safe-area-inset-bottom); }
+    .navbar { padding-top: calc(.5rem + env(safe-area-inset-top)); }
+    .yd-step { font-size: .9rem; }
+    .yd-step .yd-detail { font-size: .8rem; word-break: break-all; }
+  </style>
+</head>
+<body class="bg-body-tertiary">
+  <nav class="navbar navbar-dark bg-dark sticky-top" data-bs-theme="dark">
+    <div class="container d-flex flex-nowrap gap-2">
+      <a class="navbar-brand text-truncate me-0" href="{{ url_for('offline.app_shell') }}"><img src="{{ url_for('static', filename='favicon-32x32.png') }}" alt="" style="width:24px;height:24px;vertical-align:middle;margin-right:8px">{{ coop_name }}</a>
+      <small id="ydSaved" class="text-white-50 text-nowrap"></small>
+    </div>
+  </nav>
+  <main class="container py-3" style="max-width: 760px;">
+    <h4 class="mb-2">Проверка связи: Яндекс Диск и другие</h4>
+    <p class="small text-body-secondary mb-3">Что пропускают белые списки здесь и сейчас: наш сайт, MAX, Яндекс Диск
+      (запись, чтение, удаление файла), VK, Mail.ru, Авито. Каждый прогон сохраняется на телефоне и сам уйдёт на
+      сайт, когда он будет доступен. Повторяйте в разных местах территории.</p>
+
+    <div class="card mb-3"><div class="card-body">
+      <div class="mb-2">
+        <label class="form-label" for="ydWhere">Где стоите</label>
+        <input class="form-control" id="ydWhere" placeholder="у ворот, ряд 5, у гаража 40…" autocomplete="off">
+      </div>
+      <div class="mb-2">
+        <label class="form-label" for="ydOperator">Оператор сим-карты</label>
+        <input class="form-control" id="ydOperator" placeholder="МТС, Билайн, МегаФон, Т2, Wi-Fi…" autocomplete="off" list="ydOperators">
+        <datalist id="ydOperators"><option value="МТС"><option value="Билайн"><option value="МегаФон"><option value="Т2"><option value="Yota"><option value="Wi-Fi"></datalist>
+      </div>
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="ydGeo">
+        <label class="form-check-label" for="ydGeo">записать координаты (телефон спросит разрешение)</label>
+      </div>
+      <details class="mb-3" id="ydTokenBox">
+        <summary>Токен Яндекс Диска <span id="ydTokenState" class="small text-body-secondary"></span></summary>
+        <div class="pt-2">
+          <input class="form-control mb-2" id="ydToken" type="password" autocomplete="off" placeholder="вставьте токен">
+          <div class="d-flex gap-2 mb-2">
+            <button type="button" class="btn btn-sm btn-outline-primary" id="ydTokenSave">Сохранить на телефоне</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="ydTokenClear">Стереть</button>
+          </div>
+          <div class="small text-body-secondary">Токен хранится только на этом телефоне и в лог не попадает. Без токена
+            проверяется только доступность адресов.</div>
+          <ol class="small text-body-secondary mt-2 mb-0 ps-3">
+            <li>Дома, войдя в Яндекс под учётной записью кооператива, откройте oauth.yandex.ru → «Создать приложение».</li>
+            <li>Платформа «Веб-сервисы», Redirect URI: <code>https://oauth.yandex.ru/verification_code</code>.</li>
+            <li>Доступ: «Яндекс Диск REST API» → только «Доступ к папке приложения на Диске».</li>
+            <li>Скопируйте ClientID и откройте <code>https://oauth.yandex.ru/authorize?response_type=token&amp;client_id=</code><i>ClientID</i> — Яндекс покажет токен.</li>
+            <li>Вставьте токен сюда и нажмите «Сохранить на телефоне».</li>
+          </ol>
+        </div>
+      </details>
+      <button type="button" class="btn btn-primary btn-lg w-100" id="ydRun">Проверить</button>
+    </div></div>
+
+    <div id="ydCurrent"></div>
+
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="ydShare"><i class="bi bi-share" aria-hidden="true"></i> Лог файлом</button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="ydUpload"><i class="bi bi-cloud-upload" aria-hidden="true"></i> Отправить логи на сайт</button>
+      <button type="button" class="btn btn-outline-danger btn-sm ms-auto" id="ydClear">Стереть логи</button>
+    </div>
+    <div id="ydNote"></div>
+    <h6 class="mt-3">Прогоны на этом телефоне</h6>
+    <div id="ydRuns" class="list-group mb-3"></div>
+  </main>
+  <script src="{{ url_for('static', filename='offline/yadisk_test.js') }}"></script>
+</body>
+</html>

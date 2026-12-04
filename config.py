@@ -152,6 +152,8 @@ class Config:
     # ssh-ключ сайта и отпечатки ключей устройств для копий настроек OpenWrt
     # (app/net_backup.py). Сами копии — в UPLOAD_FOLDER, как прочие файлы схемы.
     NET_BACKUP_FOLDER = os.environ.get("NET_BACKUP_FOLDER") or os.path.join(INSTANCE_DIR, "garage_map")
+    # Логи проверки канала Яндекс Диска с территории (app/yadisk_probe.py).
+    YADISK_PROBE_FOLDER = os.environ.get("YADISK_PROBE_FOLDER") or os.path.join(INSTANCE_DIR, "yadisk_probe")
 
     # Ограничение размера входящего запроса (загрузка файлов и т.д.) —
     # без этого анонимный/залогиненный пользователь может положить сервер

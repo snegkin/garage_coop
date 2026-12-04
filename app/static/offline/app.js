@@ -251,7 +251,8 @@
       'placeholder="Номер гаража, фамилия, телефон, номер счётчика" value="' + esc(query) + '">' +
       '<div id="olResults"></div>' +
       '<a class="btn btn-outline-primary btn-sm mt-2 me-2" href="#f/person"><i class="bi bi-person-plus" aria-hidden="true"></i> Новый человек</a>' +
-      '<a class="btn btn-outline-primary btn-sm mt-2" href="#f/garage"><i class="bi bi-plus-square" aria-hidden="true"></i> Новый гараж</a>';
+      '<a class="btn btn-outline-primary btn-sm mt-2" href="#f/garage"><i class="bi bi-plus-square" aria-hidden="true"></i> Новый гараж</a>' +
+      '<div class="mt-3"><a class="small text-body-secondary" href="/offline/yadisk-test"><i class="bi bi-reception-4" aria-hidden="true"></i> Проверка связи</a></div>';
     var input = document.getElementById("olQ");
     var results = document.getElementById("olResults");
     function update() {

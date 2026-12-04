@@ -31,6 +31,14 @@ WIKI_ATTACHMENT_ALLOWED_EXT = DEFAULT_ALLOWED_EXT | {
     ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2",
 }
 
+# Что браузер умеет показать сам — такие документы открываются «Просмотреть»
+# во вкладке (Content-Disposition: inline), остальные только скачиваются.
+INLINE_VIEW_EXT = {".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp"}
+
+
+def inline_viewable(file_path: str | None) -> bool:
+    return bool(file_path) and os.path.splitext(file_path)[1].lower() in INLINE_VIEW_EXT
+
 
 def save_upload(file_storage, upload_folder: str, allowed_ext: set[str] | None = DEFAULT_ALLOWED_EXT) -> str | None:
     """

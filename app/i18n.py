@@ -1134,6 +1134,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Скачать": "Download",
         "Текущий файл: ": "Current file: ",
         "Удалить документ?": "Delete this document?",
+        "Файл заменён.": "File replaced.",
+        "Выберите файл: PDF, картинку или документ Office.": "Choose a file: PDF, image or Office document.",
+        "Просмотреть": "View",
+        "просмотреть": "view",
+        "Заменить файл": "Replace file",
+        "заменить или удалить файл — в меню «файл» в строке таблицы.": "replace or delete a file from the “file” menu in the table row.",
+        "Прежний файл удалится, документ останется привязан к той же записи.": "The previous file will be deleted; the document stays linked to the same record.",
         "Поиск по названию, номеру или типу...": "Search by title, number or type...",
 
         # meetings

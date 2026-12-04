@@ -251,3 +251,117 @@ def test_contract_number_and_date_saved_shown_and_substituted(db, client, app):
     client.post(f"/counterparties/{counterparty.id}/edit", data={"name": "ООО Ромашка"})
     db.refresh(counterparty)
     assert counterparty.contract_number is None and counterparty.contract_date is None
+
+
+def _expense_with_file(db, client, counterparty, filename="wrong.pdf", content=b"%PDF-wrong"):
+    resp = client.post(f"/counterparties/{counterparty.id}/expenses/new", data={
+        "date": "2026-01-01", "amount": "100.00",
+        "document_file": (io.BytesIO(content), filename),
+    }, content_type="multipart/form-data")
+    assert resp.status_code == 302
+    return db.query(Document).filter_by(counterparty_id=counterparty.id).one()
+
+
+def test_expense_file_menu_has_view_replace_delete(db, client):
+    _make_board(db)
+    counterparty = _make_counterparty(db)
+    db.commit()
+    login(client, "board1", "pass1234")
+    doc = _expense_with_file(db, client, counterparty)
+
+    body = client.get(f"/counterparties/{counterparty.id}").get_data(as_text=True)
+    assert f"/cooperative/documents/{doc.id}/file?view=1" in body
+    assert f'data-bs-target="#replaceDocumentFileModal{doc.id}"' in body
+    assert f'action="/cooperative/documents/{doc.id}/replace-file"' in body
+    assert f'action="/cooperative/documents/{doc.id}/delete"' in body
+
+
+def test_view_pdf_inline_and_download_as_attachment(db, client):
+    _make_board(db)
+    counterparty = _make_counterparty(db)
+    db.commit()
+    login(client, "board1", "pass1234")
+    doc = _expense_with_file(db, client, counterparty)
+
+    resp = client.get(f"/cooperative/documents/{doc.id}/file?view=1")
+    assert resp.status_code == 200
+    assert resp.headers["Content-Disposition"].startswith("inline")
+    assert resp.mimetype == "application/pdf"
+    resp = client.get(f"/cooperative/documents/{doc.id}/file")
+    assert resp.headers["Content-Disposition"].startswith("attachment")
+
+
+def test_view_non_pdf_still_downloads(db, client):
+    _make_board(db)
+    counterparty = _make_counterparty(db)
+    db.commit()
+    login(client, "board1", "pass1234")
+    doc = _expense_with_file(db, client, counterparty, filename="act.docx", content=b"docx")
+
+    resp = client.get(f"/cooperative/documents/{doc.id}/file?view=1")
+    assert resp.headers["Content-Disposition"].startswith("attachment")
+    body = client.get(f"/counterparties/{counterparty.id}").get_data(as_text=True)
+    assert f"/cooperative/documents/{doc.id}/file?view=1" not in body
+
+
+def test_replace_file_keeps_link_and_removes_old_file(db, client, app):
+    import os
+    _make_board(db)
+    counterparty = _make_counterparty(db)
+    db.commit()
+    login(client, "board1", "pass1234")
+    doc = _expense_with_file(db, client, counterparty)
+    expense_id, old_path = doc.expense_id, doc.file_path
+    assert doc.title == "wrong.pdf"
+
+    resp = client.post(f"/cooperative/documents/{doc.id}/replace-file", data={
+        "file": (io.BytesIO(b"%PDF-right"), "right.pdf"),
+    }, content_type="multipart/form-data")
+    assert resp.status_code == 302
+    db.expire_all()
+    doc = db.get(Document, doc.id)
+    assert doc.expense_id == expense_id
+    assert doc.file_path != old_path
+    assert doc.title == "right.pdf"  # название было именем прежнего файла
+    upload = app.config["UPLOAD_FOLDER"]
+    assert not os.path.exists(os.path.join(upload, old_path))
+    assert client.get(f"/cooperative/documents/{doc.id}/file").get_data() == b"%PDF-right"
+
+
+def test_replace_file_keeps_explicit_title(db, client):
+    _make_board(db)
+    counterparty = _make_counterparty(db)
+    db.commit()
+    login(client, "board1", "pass1234")
+    client.post(f"/counterparties/{counterparty.id}/expenses/new", data={
+        "date": "2026-01-01", "amount": "100.00", "document_title": "УПД №7",
+        "document_file": (io.BytesIO(b"%PDF"), "scan.pdf"),
+    }, content_type="multipart/form-data")
+    doc = db.query(Document).filter_by(counterparty_id=counterparty.id).one()
+    client.post(f"/cooperative/documents/{doc.id}/replace-file", data={
+        "file": (io.BytesIO(b"%PDF-2"), "scan2.pdf"),
+    }, content_type="multipart/form-data")
+    db.expire_all()
+    assert db.get(Document, doc.id).title == "УПД №7"
+
+
+def test_delete_payment_file_detaches_it(db, client):
+    from app.models import CounterpartyPayment
+    _make_board(db)
+    counterparty = _make_counterparty(db)
+    db.commit()
+    login(client, "board1", "pass1234")
+    client.post(f"/counterparties/{counterparty.id}/payments/new", data={
+        "date": "2026-01-01", "amount": "100.00",
+        "document_file": (io.BytesIO(b"%PDF"), "pp.pdf"),
+    }, content_type="multipart/form-data")
+    payment = db.query(CounterpartyPayment).filter_by(counterparty_id=counterparty.id).one()
+    doc_id = payment.document_id
+    assert doc_id
+    body = client.get(f"/counterparties/{counterparty.id}").get_data(as_text=True)
+    assert f'data-bs-target="#replaceDocumentFileModal{doc_id}"' in body
+
+    assert client.post(f"/cooperative/documents/{doc_id}/delete").status_code == 302
+    db.expire_all()
+    assert db.get(CounterpartyPayment, payment.id).document_id is None
+    assert client.get(f"/counterparties/{counterparty.id}").status_code == 200

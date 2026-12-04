@@ -104,6 +104,8 @@ def create_app(config_class=Config):
     app.jinja_env.globals["render_wiki_html"] = render_wiki_html
     app.jinja_env.globals["wiki_variables"] = wiki_vars.variable_list
     app.jinja_env.globals["phone_link"] = contact_format.phone_link
+    from .uploads import inline_viewable
+    app.jinja_env.globals["file_viewable"] = inline_viewable
     from .phone_format import format_phone
     app.jinja_env.filters["phone"] = format_phone
     app.jinja_env.globals["phones_html"] = contact_format.phones_html

@@ -15,7 +15,7 @@ from .models import Cooperative, BankAccount, BankApiProvider, RoleEnum, Documen
 from .accounting import (
     bank_accounts_with_history, compact_requisite, cooperative_balance, get_primary_bank_account, tidy_account_number,
 )
-from .uploads import save_upload
+from .uploads import save_upload, inline_viewable
 from .permissions import is_board
 
 bp = Blueprint("cooperative", __name__, url_prefix="/cooperative")
@@ -412,7 +412,41 @@ def download_document(doc_id):
     if not doc.file_path:
         abort(404)
     full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], doc.file_path)
-    return send_file(full_path, as_attachment=True, download_name=doc.file_name)
+    if not os.path.exists(full_path):
+        abort(404)
+    # ?view=1 — «Просмотреть»: PDF и картинки открываются во вкладке браузера,
+    # остальное (docx, xlsx…) всё равно скачивается.
+    inline = bool(request.args.get("view")) and inline_viewable(doc.file_path)
+    return send_file(full_path, as_attachment=not inline, download_name=doc.file_name or None)
+
+
+@bp.route("/documents/<int:doc_id>/replace-file", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def replace_document_file(doc_id):
+    """Заменить только файл документа (загрузили не тот) — название, тип,
+    привязка к расходу/платежу/акту сверки остаются. Название, взятое из
+    имени прежнего файла (несколько файлов к расходу), меняется на имя нового."""
+    doc = database.db_session.get(Document, doc_id)
+    if doc is None:
+        abort(404)
+    file_storage = request.files.get("file")
+    new_path = save_upload(file_storage, current_app.config["UPLOAD_FOLDER"])
+    if not new_path:
+        flash(_("Выберите файл: PDF, картинку или документ Office."), "danger")
+        return _document_list_redirect(doc.counterparty_id)
+    old_path = doc.file_path
+    if doc.file_name and secure_filename(doc.title or "") == doc.file_name:
+        doc.title = file_storage.filename
+    doc.file_path = new_path
+    doc.file_name = secure_filename(file_storage.filename)
+    audit.record("document.edit", f"Заменён файл документа: {doc.title}", entity_type="document", entity_id=doc.id)
+    database.db_session.commit()
+    if old_path:
+        full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], old_path)
+        if os.path.exists(full_path):
+            os.remove(full_path)
+    flash(_("Файл заменён."), "success")
+    return _document_list_redirect(doc.counterparty_id)
 
 
 @bp.route("/documents/<int:doc_id>/delete", methods=["POST"])

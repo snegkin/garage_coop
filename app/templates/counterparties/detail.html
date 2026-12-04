@@ -185,6 +185,30 @@
 {# Таблица расходов. with_paid — колонка «Оплачено» (разнесение платежей):
    у счетов предоплатного контрагента и у начислений постоплатного; у актов
    предоплатного её нет — они гасятся авансом, см. reallocate_counterparty_expenses. #}
+{# Меню файла в ячейке «Документ»: просмотреть (PDF/картинки — во вкладке),
+   скачать, заменить (загрузили не тот), удалить. Модалка замены — внизу страницы. #}
+{% macro doc_file_menu(doc, label) %}
+<div class="dropdown d-inline-block">
+  <a href="#" class="text-nowrap" data-bs-toggle="dropdown" aria-expanded="false" title="{{ doc.title }}">{{ label }}<i class="bi bi-chevron-down small ms-1" aria-hidden="true"></i></a>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><h6 class="dropdown-header text-truncate" style="max-width: 18rem;">{{ doc.title }}</h6></li>
+    {% if doc.file_path %}
+    {% if file_viewable(doc.file_path) %}
+    <li><a class="dropdown-item" href="{{ url_for('cooperative.download_document', doc_id=doc.id, view=1) }}" target="_blank" rel="noopener">{{ _("Просмотреть") }}</a></li>
+    {% endif %}
+    <li><a class="dropdown-item" href="{{ url_for('cooperative.download_document', doc_id=doc.id) }}">{{ _("Скачать") }}</a></li>
+    {% endif %}
+    <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#replaceDocumentFileModal{{ doc.id }}">{{ _("Заменить файл") }}</button></li>
+    <li><hr class="dropdown-divider"></li>
+    <li>
+      <form method="post" action="{{ url_for('cooperative.delete_document', doc_id=doc.id) }}" onsubmit="return confirm('{{ _('Удалить этот файл?') }}')">
+        <button class="dropdown-item text-danger">{{ _("Удалить") }}</button>
+      </form>
+    </li>
+  </ul>
+</div>
+{% endmacro %}
+
 {% macro expense_table(table_id, items, title, empty_text, kind=None, with_paid=True) %}
 <div class="d-flex justify-content-between align-items-center mb-2">
   <h5 class="mb-0">{{ title }}</h5>
@@ -213,7 +237,7 @@
       {% endif %}
       <td class="text-end">
         {% if e.documents %}
-          {% for doc in e.documents %}<a href="{{ url_for('cooperative.download_document', doc_id=doc.id) }}" title="{{ doc.title }}">{{ _("скачать") }}{% if e.documents|length > 1 %} ({{ loop.index }}){% endif %}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+          {% for doc in e.documents %}{{ doc_file_menu(doc, _("файл") ~ ((" " ~ loop.index) if e.documents|length > 1 else "")) }}{% if not loop.last %}, {% endif %}{% endfor %}
         {% else %}—{% endif %}
       </td>
       <td class="no-sort text-end text-nowrap">
@@ -271,8 +295,8 @@
         {% if p.reverses_payment_id is none and p.reversed_by %}<div class="text-muted small">{{ _("отменён проводкой от {date}", date=fmt_date(p.reversed_by[0].date)) }}</div>{% endif %}
       </td>
       <td class="text-end">
-        {% if p.document_id %}
-        <a href="{{ url_for('cooperative.download_document', doc_id=p.document_id) }}">{{ _("скачать") }}</a>
+        {% if p.document_id and file_docs.get(p.document_id) %}
+        {{ doc_file_menu(file_docs[p.document_id], _("файл")) }}
         {% elif p.bank_statement_line %}
         <a href="{{ url_for('bank_sync.statement', account_id=p.bank_statement_line.bank_account_id, date_from=p.bank_statement_line.operation_date.isoformat(), date_to=p.bank_statement_line.operation_date.isoformat()) }}#stmt-line-{{ p.bank_statement_line.id }}" title="{{ _('Строка выписки банка') }}">{{ _("по выписке") }}</a>
         {% else %}—{% endif %}
@@ -374,7 +398,7 @@
         {% endif %}
       </td>
       <td>{{ a.comment or "—" }}</td>
-      <td class="text-end">{% if a.document_id %}<a href="{{ url_for('cooperative.download_document', doc_id=a.document_id) }}">{{ _("скачать") }}</a>{% else %}—{% endif %}</td>
+      <td class="text-end">{% if a.document_id and file_docs.get(a.document_id) %}{{ doc_file_menu(file_docs[a.document_id], _("файл")) }}{% else %}—{% endif %}</td>
       <td class="text-end">
         <form method="post" action="{{ url_for('counterparties.delete_reconciliation_act', counterparty_id=counterparty.id, act_id=a.id) }}" class="d-inline"
               onsubmit="return confirm('{{ _('Удалить акт сверки вместе со сканом?') }}')">
@@ -447,6 +471,9 @@
             </button>
             <ul class="dropdown-menu dropdown-menu-end">
               {% if d.file_path %}
+              {% if file_viewable(d.file_path) %}
+              <li><a class="dropdown-item" href="{{ url_for('cooperative.download_document', doc_id=d.id, view=1) }}" target="_blank" rel="noopener">{{ _("Просмотреть") }}</a></li>
+              {% endif %}
               <li><a class="dropdown-item" href="{{ url_for('cooperative.download_document', doc_id=d.id) }}">{{ _("Скачать") }}</a></li>
               {% endif %}
               <li><button class="dropdown-item" data-bs-toggle="modal" data-bs-target="#editCounterpartyDocumentModal{{ d.id }}">{{ _("Изменить") }}</button></li>
@@ -594,8 +621,8 @@
             {% if e.documents %}
             <div class="form-text mb-1">
               {{ _("Уже прикреплено:") }}
-              {% for doc in e.documents %}<a href="{{ url_for('cooperative.download_document', doc_id=doc.id) }}">{{ doc.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
-              — {{ _("изменить название или удалить отдельный файл можно в разделе") }} <a href="#documentsSection">{{ _("«Документы»") }}</a> {{ _("ниже.") }}
+              {% for doc in e.documents %}<a href="{{ url_for('cooperative.download_document', doc_id=doc.id, view=1 if file_viewable(doc.file_path) else none) }}"{% if file_viewable(doc.file_path) %} target="_blank" rel="noopener"{% endif %}>{{ doc.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+              — {{ _("заменить или удалить файл — в меню «файл» в строке таблицы.") }}
             </div>
             {% endif %}
             <input class="form-control" type="file" name="document_file" multiple>
@@ -733,7 +760,10 @@
             <label class="form-label">{{ _("Платёжный документ") }}</label>
             {% if p.document_id %}
             <div class="form-text mb-1">
-              {{ _("Сейчас прикреплён:") }} <a href="{{ url_for('cooperative.download_document', doc_id=p.document_id) }}">{{ _("скачать") }}</a>
+              {{ _("Сейчас прикреплён:") }}
+              {% set pdoc = file_docs.get(p.document_id) %}
+              {% if pdoc and file_viewable(pdoc.file_path) %}<a href="{{ url_for('cooperative.download_document', doc_id=p.document_id, view=1) }}" target="_blank" rel="noopener">{{ _("просмотреть") }}</a>, {% endif %}
+              <a href="{{ url_for('cooperative.download_document', doc_id=p.document_id) }}">{{ _("скачать") }}</a>
             </div>
             <div class="form-check mb-2">
               <input class="form-check-input" type="checkbox" name="remove_document" id="removeDocument{{ p.id }}">
@@ -910,6 +940,31 @@
         <div class="modal-footer d-flex justify-content-end">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
           <button class="btn btn-primary">{{ _("Сохранить") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endfor %}
+
+<!-- Модалки: замена файла документа (меню «файл» в ячейках таблиц) -->
+{% for doc in file_docs.values() %}
+<div class="modal fade" id="replaceDocumentFileModal{{ doc.id }}" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('cooperative.replace_document_file', doc_id=doc.id) }}" enctype="multipart/form-data">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Заменить файл") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="text-muted small mb-2">{{ doc.title }}</p>
+          <input class="form-control" type="file" name="file" required>
+          <div class="form-text">{{ _("Прежний файл удалится, документ останется привязан к той же записи.") }}</div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Заменить") }}</button>
         </div>
       </form>
     </div>

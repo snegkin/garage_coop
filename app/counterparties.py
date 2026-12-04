@@ -314,6 +314,15 @@ def detail(counterparty_id):
     # вручную в форме документа, так и автоматически при прикреплении файла
     # к расходу/платежу/акту сверки (см. _save_document выше).
     documents = sorted(counterparty.documents, key=lambda d: d.date, reverse=True)
+    # Документы, прикреплённые к строкам расходов/платежей/актов сверки, — для
+    # меню файла в ячейке «Документ» (просмотреть/скачать/заменить/удалить).
+    file_docs = {d.id: d for d in documents}
+    for e in expenses:
+        file_docs.update((d.id, d) for d in e.documents)
+    missing = ({p.document_id for p in payments if p.document_id}
+               | {a.document_id for a in acts if a.document_id}) - file_docs.keys()
+    if missing:
+        file_docs.update((d.id, d) for d in database.db_session.query(Document).filter(Document.id.in_(missing)))
     bank_accounts = database.db_session.query(BankAccount).order_by(BankAccount.is_primary.desc(), BankAccount.bank_name).all()
     # Письма на бланке кооператива этому контрагенту (app/documents.py,
     # шаблоны «контрагент») и шаблоны, по которым их составить.
@@ -356,6 +365,7 @@ def detail(counterparty_id):
         payments=payments,
         acts=acts,
         documents=documents,
+        file_docs=file_docs,
         letters=letters,
         letter_templates=letter_templates,
         doc_types=DocumentType,

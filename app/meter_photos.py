@@ -39,7 +39,7 @@ from .i18n import parse_decimal, translate as _
 from .images import shrink_image
 from .meter_recognition import digits_only, extract_numbers, match_meter, reading_options
 from .models import (
-    ControlMeter, ControlMeterReading, ElectricityReading, Garage, GarageContact, GarageOwnership, MeterPhoto,
+    ControlMeter, ControlMeterReading, ElectricityReading, FieldEntry, Garage, GarageContact, GarageOwnership, MeterPhoto,
     garage_sort_key,
 )
 from .permissions import is_board, is_owner_or_board
@@ -465,7 +465,10 @@ def _cleanup_stale(user_id):
         database.db_session.query(MeterPhoto)
         .filter(MeterPhoto.uploaded_by_user_id == user_id, MeterPhoto.reading_id.is_(None),
                 MeterPhoto.control_reading_id.is_(None),
-                MeterPhoto.created_at < dt.datetime.now() - STALE_UNCONFIRMED)
+                MeterPhoto.created_at < dt.datetime.now() - STALE_UNCONFIRMED,
+                # фото записи без сети ждёт разбора (app/offline_sync.py) — не трогать
+                MeterPhoto.file_path.notin_(
+                    database.db_session.query(FieldEntry.photo_path).filter(FieldEntry.photo_path.isnot(None))))
         .all()
     )
     for photo in stale:

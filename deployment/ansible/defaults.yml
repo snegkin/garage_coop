@@ -150,6 +150,7 @@ cron_jobs:
   - {name: cleanup_orphan_attachments, minute: "40",  hour: "3"}
   - {name: board_chat_digest,          minute: "*/5"}
   - {name: poll_mailbox,               minute: "*/5"}
+  - {name: recognize_field_photos,     minute: "*"}
   - {name: poll_messengers,            minute: "*",   enabled: false}
   # Переименована в poll_messengers (Telegram + MAX) в ноябре 2026: старая
   # cron-строка звала бы удалённый poll_telegram.sh — retired снимает её с

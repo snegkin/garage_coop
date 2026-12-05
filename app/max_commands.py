@@ -471,7 +471,7 @@ def _send_file(settings, max_user_id, name: str, data: bytes) -> None:
 
 
 RESULT_WORDS = (("applied", "внесено"), ("pending", "ждут подтверждения"), ("review", "на разборе"),
-                ("rejected", "отклонено"))
+                ("queued", "распознаются по фото"), ("rejected", "отклонено"))
 
 
 def _results_text(results: list[dict]) -> str:

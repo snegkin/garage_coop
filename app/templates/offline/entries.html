@@ -16,7 +16,7 @@
     <div class="d-flex flex-wrap justify-content-between gap-2">
       <div>
         <strong>{{ _(kind_labels.get(e.kind, e.kind)) }}</strong>
-        <span class="badge {{ {'applied': 'text-bg-success', 'pending': 'text-bg-warning', 'review': 'text-bg-danger', 'rejected': 'text-bg-secondary', 'done': 'text-bg-info'}.get(e.status, 'text-bg-secondary') }}">{{ _(status_labels.get(e.status, e.status)) }}</span>
+        <span class="badge {{ {'applied': 'text-bg-success', 'pending': 'text-bg-warning', 'review': 'text-bg-danger', 'rejected': 'text-bg-secondary', 'done': 'text-bg-info', 'queued': 'text-bg-light'}.get(e.status, 'text-bg-secondary') }}">{{ _(status_labels.get(e.status, e.status)) }}</span>
         <div>{{ describe(e) }}</div>
       </div>
       <div class="small text-muted text-end">
@@ -28,15 +28,29 @@
     </div>
     {% if e.message %}<div class="mt-2 small" style="white-space: pre-line">{{ e.message }}</div>{% endif %}
     {% if e.photo_path and e.kind == "reading" and e.status != "applied" %}
-    <div class="mt-2 small text-muted">{{ _("К записи приложено фото счётчика — оно появится в журнале показаний, когда запись будет внесена.") }}</div>
+    <a href="{{ url_for('offline_sync.entry_photo', entry_id=e.id) }}" target="_blank" class="d-inline-block mt-2">
+      <img src="{{ url_for('offline_sync.entry_photo', entry_id=e.id) }}" alt="{{ _('Фото счётчика') }}" loading="lazy"
+           class="rounded border" style="max-width: 100%; max-height: 260px"></a>
     {% endif %}
-    {% if e.status in ("review", "pending") %}
+    {% if e.status in ("review", "pending", "queued") %}
     <div class="d-flex flex-wrap gap-2 mt-3 align-items-start">
       {% if e.kind != "payment" or is_privileged() %}
+      {% if e.kind == "reading" and e.photo_path %}
+      {% set p = entry_payload(e) %}
+      <form method="post" action="{{ url_for('offline_sync.entry_action', entry_id=e.id, action='retry') }}" class="d-flex flex-wrap gap-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm" name="value" inputmode="decimal" required style="max-width: 9rem"
+               placeholder="{{ _('Показания') }}" value="{{ p.get('value') or '' }}" list="opts{{ e.id }}">
+        <datalist id="opts{{ e.id }}">{% for o in p.get("options") or [] %}<option value="{{ o }}">{% endfor %}</datalist>
+        <input class="form-control form-control-sm" type="date" name="date" value="{{ p.get('date') or '' }}" style="max-width: 10rem">
+        <button class="btn btn-sm btn-primary">{{ _("Внести") }}</button>
+      </form>
+      {% else %}
       <form method="post" action="{{ url_for('offline_sync.entry_action', entry_id=e.id, action='retry') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-sm btn-primary">{{ _("Провести") if e.status == "pending" else _("Повторить") }}</button>
       </form>
+      {% endif %}
       {% endif %}
       {% if e.status == "review" and e.kind in ("person_edit", "person_create", "share", "garage_edit") %}
       <form method="post" action="{{ url_for('offline_sync.entry_action', entry_id=e.id, action='force') }}">

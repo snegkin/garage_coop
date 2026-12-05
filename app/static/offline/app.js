@@ -591,7 +591,8 @@
   };
   var RESULT_NAMES = {
     applied: ["внесено", "success"], pending: ["ждёт подтверждения председателя", "warning"],
-    review: ["требует разбора на сайте", "danger"], rejected: ["отклонено", "secondary"], done: ["сделано на сайте", "info"]
+    review: ["требует разбора на сайте", "danger"], rejected: ["отклонено", "secondary"], done: ["сделано на сайте", "info"],
+    queued: ["распознаётся на сайте", "info"]
   };
   var queueBtn = document.getElementById("olQueueBtn");
   var queueCount = document.getElementById("olQueueCount");
@@ -635,7 +636,8 @@
   function describeEntry(e) {
     var p = e.payload || {};
     switch (e.kind) {
-      case "reading": return "Гараж " + garageNo(p.garage_id) + ", счётчик " + p.meter_number + ": " + p.value + " на " + date(p.date);
+      case "reading": return "Гараж " + garageNo(p.garage_id) + ", счётчик " + p.meter_number + ": " +
+        (p.value || "по фото") + " на " + date(p.date);
       case "control_reading": return "«" + (idx.control[p.control_meter_id] || { name: "?" }).name + "»: " + p.value + " на " + date(p.date);
       case "meter": return "Гараж " + garageNo(p.garage_id) + ": счётчик " + p.meter_number + (p.initial_reading ? ", начальные " + p.initial_reading : "");
       case "payment":
@@ -777,13 +779,13 @@
 
   // Фото с телефона — уменьшить до 1600 px по длинной стороне (JPEG), чтобы
   // очередь не разрасталась и отправка шла быстро.
-  function compressPhoto(file) {
+  function compressPhoto(file, maxSide) {
     return new Promise(function (resolve) {
       if (!file) { resolve(null); return; }
       var img = new Image();
       var url = URL.createObjectURL(file);
       img.onload = function () {
-        var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        var scale = Math.min(1, (maxSide || 1600) / Math.max(img.naturalWidth, img.naturalHeight));
         var canvas = document.createElement("canvas");
         canvas.width = Math.round(img.naturalWidth * scale);
         canvas.height = Math.round(img.naturalHeight * scale);
@@ -839,7 +841,9 @@
       if (rid(e.payload.garage_id) !== g.id) return;
       if (e.kind === "meter") meter = { number: e.payload.meter_number, last: num(e.payload.initial_reading), date: e.payload.installed_date, local: true };
       if (e.kind === "reading" && meter && e.payload.meter_number === meter.number) {
-        meter.last = num(e.payload.value); meter.date = e.payload.date; meter.local = true;
+        // только фото (число распознает сайт) — прежнее последнее остаётся
+        if (num(e.payload.value) != null) meter.last = num(e.payload.value);
+        meter.date = e.payload.date; meter.local = true;
       }
     });
     return meter;
@@ -859,29 +863,69 @@
     view.innerHTML = formShell("Показания, гараж №" + esc(g.number),
       '<p class="mb-2">Счётчик <strong>' + esc(m.number) + "</strong>" + (m.local ? ' <span class="badge text-bg-warning">не отправлено</span>' : "") + "<br>" +
       (m.last != null ? "Последнее: <strong>" + m.last + "</strong>" + (m.date ? " от " + date(m.date) : "") : "Показаний ещё нет") + "</p>" +
-      field("Показания", input("value", 'inputmode="decimal" autocomplete="off" required style="font-size:1.4rem"'), '<span id="olDelta"></span>') +
+      field("Показания", input("value", 'inputmode="decimal" autocomplete="off" style="font-size:1.4rem"'),
+        '<span id="olDelta"></span><span id="olValueHint">Есть фото — можно не вписывать: распознает сайт.</span>') +
+      field("Фото счётчика",
+        '<div class="d-flex flex-wrap gap-2">' +
+        '<label class="btn btn-outline-primary mb-0"><i class="bi bi-camera me-1" aria-hidden="true"></i>Сфотографировать' +
+        '<input type="file" class="d-none" data-photo accept="image/*" capture="environment"></label>' +
+        '<label class="btn btn-outline-secondary mb-0"><i class="bi bi-images me-1" aria-hidden="true"></i>Из галереи' +
+        '<input type="file" class="d-none" data-photo accept="image/*"></label></div>' +
+        '<div id="olPhotoPicked" class="mt-2 d-none d-flex align-items-center gap-2">' +
+        '<img id="olPhotoThumb" alt="" class="rounded border" style="max-height:96px;max-width:50%">' +
+        '<button type="button" class="btn btn-sm btn-link text-danger" id="olPhotoDrop">убрать</button></div>',
+        "Номер счётчика и барабан с цифрами — в кадре, без бликов.") +
       field("Дата снятия", input("date", 'type="date" value="' + today() + '" max="' + today() + '"')) +
-      field("Фото счётчика", '<input class="form-control" type="file" name="photo" accept="image/*" capture="environment">', "Необязательно — сохранится в журнале показаний.") +
       field("Комментарий", input("comment", 'autocomplete="off"')),
       "#g/" + g.id);
+    var photoFile = null, thumbUrl = null;
     var form = onSubmit(function (f) {
-      var value = num(f.value.value);
-      if (value == null) fail("Укажите показания.");
-      if (m.last != null && value <= m.last) fail("Показания должны быть больше последних (" + m.last + "). Если счётчик заменили — сначала внесите новый счётчик.");
+      var raw = f.value.value.trim();
+      var value = num(raw);
+      if (raw && value == null) fail("Показания — числом.");
+      if (value == null && !photoFile) fail("Укажите показания или приложите фото счётчика.");
+      if (value != null && m.last != null && value <= m.last) fail("Показания должны быть больше последних (" + m.last + "). Если счётчик заменили — сначала внесите новый счётчик.");
       if (f.date.value > today()) fail("Дата снятия не может быть в будущем.");
       if (m.date && f.date.value < m.date) fail("Дата снятия раньше последнего показания (" + date(m.date) + ").");
-      var used = m.last != null ? value - m.last : 0;
+      var used = value != null && m.last != null ? value - m.last : 0;
       if (used > BIG_USAGE_KWH && !window.confirm("Расход " + Math.round(used) + " кВт·ч — это очень много. Проверьте цифры. Сохранить всё равно?")) return;
-      return compressPhoto(f.photo.files[0]).then(function (photo) {
-        return saveEntry("reading", { garage_id: g.id, meter_number: m.number, value: String(value), date: f.date.value,
-          comment: f.comment.value.trim() }, photo, "#g/" + g.id);
+      // фото для распознавания — крупнее: мелкий номер на шильдике
+      return compressPhoto(photoFile, value == null ? 2000 : 1600).then(function (photo) {
+        return saveEntry("reading", { garage_id: g.id, meter_number: m.number, value: value == null ? "" : String(value),
+          date: f.date.value, comment: f.comment.value.trim() }, photo, "#g/" + g.id);
       });
     });
+    var hint = document.getElementById("olValueHint");
+    function showPhoto() {
+      if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+      thumbUrl = photoFile ? URL.createObjectURL(photoFile) : null;
+      document.getElementById("olPhotoThumb").src = thumbUrl || "";
+      document.getElementById("olPhotoPicked").classList.toggle("d-none", !photoFile);
+      hint.classList.toggle("d-none", !photoFile || !!form.value.value.trim());
+    }
+    Array.prototype.forEach.call(form.querySelectorAll("[data-photo]"), function (inp) {
+      inp.addEventListener("change", function () {
+        if (!inp.files[0]) return;
+        photoFile = inp.files[0];
+        inp.value = "";
+        formError("");
+        // снимок из галереи — дата снятия по дате снимка (если подходит)
+        var d = photoFile.lastModified ? new Date(photoFile.lastModified) : null;
+        if (d) {
+          var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+          var day = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+          if (day <= today() && (!m.date || day >= m.date)) form.date.value = day;
+        }
+        showPhoto();
+      });
+    });
+    document.getElementById("olPhotoDrop").addEventListener("click", function () { photoFile = null; showPhoto(); });
+    showPhoto();
     form.value.addEventListener("input", function () {
       var v = num(form.value.value);
       document.getElementById("olDelta").textContent = v != null && m.last != null ? "Расход: " + Math.round((v - m.last) * 100) / 100 + " кВт·ч" : "";
+      hint.classList.toggle("d-none", !photoFile || !!form.value.value.trim());
     });
-    form.value.focus();
   }
 
   // ----- новый счётчик

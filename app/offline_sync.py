@@ -49,7 +49,7 @@ import os
 import uuid as uuid_mod
 from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 from flask_wtf.csrf import generate_csrf
 
 from . import audit, database
@@ -79,8 +79,13 @@ KIND_LABELS = {
 }
 STATUS_LABELS = {
     "applied": "внесено", "pending": "ждёт подтверждения", "review": "требует разбора",
-    "rejected": "отклонено", "done": "сделано на сайте",
+    "rejected": "отклонено", "done": "сделано на сайте", "queued": "распознаётся по фото",
 }
+# Показания только фото, без числа (сфотографировали на обходе): сайт
+# принимает запись сразу со статусом queued, распознаёт её задача cron
+# (scripts/recognize_field_photos.py, recognize_queued ниже). Уверенный
+# результат вносится сам, сомнительный — на разбор с фото и вариантами.
+SURE_METER = ("matched", "similar")
 # Поля карточки, которые можно задать без сети. При правке — только те, что
 # есть в слепке (у телефона есть их старое значение для сверки).
 PERSON_FIELDS = ("full_name", "email", "telegram", "max_messenger", "comment")
@@ -204,15 +209,21 @@ def _apply_reading(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
             f"Показания сняты со счётчика {p['meter_number']}, а у гаража №{garage.number} сейчас счётчик "
             f"{meter.meter_number}. Если счётчик заменили — внесите новый счётчик и повторите."
         )
+    if not str(p.get("value") or "").strip() and entry.photo_path:
+        raise EntryProblem("Впишите показания по фото.")
     value = _decimal(p.get("value"), "показания")
     day = _date(p.get("date"), "дата снятия")
+    note = _field_note(entry, day) + (", распознано по фото" if p.get("recognized") else "")
     comment = (p.get("comment") or "").strip()
-    comment = f"{comment} ({_field_note(entry, day)})" if comment else _upper_first(_field_note(entry, day))
+    comment = f"{comment} ({note})" if comment else _upper_first(note)
     try:
         reading, amount = record_electricity_reading(garage, meter, value, day, comment)
     except ReadingError as e:
         raise EntryProblem(str(e))
-    if entry.photo_path:
+    photo = database.db_session.get(MeterPhoto, p["meter_photo_id"]) if p.get("meter_photo_id") else None
+    if photo is not None:  # уже заведено распознаванием (recognize_photo_entry)
+        photo.garage_id, photo.meter_id, photo.reading_id, photo.taken_date = garage.id, meter.id, reading.id, day
+    elif entry.photo_path:
         database.db_session.add(MeterPhoto(
             uploaded_by_user_id=entry.user_id, file_path=entry.photo_path, garage_id=garage.id,
             meter_id=meter.id, reading_id=reading.id, taken_date=day,
@@ -812,10 +823,94 @@ def receive_entries(items: list, photo_for) -> list[dict]:
             entry.photo_path = photo_for(uid)
         database.db_session.add(entry)
         database.db_session.flush()
-        apply_entry(entry)
+        if kind == "reading" and entry.photo_path and not str(item["payload"].get("value") or "").strip():
+            entry.status, entry.message = "queued", "Фото принято, показания распознаются на сайте."
+        else:
+            apply_entry(entry)
         database.db_session.commit()
         results.append(_entry_result(entry))
     return results
+
+
+# ---------------------------------------------------------------------------
+# Показания по фото без числа
+# ---------------------------------------------------------------------------
+
+def _photo_doubt(result: dict) -> str:
+    """Почему не внесено само — текст для страницы разбора."""
+    parts = list(result.get("warnings") or [])
+    if not parts and result.get("meter_status") not in SURE_METER:
+        parts.append("Номер счётчика на фото не прочитан — проверьте, тот ли это счётчик.")
+    options = [o["value"] for o in result.get("options") or []][:4]
+    if options:
+        parts.append("Варианты: " + ", ".join(options) + ".")
+    if not result.get("ocr_error"):  # там своё «введите вручную»
+        parts.append("Впишите показания по фото и нажмите «Внести».")
+    return " ".join(parts)
+
+
+def recognize_photo_entry(entry: FieldEntry) -> None:
+    """Распознать фото записи queued и внести уверенный результат; иначе —
+    review с вариантами. Нужен контекст запроса (url_for и перевод в analyze)."""
+    from .meter_photos import analyze, run_ocr
+
+    p = json.loads(entry.payload)
+    try:
+        garage = _garage(p)
+    except EntryProblem as problem:
+        entry.status, entry.message = "review", str(problem)
+        return
+    photo = database.db_session.get(MeterPhoto, p["meter_photo_id"]) if p.get("meter_photo_id") else None
+    if photo is None:
+        path = os.path.join(current_app.config["UPLOAD_FOLDER"], entry.photo_path or "")
+        ocr = run_ocr(path) if entry.photo_path and os.path.isfile(path) else {"error": "файл фото не найден"}
+        try:
+            taken = dt.date.fromisoformat(str(p.get("date")))
+        except ValueError:
+            taken = None
+        photo = MeterPhoto(
+            uploaded_by_user_id=entry.user_id, file_path=entry.photo_path or "", garage_id=garage.id,
+            ocr_tokens=json.dumps(ocr["tokens"], ensure_ascii=False) if "tokens" in ocr else None,
+            ocr_error=ocr.get("error"), taken_date=taken,
+        )
+        database.db_session.add(photo)
+        database.db_session.flush()
+        p["meter_photo_id"] = photo.id
+    result = analyze(photo, [garage], garage_id=garage.id)
+    photo.suggested_reading = Decimal(result["suggestion"]) if result["suggestion"] else None
+    photo.suggested_meter_number = result["meter_number"] if result["meter_status"] in SURE_METER else None
+    p["options"] = [o["value"] for o in result["options"]][:4]
+    sure = result["suggestion"] and result["meter_status"] in SURE_METER and not result["warnings"]
+    if not sure:
+        entry.payload = json.dumps(p, ensure_ascii=False)
+        entry.status, entry.message = "review", _photo_doubt(result)
+        return
+    p["value"], p["recognized"] = result["suggestion"], True
+    entry.payload = json.dumps(p, ensure_ascii=False)
+    apply_entry(entry)
+    if entry.status == "applied":
+        entry.message += " (распознано по фото)"
+    else:
+        entry.message = f"Распознано {result['suggestion']}, но не внесено: {entry.message}"
+
+
+def recognize_queued(limit: int = 20) -> int:
+    """Для cron: распознать записи queued (по одной, каждая — свой коммит)."""
+    ids = [i for (i,) in database.db_session.query(FieldEntry.id).filter_by(status="queued")
+           .order_by(FieldEntry.id).limit(limit)]
+    for entry_id in ids:
+        entry = database.db_session.get(FieldEntry, entry_id)
+        with current_app.test_request_context():
+            g.user = entry.user
+            try:
+                recognize_photo_entry(entry)
+            except Exception as e:  # noqa: BLE001 — одна запись не держит остальные
+                database.db_session.rollback()
+                entry = database.db_session.get(FieldEntry, entry_id)
+                entry.status, entry.message = "review", f"Распознать не удалось ({type(e).__name__}). Впишите показания по фото."
+                current_app.logger.exception("field photo %s", entry_id)
+            database.db_session.commit()
+    return len(ids)
 
 
 # ---------------------------------------------------------------------------
@@ -848,7 +943,8 @@ def describe(entry: FieldEntry) -> str:
     person = _lookup(Person, p.get("person_id"), "person")
     pname = person.full_name if person else "?"
     if entry.kind == "reading":
-        return f"{gnum}, счётчик {p.get('meter_number') or '—'}: {p.get('value')} на {p.get('date')}"
+        value = p.get("value") or ("по фото" if entry.photo_path else "—")
+        return f"{gnum}, счётчик {p.get('meter_number') or '—'}: {value} на {p.get('date')}"
     if entry.kind == "control_reading":
         node = database.db_session.get(ControlMeter, p.get("control_meter_id") or 0)
         return f"«{node.name if node else '?'}»: {p.get('value')} на {p.get('date')}"
@@ -889,11 +985,11 @@ def entries():
     if show_all:
         query = query.filter(FieldEntry.received_at >= dt.datetime.now() - dt.timedelta(days=60))
     else:
-        query = query.filter(FieldEntry.status.in_(("review", "pending")))
+        query = query.filter(FieldEntry.status.in_(("review", "pending", "queued")))
     rows = query.order_by(FieldEntry.received_at.desc(), FieldEntry.id.desc()).limit(500).all()
     return render_template(
         "offline/entries.html", rows=rows, show_all=show_all, describe=describe,
-        kind_labels=KIND_LABELS, status_labels=STATUS_LABELS,
+        kind_labels=KIND_LABELS, status_labels=STATUS_LABELS, entry_payload=lambda e: json.loads(e.payload),
     )
 
 
@@ -903,11 +999,19 @@ def entry_action(entry_id, action):
     entry = database.db_session.get(FieldEntry, entry_id)
     if entry is None:
         abort(404)
-    if entry.status not in ("review", "pending"):
+    if entry.status not in ("review", "pending", "queued"):
         flash(_("Эта запись уже разобрана."), "warning")
         return redirect(url_for("offline_sync.entries"))
     if entry.kind == "payment" and action in ("retry", "force") and not is_privileged():
         abort(403)
+    if entry.kind == "reading" and action == "retry" and (request.form.get("value") or "").strip():
+        # Показания вписаны на странице разбора (по фото) — вместо присланных.
+        p = json.loads(entry.payload)
+        p["value"] = request.form["value"].strip()
+        p.pop("recognized", None)
+        if request.form.get("date"):
+            p["date"] = request.form["date"]
+        entry.payload = json.dumps(p, ensure_ascii=False)
     if action in ("retry", "force"):
         apply_entry(entry, force=action == "force", confirm=entry.kind == "payment")
         if entry.status == "applied":
@@ -932,3 +1036,13 @@ def entry_action(entry_id, action):
         abort(404)
     database.db_session.commit()
     return redirect(url_for("offline_sync.entries"))
+
+
+@bp.route("/entries/<int:entry_id>/photo")
+@roles_required(RoleEnum.BOARD)
+def entry_photo(entry_id):
+    """Фото к записи показаний — правлению для разбора."""
+    entry = database.db_session.get(FieldEntry, entry_id)
+    if entry is None or not entry.photo_path:
+        abort(404)
+    return send_from_directory(current_app.config["UPLOAD_FOLDER"], entry.photo_path)

@@ -703,6 +703,9 @@ class Expense(Base):
     category: Mapped[str | None] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
     kind: Mapped[ExpenseKind] = mapped_column(Enum(ExpenseKind), default=ExpenseKind.CHARGE, server_default=ExpenseKind.CHARGE.value)
+    # Срок оплаты из счёта (сейчас — ТНС из почты, app/tns_mail.py): пока
+    # расход не оплачен, он под колокольчиком правления (app/attention.py).
+    due_date: Mapped[dt.date | None] = mapped_column(Date)
     # Позиция сметы, по которой прошёл расход (см. «Смета и факт» на
     # странице «Финансы за год», app/year_report.py). Пока не задана —
     # позиция подбирается автоматически при показе; off_budget=True —

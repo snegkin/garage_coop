@@ -30,7 +30,7 @@ from .permissions import is_board
 def counts(user) -> dict[str, int]:
     """Счётчики по видам; ключи есть всегда (0, если пользователю вид не
     положен) — контекст-процессор отдаёт их шаблонам как pending_*_count."""
-    result = {"pd": 0, "votes": 0, "proposals": 0, "applications": 0, "mail": 0, "owed": 0, "field": 0}
+    result = {"pd": 0, "votes": 0, "proposals": 0, "applications": 0, "mail": 0, "owed": 0, "field": 0, "bills": 0}
     if not user:
         return result
     session = database.db_session
@@ -80,6 +80,9 @@ def counts(user) -> dict[str, int]:
             Application.status == ApplicationStatus.SUBMITTED,
         ).count()
 
+        # счета со сроком оплаты (ТНС из почты), ещё не оплаченные
+        result["bills"] = len(unpaid_due_bills())
+
         # записи, сделанные без сети и ждущие решения (app/offline_sync.py)
         from .offline_sync import open_count
         result["field"] = open_count()
@@ -96,6 +99,16 @@ def counts(user) -> dict[str, int]:
             else:
                 result["mail"] = settings.unread_count or 0
     return result
+
+
+def unpaid_due_bills() -> list:
+    """Неоплаченные расходы со сроком оплаты, ближайший срок первым.
+    Дёшево: срок есть только у счетов из почты — единицы в месяц."""
+    from .accounting import expense_paid_amount
+    from .models import Expense
+    rows = (database.db_session.query(Expense).filter(Expense.due_date.isnot(None))
+            .order_by(Expense.due_date).all())
+    return [e for e in rows if expense_paid_amount(e) < e.amount]
 
 
 def items(user, by_key: dict[str, int] | None = None) -> list[dict]:
@@ -119,6 +132,14 @@ def items(user, by_key: dict[str, int] | None = None) -> list[dict]:
         {"key": key, "icon": icon, "label": label, "url": url, "count": c[key]}
         for key, icon, label, url in candidates if c[key]
     ]
+    if is_board() and c.get("bills"):
+        bills = unpaid_due_bills()
+        if bills:
+            first = bills[0]
+            result.append({"key": "bills", "icon": "receipt",
+                           "label": _("Оплатить до {date}", date=first.due_date.strftime("%d.%m")),
+                           "url": url_for("counterparties.detail", counterparty_id=first.counterparty_id),
+                           "count": len(bills)})
     if is_board():
         result.append({"key": "mail", "icon": "envelope", "label": _("Непрочитанные письма"),
                        "url": url_for("mailbox.inbox"), "count": c["mail"]})

@@ -4651,6 +4651,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Запись отклонена.": "Entry rejected.",
         "Запись отмечена сделанной.": "Entry marked as done.",
         "Записи без сети ждут решения": "Offline entries awaiting decision",
+        "Оплатить до {date}": "Pay by {date}",
         "Сайт недоступен — данные без сети": "Site unreachable — offline data",
         "Мои разделы в меню": "My sections in the menu",
         "Технические разделы, которые вам доступны. Снимите галочку с тех, что передали ответственному, — они пропадут из вашего меню, доступ останется.": "Technical sections available to you. Untick those you have handed over to someone else — they disappear from your menu, access remains.",

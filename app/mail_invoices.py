@@ -1,6 +1,9 @@
 """Счета из почты правления — заводятся сами, без ручного ввода.
 
-Сейчас поддержан Озон (Ozon для бизнеса): на каждый заказ приходит письмо
+Поддержаны Озон (ниже) и комплект документов ТНС энерго за месяц
+(app/tns_mail.py: расход за электроэнергию и показания общего счётчика).
+
+Озон (Ozon для бизнеса): на каждый заказ приходит письмо
 «Счет для оплаты заказа № 0161382282-0011 от 26.11.2026» от
 mailer@sender.ozon.ru с PDF «Счет-оферта на заказ.pdf» (в письме он помечен
 как Excel — формат определяем по содержимому). Из PDF (pdftotext,
@@ -40,6 +43,7 @@ from flask import current_app
 from . import audit
 from . import database
 from . import mail_client
+from . import tns_mail
 from .accounting import reallocate_counterparty_expenses
 from .mail_client import MailError
 from .models import (
@@ -401,13 +405,20 @@ def _imap_since(days: int) -> str:
     return f"{d.day:02d}-{_IMAP_MONTHS[d.month - 1]}-{d.year}"
 
 
-INVOICE, CLOSING = "invoice", "closing"
+INVOICE, CLOSING, TNS = "invoice", "closing", "tns"
+
+
+def _from_domain(sender: str | None, domain: str) -> bool:
+    sender = (sender or "").lower()
+    return sender.endswith("@" + domain) or sender.endswith("." + domain)
 
 
 def _candidate_messages(client, settings: MailboxSettings) -> list:
-    """Письма Озона за LOOKBACK_DAYS: (uid, INVOICE|CLOSING, номер заказа из темы)."""
+    """Письма Озона и ТНС за LOOKBACK_DAYS: (uid, INVOICE|CLOSING|TNS, ключ
+    из темы — номер заказа Озона или (год, месяц) комплекта ТНС)."""
     if settings.incoming_protocol == MailProtocol.IMAP:
-        uids = client.search_uids(f'FROM "{OZON_SENDER_DOMAIN}" SINCE {_imap_since(LOOKBACK_DAYS)}')
+        uids = client.search_uids(f'OR FROM "{OZON_SENDER_DOMAIN}" FROM "{tns_mail.TNS_SENDER_DOMAIN}" '
+                                  f'SINCE {_imap_since(LOOKBACK_DAYS)}')
         summaries = client.message_summaries(sorted(uids, key=int))
     else:
         summaries = client.list_messages(page=1, page_size=200).messages
@@ -415,8 +426,12 @@ def _candidate_messages(client, settings: MailboxSettings) -> list:
         summaries = [m for m in summaries if m.date is None or m.date >= since]
     result = []
     for m in summaries:
-        sender = (m.from_addr or "").lower()
-        if not (sender.endswith("@" + OZON_SENDER_DOMAIN) or sender.endswith("." + OZON_SENDER_DOMAIN)):
+        if _from_domain(m.from_addr, tns_mail.TNS_SENDER_DOMAIN):
+            period = tns_mail.subject_period(m.subject)
+            if period is not None:
+                result.append((m.uid, TNS, period))
+            continue
+        if not _from_domain(m.from_addr, OZON_SENDER_DOMAIN):
             continue
         for kind, regex in ((INVOICE, OZON_SUBJECT_RE), (CLOSING, OZON_CLOSING_SUBJECT_RE)):
             match = regex.search(m.subject or "")
@@ -424,19 +439,34 @@ def _candidate_messages(client, settings: MailboxSettings) -> list:
                 result.append((m.uid, kind, match.group(1)))
                 break
     # Счета раньше УПД: УПД должен найти расход, заведённый по счёту.
-    result.sort(key=lambda item: item[1] != INVOICE)
+    # Комплекты ТНС — по месяцам: показания идут по порядку.
+    result.sort(key=lambda item: (item[1] != INVOICE, item[2] if item[1] == TNS else ()))
     return result
 
 
 def _parse_message(client, uid, kind):
     """(документ, PDF) из первого читаемого PDF письма; (None, None) — нет."""
-    parser = parse_ozon_invoice if kind == INVOICE else parse_ozon_closing
+    parser = {INVOICE: parse_ozon_invoice, CLOSING: parse_ozon_closing, TNS: tns_mail.parse_tns_bill}[kind]
     for data in pdf_attachments(client.get_raw(uid)):
         text = pdf_text(data)
         parsed = parser(text) if text else None
         if parsed is not None:
             return parsed, data
     return None, None
+
+
+def _import_tns_message(client, uid, period) -> str | None:
+    """Комплект ТНС за (год, месяц); None — уже разобран."""
+    from .accounting import get_electricity_settings
+    year, month = period
+    if tns_mail.has_period_document(get_electricity_settings().supplier, year, month):
+        return None
+    bill, pdf = _parse_message(client, uid, TNS)
+    if bill is None:
+        return f"ТНС за {month}.{year}: не удалось прочитать счёт в PDF"
+    result = tns_mail.import_tns_bill(bill, pdf, _save_pdf)
+    database.db_session.commit()
+    return result
 
 
 def import_mail_invoices() -> str:
@@ -450,6 +480,11 @@ def import_mail_invoices() -> str:
     try:
         with mail_client.get_incoming_client(settings) as client:
             for uid, kind, number in _candidate_messages(client, settings):
+                if kind == TNS:
+                    result = _import_tns_message(client, uid, number)
+                    if result:
+                        log.append(result)
+                    continue
                 if counterparty is not None and (
                         _existing_document(counterparty, number) is not None if kind == INVOICE
                         else _has_closing(counterparty, number)):

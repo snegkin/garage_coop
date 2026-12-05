@@ -3700,6 +3700,20 @@ class MailboxSettings(Base):
     last_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
 
 
+class MailImportRule(Base):
+    """Правка админом правила разбора писем со счетами (app/mail_rules.py):
+    по одной записи на вид письма (source: ozon_invoice, ozon_closing, tns).
+    Записи нет — действует встроенное правило. Пустое поле — тоже
+    встроенное значение (для counterparty_inn у ТНС — любой ИНН из счёта)."""
+    __tablename__ = "mail_import_rule"
+
+    source: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    sender_domain: Mapped[str | None] = mapped_column(String(255))
+    subject_contains: Mapped[str | None] = mapped_column(String(255))
+    counterparty_inn: Mapped[str | None] = mapped_column(String(12))
+
+
 class MailboxPop3MessageState(Base):
     """Эмуляция «прочитано»/«важное» для POP3 — сам протокол не хранит
     флаги на сервере вовсе (в отличие от IMAP \\Seen/\\Flagged, см.

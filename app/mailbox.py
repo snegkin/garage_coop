@@ -976,3 +976,78 @@ def test_connection():
     else:
         flash(_("Подключение к почте работает (входящие и исходящие)."), "success")
     return redirect(url_for("mailbox.inbox"))
+
+
+# --- Правила разбора писем со счетами (app/mail_rules.py) ------------------
+
+def _rule_card_context(source: str) -> dict:
+    from .models import MailImportRule
+    from . import mail_rules
+    return {
+        "rule": mail_rules.rules()[source],
+        "default": mail_rules.DEFAULTS[source],
+        "row": database.db_session.get(MailImportRule, source),
+    }
+
+
+@bp.route("/import-rules")
+@grant_required("mail_login")
+def import_rules():
+    from . import mail_rules
+    cards = [_rule_card_context(source) for source in mail_rules.DEFAULTS]
+    return render_template("mailbox/import_rules.html", cards=cards)
+
+
+@bp.route("/import-rules/<source>", methods=["POST"])
+@grant_required("mail_login")
+def save_import_rule(source):
+    """Карточка одного правила — AJAX, подменяется только она (как
+    notification_groups.save). Пустое поле — встроенное значение."""
+    from .models import MailImportRule
+    from . import mail_rules
+    ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    if source not in mail_rules.DEFAULTS:
+        if ajax:
+            return jsonify(ok=False, error=_("Нет такого правила.")), 404
+        abort(404)
+    f = request.form
+    domain = mail_rules.clean_domain(f.get("sender_domain"))
+    subject = " ".join((f.get("subject_contains") or "").split())
+    inn = re.sub(r"\D", "", f.get("counterparty_inn") or "")
+    error = None
+    if domain and not mail_rules.valid_domain(domain):
+        error = _("Домен отправителя — вида ozon.ru или sender.ozon.ru.")
+    elif inn and len(inn) not in (10, 12):
+        error = _("ИНН — 10 или 12 цифр.")
+    if error:
+        if ajax:
+            return jsonify(ok=False, error=error), 400
+        flash(error, "danger")
+        return redirect(url_for("mailbox.import_rules"))
+
+    row = database.db_session.get(MailImportRule, source)
+    before = mail_rules.rules()[source]
+    if row is None:
+        row = MailImportRule(source=source)
+        database.db_session.add(row)
+    row.enabled = bool(f.get("enabled"))
+    row.sender_domain = domain or None
+    row.subject_contains = subject[:255] or None
+    row.counterparty_inn = inn or None
+    database.db_session.flush()
+    after = mail_rules.rules()[source]
+    changes = []
+    if before.enabled != after.enabled:
+        changes.append("включено" if after.enabled else "выключено")
+    for attr, label in (("sender_domain", "домен"), ("subject_contains", "тема"), ("counterparty_inn", "ИНН")):
+        old, new = getattr(before, attr), getattr(after, attr)
+        if old != new:
+            changes.append(f"{label}: {old or 'любой'} → {new or 'любой'}")
+    if changes:
+        audit.record("mailbox.import_rule", f"Разбор писем «{after.label}»: " + "; ".join(changes))
+    database.db_session.commit()
+    if ajax:
+        html = render_template("mailbox/_import_rule_card.html", saved=True, **_rule_card_context(source))
+        return jsonify(ok=True, html=html)
+    flash(_("Правило сохранено."), "success")
+    return redirect(url_for("mailbox.import_rules"))

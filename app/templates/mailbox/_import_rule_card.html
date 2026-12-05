@@ -1,0 +1,40 @@
+{# Карточка одного правила разбора писем — и в полной странице, и в
+   AJAX-ответе сохранения (mailbox.save_import_rule), который подменяет только её. #}
+<div class="col-lg-6" id="rule-{{ rule.source }}">
+  <div class="card h-100">
+    <div class="card-body">
+      <h5 class="card-title d-flex align-items-center gap-2">
+        {{ _(rule.label) }}
+        {% if not rule.enabled %}<span class="badge text-bg-secondary">{{ _("выключено") }}</span>{% endif %}
+      </h5>
+      <p class="text-body-secondary small">{{ _(rule.hint) }}</p>
+      <form method="post" action="{{ url_for('mailbox.save_import_rule', source=rule.source) }}" class="js-import-rule-form" data-no-ajax>
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" type="checkbox" role="switch" name="enabled" value="1" id="enabled-{{ rule.source }}" {{ 'checked' if rule.enabled }}>
+          <label class="form-check-label" for="enabled-{{ rule.source }}">{{ _("Разбирать такие письма") }}</label>
+        </div>
+        <div class="mb-2">
+          <label class="form-label mb-1" for="domain-{{ rule.source }}">{{ _("Домен отправителя") }}</label>
+          <input class="form-control form-control-sm" id="domain-{{ rule.source }}" name="sender_domain"
+                 value="{{ row.sender_domain if row and row.sender_domain else '' }}" placeholder="{{ default.sender_domain }}">
+        </div>
+        <div class="mb-2">
+          <label class="form-label mb-1" for="subject-{{ rule.source }}">{{ _("Тема письма содержит") }}</label>
+          <input class="form-control form-control-sm" id="subject-{{ rule.source }}" name="subject_contains"
+                 value="{{ row.subject_contains if row and row.subject_contains else '' }}" placeholder="{{ default.subject_contains }}">
+        </div>
+        <div class="mb-2">
+          <label class="form-label mb-1" for="inn-{{ rule.source }}">{{ _("ИНН продавца") }}</label>
+          <input class="form-control form-control-sm" id="inn-{{ rule.source }}" name="counterparty_inn" inputmode="numeric"
+                 value="{{ row.counterparty_inn if row and row.counterparty_inn else '' }}"
+                 placeholder="{{ default.counterparty_inn or _('любой из счёта') }}">
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <button class="btn btn-primary btn-sm">{{ _("Сохранить") }}</button>
+          {% if saved %}<span class="text-success small">{{ _("Сохранено") }}</span>{% endif %}
+          <span class="text-warning-emphasis small d-none js-unsaved">{{ _("Есть несохранённые изменения") }}</span>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

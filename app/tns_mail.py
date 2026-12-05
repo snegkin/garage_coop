@@ -36,14 +36,15 @@ from .models import (
     Counterparty, Document, DocumentType, ElectricityTariffKind, Expense, ExpenseKind, MasterMeterReading,
 )
 
-TNS_SENDER_DOMAIN = "tns-e.ru"
 _MONTHS = ("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь",
            "ноябрь", "декабрь")
 _MONTH_RE = "|".join(_MONTHS)
 _MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
                "ноября", "декабря")
 _MONTH_GEN_RE = "|".join(_MONTHS_GEN)
-TNS_SUBJECT_RE = re.compile(rf"Комплект документов.*ТНС.*?\bза\s+({_MONTH_RE})\s+(\d{{4}})", re.IGNORECASE)
+# Домен отправителя и слова темы — в правилах (app/mail_rules.py); месяц
+# комплекта — «за октябрь 2026» в теме.
+_SUBJECT_PERIOD_RE = re.compile(rf"\bза\s+({_MONTH_RE})\s+(\d{{4}})", re.IGNORECASE)
 _NUM = r"\d[\d\s ]*(?:,\d+)?"
 
 
@@ -56,8 +57,8 @@ def _month_end(year: int, month: int) -> dt.date:
 
 
 def subject_period(subject: str) -> tuple[int, int] | None:
-    """(год, месяц) из темы письма; None — не комплект ТНС."""
-    match = TNS_SUBJECT_RE.search(subject or "")
+    """(год, месяц) из темы письма; None — месяца в теме нет."""
+    match = _SUBJECT_PERIOD_RE.search(subject or "")
     if not match:
         return None
     return int(match.group(2)), _MONTHS.index(match.group(1).lower()) + 1

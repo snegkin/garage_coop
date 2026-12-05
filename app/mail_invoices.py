@@ -43,6 +43,7 @@ from flask import current_app
 from . import audit
 from . import database
 from . import mail_client
+from . import mail_rules
 from . import tns_mail
 from .accounting import reallocate_counterparty_expenses
 from .mail_client import MailError
@@ -50,10 +51,9 @@ from .models import (
     Cooperative, Counterparty, Document, DocumentType, Expense, ExpenseKind, MailboxSettings, MailProtocol,
 )
 
-OZON_INN = "7704217370"
-OZON_SENDER_DOMAIN = "ozon.ru"
-OZON_SUBJECT_RE = re.compile(r"Сч[её]т для оплаты заказа\s*№?\s*(\d{10}-\d{4})", re.IGNORECASE)
-OZON_CLOSING_SUBJECT_RE = re.compile(r"Сопроводительные документы по заказу\s*№?\s*(\d{10}-\d{4})", re.IGNORECASE)
+# Встроенный ИНН Озона; действующий — в правилах (app/mail_rules.py),
+# админ может его поменять.
+OZON_INN = mail_rules.OZON_INN
 ORDER_RE = re.compile(r"(?<![\d-])(\d{10}-\d{4})(?![\d-])")
 # Письма за последние дни — старее уже разобраны прошлыми прогонами (и
 # первый прогон после выкатки подберёт счета за этот срок).
@@ -232,10 +232,15 @@ def pdf_attachments(raw: bytes) -> list[bytes]:
     return found
 
 
-def _ozon_counterparty() -> Counterparty:
-    cp = database.db_session.query(Counterparty).filter(Counterparty.inn == OZON_INN).first()
+def _ozon_inn(source: str = mail_rules.OZON_INVOICE) -> str:
+    return mail_rules.rules()[source].counterparty_inn or OZON_INN
+
+
+def _ozon_counterparty(inn: str | None = None) -> Counterparty:
+    inn = inn or _ozon_inn()
+    cp = database.db_session.query(Counterparty).filter(Counterparty.inn == inn).first()
     if cp is None:
-        cp = Counterparty(name='ООО "ИНТЕРНЕТ РЕШЕНИЯ" (Ozon)', inn=OZON_INN, category="маркет", prepaid=True)
+        cp = Counterparty(name='ООО "ИНТЕРНЕТ РЕШЕНИЯ" (Ozon)', inn=inn, category="маркет", prepaid=True)
         database.db_session.add(cp)
         database.db_session.flush()
         audit.record("counterparty.create", f"Добавлен контрагент: {cp.name} (по счёту из почты)",
@@ -354,7 +359,7 @@ def _has_closing(counterparty: Counterparty, order: str) -> bool:
 def import_ozon_closing(upd: ClosingDocument, pdf: bytes) -> str | None:
     """Прикладывает УПД к расходу заказа; без счёта — заводит расход по УПД.
     Возвращает строку для лога; None — уже был. Без commit."""
-    counterparty = _ozon_counterparty()
+    counterparty = _ozon_counterparty(_ozon_inn(mail_rules.OZON_CLOSING))
     if _has_closing(counterparty, upd.order):
         return None
     coop = database.db_session.query(Cooperative).first()
@@ -408,17 +413,36 @@ def _imap_since(days: int) -> str:
 INVOICE, CLOSING, TNS = "invoice", "closing", "tns"
 
 
-def _from_domain(sender: str | None, domain: str) -> bool:
-    sender = (sender or "").lower()
-    return sender.endswith("@" + domain) or sender.endswith("." + domain)
+_KIND_BY_SOURCE = {mail_rules.OZON_INVOICE: INVOICE, mail_rules.OZON_CLOSING: CLOSING, mail_rules.TNS: TNS}
+
+
+def _imap_from(domains: list[str]) -> str:
+    """FROM по любому из доменов: OR FROM a OR FROM b FROM c."""
+    keys = [f'FROM "{d}"' for d in domains]
+    criterion = keys[-1]
+    for key in reversed(keys[:-1]):
+        criterion = f"OR {key} {criterion}"
+    return criterion
+
+
+def _subject_key(kind: str, subject: str | None):
+    """Номер заказа Озона или (год, месяц) комплекта ТНС из темы."""
+    if kind == TNS:
+        return tns_mail.subject_period(subject)
+    match = ORDER_RE.search(subject or "")
+    return match.group(1) if match else None
 
 
 def _candidate_messages(client, settings: MailboxSettings) -> list:
-    """Письма Озона и ТНС за LOOKBACK_DAYS: (uid, INVOICE|CLOSING|TNS, ключ
-    из темы — номер заказа Озона или (год, месяц) комплекта ТНС)."""
+    """Письма Озона и ТНС за LOOKBACK_DAYS по правилам (app/mail_rules.py):
+    (uid, INVOICE|CLOSING|TNS, ключ из темы — номер заказа Озона или
+    (год, месяц) комплекта ТНС)."""
+    active = [rule for rule in mail_rules.rules().values() if rule.enabled]
+    if not active:
+        return []
     if settings.incoming_protocol == MailProtocol.IMAP:
-        uids = client.search_uids(f'OR FROM "{OZON_SENDER_DOMAIN}" FROM "{tns_mail.TNS_SENDER_DOMAIN}" '
-                                  f'SINCE {_imap_since(LOOKBACK_DAYS)}')
+        domains = sorted({rule.sender_domain for rule in active})
+        uids = client.search_uids(f"{_imap_from(domains)} SINCE {_imap_since(LOOKBACK_DAYS)}")
         summaries = client.message_summaries(sorted(uids, key=int))
     else:
         summaries = client.list_messages(page=1, page_size=200).messages
@@ -426,17 +450,13 @@ def _candidate_messages(client, settings: MailboxSettings) -> list:
         summaries = [m for m in summaries if m.date is None or m.date >= since]
     result = []
     for m in summaries:
-        if _from_domain(m.from_addr, tns_mail.TNS_SENDER_DOMAIN):
-            period = tns_mail.subject_period(m.subject)
-            if period is not None:
-                result.append((m.uid, TNS, period))
-            continue
-        if not _from_domain(m.from_addr, OZON_SENDER_DOMAIN):
-            continue
-        for kind, regex in ((INVOICE, OZON_SUBJECT_RE), (CLOSING, OZON_CLOSING_SUBJECT_RE)):
-            match = regex.search(m.subject or "")
-            if match:
-                result.append((m.uid, kind, match.group(1)))
+        for rule in active:
+            if not mail_rules.matches(rule, m.from_addr, m.subject):
+                continue
+            kind = _KIND_BY_SOURCE[rule.source]
+            key = _subject_key(kind, m.subject)
+            if key is not None:
+                result.append((m.uid, kind, key))
                 break
     # Счета раньше УПД: УПД должен найти расход, заведённый по счёту.
     # Комплекты ТНС — по месяцам: показания идут по порядку.
@@ -464,6 +484,9 @@ def _import_tns_message(client, uid, period) -> str | None:
     bill, pdf = _parse_message(client, uid, TNS)
     if bill is None:
         return f"ТНС за {month}.{year}: не удалось прочитать счёт в PDF"
+    inn = mail_rules.rules()[mail_rules.TNS].counterparty_inn
+    if inn and bill.seller_inn != inn:
+        return f"ТНС за {month}.{year}: ИНН продавца {bill.seller_inn}, в правиле {inn} — пропущен"
     result = tns_mail.import_tns_bill(bill, pdf, _save_pdf)
     database.db_session.commit()
     return result
@@ -475,7 +498,8 @@ def import_mail_invoices() -> str:
     settings = database.db_session.query(MailboxSettings).first()
     if settings is None or not (settings.incoming_host and settings.username and settings.password_encrypted):
         return "Счета из почты: почта не настроена."
-    counterparty = database.db_session.query(Counterparty).filter(Counterparty.inn == OZON_INN).first()
+    ozon_inn = {INVOICE: _ozon_inn(mail_rules.OZON_INVOICE), CLOSING: _ozon_inn(mail_rules.OZON_CLOSING)}
+    counterparty = database.db_session.query(Counterparty).filter(Counterparty.inn == ozon_inn[INVOICE]).first()
     log = []
     try:
         with mail_client.get_incoming_client(settings) as client:
@@ -494,7 +518,7 @@ def import_mail_invoices() -> str:
                 if parsed is None:
                     log.append(f"{label} Ozon {number}: не удалось прочитать PDF")
                     continue
-                if parsed.seller_inn and parsed.seller_inn != OZON_INN:
+                if parsed.seller_inn and parsed.seller_inn != ozon_inn[kind]:
                     log.append(f"{label} Ozon {number}: ИНН продавца {parsed.seller_inn}, пропущен")
                     continue
                 result = import_ozon_invoice(parsed, pdf) if kind == INVOICE else import_ozon_closing(parsed, pdf)

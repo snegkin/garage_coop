@@ -16,6 +16,7 @@
     </form>
     {% endif %}
     <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#mailSettingsModal">{{ _("Настройки почты") }}</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('mailbox.import_rules') }}">{{ _("Разбор писем") }}</a>
     {% endif %}
   </div>
 </div>

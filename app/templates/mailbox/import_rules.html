@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Разбор писем со счетами") }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <h3 class="mb-0">{{ _("Разбор писем со счетами") }}</h3>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('system_logs.index', section='mailbox') }}">{{ _("Журнал разбора") }}</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('mailbox.inbox') }}">{{ _("К почте") }}</a>
+  </div>
+</div>
+<p class="text-muted">{{ _("Письма из почты правления, по которым счета, расходы и показания заводятся сами — каждые 5 минут, за последние 30 дней. Пустое поле — встроенное значение (показано серым). Номер заказа Озона и месяц комплекта ТНС («за октябрь 2026») должны остаться в теме письма. Если поменяется вид самого PDF, здесь это не исправить — в журнале появится «не удалось прочитать PDF», документы тогда вносятся вручную.") }}</p>
+
+<div class="row g-3">
+  {% for card in cards %}
+  {% with rule=card.rule, default=card.default, row=card.row %}
+  {% include "mailbox/_import_rule_card.html" %}
+  {% endwith %}
+  {% endfor %}
+</div>
+<script>
+// Каждая карточка сохраняется сама, AJAX-ом, и подменяется только она —
+// несохранённые правки в других карточках остаются.
+(function () {
+  if (window.importRulesBound) return;
+  window.importRulesBound = true;
+
+  function markDirty(form) {
+    var note = form.querySelector(".js-unsaved");
+    if (note) note.classList.remove("d-none");
+    var button = form.querySelector("button");
+    if (button) button.classList.replace("btn-primary", "btn-warning");
+  }
+
+  ["input", "change"].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      var form = e.target.closest && e.target.closest(".js-import-rule-form");
+      if (form) markDirty(form);
+    });
+  });
+
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form.classList || !form.classList.contains("js-import-rule-form")) return;
+    e.preventDefault();
+    var card = form.closest("[id^='rule-']");
+    var button = form.querySelector("button");
+    if (button) button.disabled = true;
+    fetch(form.action, {method: "POST", body: new FormData(form), headers: {"X-Requested-With": "XMLHttpRequest"}})
+      .then(function (resp) { return resp.json().then(function (data) { return {ok: resp.ok, data: data}; }); })
+      .then(function (res) {
+        if (!res.ok || !res.data.html) throw new Error(res.data.error || "save failed");
+        var tmp = document.createElement("div");
+        tmp.innerHTML = res.data.html.trim();
+        var fresh = tmp.firstElementChild;
+        card.replaceWith(fresh);
+        injectCsrfTokens(fresh);
+      })
+      .catch(function (err) {
+        if (button) button.disabled = false;
+        alert(err.message || "Не удалось сохранить");
+      });
+  });
+})();
+</script>
+{% endblock %}

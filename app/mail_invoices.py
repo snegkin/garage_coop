@@ -12,7 +12,15 @@ poppler-utils) берутся номер и дата заказа, плател�
 заказа в описании), счёт только прикладывается к нему.
 
 Оплата закрывается позже, при загрузке выписки — по номеру заказа в
-назначении платежа (accounting.settle_statement_line).
+назначении платежа (accounting.settle_statement_line). Если часть заказа
+оплачена с баланса Озона, по выписке приходит остаток — он тоже идёт на
+этот заказ, а недостающее покрывает аванс (переплата прошлых заказов).
+
+Когда заказ получен, Озон присылает «Сопроводительные документы по заказу
+№ …» с УПД (PDF, тоже помечен как Excel). УПД прикладывается документом
+«УПД» к расходу этого заказа; если счёта не было — расход заводится по УПД.
+Заказ, который не забрали, УПД не получает, а деньги остаются на балансе
+Озона: такой расход удаляют в карточке контрагента — оплата станет авансом.
 
 Запуск — из cron вместе с опросом почты (scripts/poll_mailbox.py).
 Письма читаются через BODY.PEEK — прочитанными не помечаются.
@@ -41,6 +49,7 @@ from .models import (
 OZON_INN = "7704217370"
 OZON_SENDER_DOMAIN = "ozon.ru"
 OZON_SUBJECT_RE = re.compile(r"Сч[её]т для оплаты заказа\s*№?\s*(\d{10}-\d{4})", re.IGNORECASE)
+OZON_CLOSING_SUBJECT_RE = re.compile(r"Сопроводительные документы по заказу\s*№?\s*(\d{10}-\d{4})", re.IGNORECASE)
 ORDER_RE = re.compile(r"(?<![\d-])(\d{10}-\d{4})(?![\d-])")
 # Письма за последние дни — старее уже разобраны прошлыми прогонами (и
 # первый прогон после выкатки подберёт счета за этот срок).
@@ -138,6 +147,70 @@ def parse_ozon_invoice(text: str) -> MailInvoice | None:
         seller_inn=seller.group(1) if seller else None,
         payer_inn=payer.group(1) if payer else None,
         items=items,
+    )
+
+
+@dataclass
+class ClosingDocument:
+    """УПД Озона (счёт-фактура и передаточный документ) по заказу."""
+    number: str
+    date: dt.date
+    order: str
+    amount: Decimal
+    seller_inn: str | None = None
+    buyer_inn: str | None = None
+    items_text: str = ""
+
+    def as_invoice(self) -> MailInvoice:
+        """Для сопоставления с расходом и подбора статьи — как счёт."""
+        items = [InvoiceItem(self.items_text, Decimal(1), self.amount)] if self.items_text else []
+        return MailInvoice(number=self.order, date=self.date, amount=self.amount,
+                           seller_inn=self.seller_inn, payer_inn=self.buyer_inn, items=items)
+
+
+def _upd_items_text(lines: list[str]) -> str:
+    """Названия товаров УПД: колонка «1а» между колонками «1» (№ п/п) и
+    «1б». Названия в PDF переносятся на строки выше и ниже строки с
+    цифрами — берём весь текст этой колонки до «Всего к оплате»."""
+    head = next((i for i, line in enumerate(lines) if re.match(r"\s*A\s+1\s+1а\s+1б\s", line)), None)
+    if head is None:
+        return ""
+    header = lines[head]
+    left = re.search(r"A\s+1(?=\s)", header).end()
+    right = header.index("1б")
+    parts = []
+    for line in lines[head + 1:]:
+        if "Всего к оплате" in line:
+            break
+        for match in re.finditer(r"\S+(?: \S+)*", line):
+            if left < match.start() < right:
+                text = match.group(0)
+                if not re.fullmatch(r"[\d\s,.—-]*", text):
+                    parts.append(text)
+    return re.sub(r"\s*/$", "", " ".join(parts)).strip()
+
+
+def parse_ozon_closing(text: str) -> ClosingDocument | None:
+    """УПД Озона из текста PDF; None — не он или без заказа/суммы."""
+    header = re.search(r"Сч[её]т-фактура\s*№\s*(\S+)\s+от\s+(\d{2})\.(\d{2})\.(\d{4})", text, re.IGNORECASE)
+    order = (re.search(r"Сч[её]т-Оферта\s*№\s*(\d{10}-\d{4})", text, re.IGNORECASE)
+             or re.search(r"номер заказа:\s*(\d{10}-\d{4})", text, re.IGNORECASE))
+    # «Всего к оплате  459,84  101,16  561,00»: без НДС, НДС, с НДС —
+    # последняя колонка (колонки разделены двумя и более пробелами).
+    total_line = next((line for line in text.splitlines() if "Всего к оплате" in line), "")
+    total = re.split(r"\s{2,}", total_line.strip())[-1] if total_line else ""
+    if not header or not order or not re.fullmatch(_MONEY, total):
+        return None
+    seller = re.search(r"ИНН/КПП продавца\s+(\d{10,12})", text)
+    buyer = re.search(r"ИНН/КПП покупателя\s+(\d{10,12})", text)
+    return ClosingDocument(
+        number=header.group(1),
+        date=dt.date(int(header.group(4)), int(header.group(3)), int(header.group(2))),
+        order=order.group(1),
+        amount=_money(total),
+        seller_inn=seller.group(1) if seller else None,
+        buyer_inn=buyer.group(1) if buyer else None,
+        items_text=_upd_items_text(text.splitlines()),
     )
 
 
@@ -247,13 +320,92 @@ def import_ozon_invoice(invoice: MailInvoice, pdf: bytes) -> str | None:
     return f"Счёт Ozon {invoice.number} приложен к уже заведённому расходу #{expense.id}"
 
 
+def _order_expense(counterparty: Counterparty, order: str) -> Expense | None:
+    """Расход заказа: к нему приложен счёт-оферта с этим номером или номер
+    заказа — в описании."""
+    invoice_doc = _existing_document(counterparty, order)
+    if invoice_doc is not None and invoice_doc.expense is not None:
+        return invoice_doc.expense
+    return next((e for e in counterparty.expenses if ORDER_RE.search(e.description or "")
+                 and order in ORDER_RE.findall(e.description or "")), None)
+
+
+def _has_utd(expense: Expense | None) -> bool:
+    return expense is not None and any(d.doc_type == DocumentType.UTD for d in expense.documents)
+
+
+def _has_closing(counterparty: Counterparty, order: str) -> bool:
+    """УПД по заказу уже есть: приложен из письма (номер заказа в названии
+    документа) или вручную к расходу заказа."""
+    found = (database.db_session.query(Document.id)
+             .filter(Document.counterparty_id == counterparty.id, Document.doc_type == DocumentType.UTD,
+                     Document.title.contains(order))
+             .first())
+    if found is not None:
+        return True
+    expense = _order_expense(counterparty, order)
+    return _has_utd(expense) and (expense.kind == ExpenseKind.CHARGE or not counterparty.prepaid)
+
+
+def import_ozon_closing(upd: ClosingDocument, pdf: bytes) -> str | None:
+    """Прикладывает УПД к расходу заказа; без счёта — заводит расход по УПД.
+    Возвращает строку для лога; None — уже был. Без commit."""
+    counterparty = _ozon_counterparty()
+    if _has_closing(counterparty, upd.order):
+        return None
+    coop = database.db_session.query(Cooperative).first()
+    if coop is not None and coop.inn and upd.buyer_inn and upd.buyer_inn != coop.inn:
+        return f"УПД Ozon по заказу {upd.order}: покупатель ИНН {upd.buyer_inn} — не наш, пропущен"
+
+    as_invoice = upd.as_invoice()
+    # Расход по УПД — начисление (CHARGE). У предоплатного контрагента
+    # счёт (INVOICE) — это оплата, а начисление гасится авансом и
+    # заводится отдельно, если его ещё нет.
+    expense = _order_expense(counterparty, upd.order)
+    if expense is not None and expense.kind != ExpenseKind.CHARGE:
+        expense = None
+    if expense is None:
+        expense = next((e for e in counterparty.expenses
+                        if e.kind == ExpenseKind.CHARGE and _same_order(e, as_invoice)), None)
+    if _has_utd(expense):
+        return None  # УПД к этому заказу уже приложен вручную
+    created = expense is None
+    if created:
+        expense = Expense(
+            counterparty_id=counterparty.id, date=upd.date, amount=upd.amount, category=_category(as_invoice),
+            description=as_invoice.description()[:500], kind=ExpenseKind.CHARGE,
+        )
+        database.db_session.add(expense)
+        database.db_session.flush()
+    database.db_session.add(Document(
+        doc_type=DocumentType.UTD, number=upd.number, date=upd.date,
+        title=f"УПД № {upd.number} по заказу {upd.order}", file_path=_save_pdf(pdf),
+        file_name=f"ozon-upd-{upd.order}.pdf", counterparty_id=counterparty.id, expense_id=expense.id,
+        is_internal=True,
+    ))
+    database.db_session.flush()
+    if created:
+        reallocate_counterparty_expenses(counterparty)
+        audit.record(
+            "expense.create", entity_type="counterparty", entity_id=counterparty.id,
+            summary=f"Заказ Ozon № {upd.order} {audit.format_amount(upd.amount)} по УПД № {upd.number} от "
+                    f"{audit.format_date(upd.date)} — заведён из письма",
+        )
+        return f"УПД Ozon {upd.number} по заказу {upd.order}: заведён расход на {upd.amount} ₽"
+    note = "" if expense.amount == upd.amount else f" (в УПД {upd.amount} ₽, в расходе {expense.amount} ₽)"
+    return f"УПД Ozon {upd.number} приложен к заказу {upd.order}{note}"
+
+
 def _imap_since(days: int) -> str:
     d = dt.date.today() - dt.timedelta(days=days)
     return f"{d.day:02d}-{_IMAP_MONTHS[d.month - 1]}-{d.year}"
 
 
+INVOICE, CLOSING = "invoice", "closing"
+
+
 def _candidate_messages(client, settings: MailboxSettings) -> list:
-    """Письма Озона со счётом за LOOKBACK_DAYS: (uid, номер заказа из темы)."""
+    """Письма Озона за LOOKBACK_DAYS: (uid, INVOICE|CLOSING, номер заказа из темы)."""
     if settings.incoming_protocol == MailProtocol.IMAP:
         uids = client.search_uids(f'FROM "{OZON_SENDER_DOMAIN}" SINCE {_imap_since(LOOKBACK_DAYS)}')
         summaries = client.message_summaries(sorted(uids, key=int))
@@ -264,10 +416,27 @@ def _candidate_messages(client, settings: MailboxSettings) -> list:
     result = []
     for m in summaries:
         sender = (m.from_addr or "").lower()
-        match = OZON_SUBJECT_RE.search(m.subject or "")
-        if match and (sender.endswith("@" + OZON_SENDER_DOMAIN) or sender.endswith("." + OZON_SENDER_DOMAIN)):
-            result.append((m.uid, match.group(1)))
+        if not (sender.endswith("@" + OZON_SENDER_DOMAIN) or sender.endswith("." + OZON_SENDER_DOMAIN)):
+            continue
+        for kind, regex in ((INVOICE, OZON_SUBJECT_RE), (CLOSING, OZON_CLOSING_SUBJECT_RE)):
+            match = regex.search(m.subject or "")
+            if match:
+                result.append((m.uid, kind, match.group(1)))
+                break
+    # Счета раньше УПД: УПД должен найти расход, заведённый по счёту.
+    result.sort(key=lambda item: item[1] != INVOICE)
     return result
+
+
+def _parse_message(client, uid, kind):
+    """(документ, PDF) из первого читаемого PDF письма; (None, None) — нет."""
+    parser = parse_ozon_invoice if kind == INVOICE else parse_ozon_closing
+    for data in pdf_attachments(client.get_raw(uid)):
+        text = pdf_text(data)
+        parsed = parser(text) if text else None
+        if parsed is not None:
+            return parsed, data
+    return None, None
 
 
 def import_mail_invoices() -> str:
@@ -280,24 +449,20 @@ def import_mail_invoices() -> str:
     log = []
     try:
         with mail_client.get_incoming_client(settings) as client:
-            for uid, number in _candidate_messages(client, settings):
-                if counterparty is not None and _existing_document(counterparty, number) is not None:
+            for uid, kind, number in _candidate_messages(client, settings):
+                if counterparty is not None and (
+                        _existing_document(counterparty, number) is not None if kind == INVOICE
+                        else _has_closing(counterparty, number)):
                     continue
-                pdfs = pdf_attachments(client.get_raw(uid))
-                invoice = pdf = None
-                for data in pdfs:
-                    text = pdf_text(data)
-                    invoice = parse_ozon_invoice(text) if text else None
-                    if invoice is not None:
-                        pdf = data
-                        break
-                if invoice is None:
-                    log.append(f"Счёт Ozon {number}: не удалось прочитать PDF")
+                label = "Счёт" if kind == INVOICE else "УПД"
+                parsed, pdf = _parse_message(client, uid, kind)
+                if parsed is None:
+                    log.append(f"{label} Ozon {number}: не удалось прочитать PDF")
                     continue
-                if invoice.seller_inn and invoice.seller_inn != OZON_INN:
-                    log.append(f"Счёт Ozon {number}: ИНН продавца {invoice.seller_inn}, пропущен")
+                if parsed.seller_inn and parsed.seller_inn != OZON_INN:
+                    log.append(f"{label} Ozon {number}: ИНН продавца {parsed.seller_inn}, пропущен")
                     continue
-                result = import_ozon_invoice(invoice, pdf)
+                result = import_ozon_invoice(parsed, pdf) if kind == INVOICE else import_ozon_closing(parsed, pdf)
                 database.db_session.commit()
                 counterparty = counterparty or _ozon_counterparty()
                 if result:

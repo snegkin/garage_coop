@@ -681,7 +681,8 @@ def settles_existing(line: BankStatementLine, counterparty: Counterparty) -> boo
         return _owes_exactly(line, counterparty)
     purpose = line.payment_purpose or ""
     for expense, left in unpaid:
-        if left == line.amount and any(ref_in_text(ref, purpose) for ref in expense_refs(expense)):
+        # Меньше остатка — часть заказа оплачена с баланса у продавца (Озон).
+        if 0 < line.amount <= left and any(ref_in_text(ref, purpose) for ref in expense_refs(expense)):
             return True
     if sum(1 for _e, left in unpaid if left == line.amount) == 1:
         return True

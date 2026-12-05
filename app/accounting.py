@@ -552,7 +552,9 @@ def reallocate_counterparty_expenses(counterparty: Counterparty) -> None:
     # Сначала — платёж, в назначении которого номер счёта/заказа расхода
     # (Озон: «Оплата по заказу 0161382282-0013»), гасит именно этот расход,
     # а не самый старый неоплаченный: иначе оплата нового заказа числилась
-    # бы за прошлым, а новый висел бы «не оплачен».
+    # бы за прошлым, а новый висел бы «не оплачен». Платёж меньше расхода
+    # (часть заказа Озон списал со своего баланса) идёт на этот расход
+    # целиком, остаток расхода гасит аванс в FIFO ниже.
     for payment in originals:
         text = " ".join(filter(None, [
             payment.comment, payment.bank_statement_line.payment_purpose if payment.bank_statement_line else None,
@@ -560,9 +562,9 @@ def reallocate_counterparty_expenses(counterparty: Counterparty) -> None:
         if not text:
             continue
         for expense in expenses:
-            if (expense_left[expense.id] == expense.amount and 0 < expense.amount <= payment_left[payment.id]
-                    and any(ref_in_text(ref, text) for ref in expense_refs(expense))):
-                _allocate(expense, payment, expense.amount)
+            amount = min(expense_left[expense.id], payment_left[payment.id])
+            if amount > 0 and any(ref_in_text(ref, text) for ref in expense_refs(expense)):
+                _allocate(expense, payment, amount)
 
     # Остальное — FIFO по датам.
     pending = iter(originals)

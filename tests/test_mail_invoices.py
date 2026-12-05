@@ -46,9 +46,24 @@ def _ozon_email(number, date="Thu, 26 Nov 2026 19:44:50 +0000", sender="mailer@s
     return msg.as_bytes()
 
 
+def _ozon_closing_email(number, date="Sat, 05 Dec 2026 07:46:50 +0000"):
+    msg = EmailMessage(policy=email.policy.default)
+    msg["Subject"] = f"Сопроводительные документы по заказу 0161382282-{number}"
+    msg["From"] = "Ozon для бизнеса <mailer@sender.ozon.ru>"
+    msg["To"] = "pravlenie@example.com"
+    msg["Date"] = date
+    msg.set_content("Документы во вложении", subtype="html")
+    msg.add_attachment(f"%PDF-1.7 upd {number}".encode(), maintype="application",
+                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       filename="Сопроводительные документы (УПД).pdf")
+    return msg.as_bytes()
+
+
 def _fake_pdf_text(monkeypatch):
     def fake(data):
-        number = data.decode().rsplit(" ", 1)[-1]
+        kind, number = data.decode().rsplit(" ", 2)[-2:]
+        if kind == "upd":
+            return (FIXTURES / f"upd-{number}.txt").read_text(encoding="utf-8")
         return _text(number)
     monkeypatch.setattr(mail_invoices, "pdf_text", fake)
 
@@ -245,3 +260,114 @@ def test_payment_with_order_number_pays_its_own_expense_not_oldest(app, db):
     db.expire_all()
     assert sum(a.amount for a in db.get(Expense, newer.id).allocations) == Decimal("251.00")
     assert db.get(Expense, older.id).allocations == []
+
+
+# --- УПД («Сопроводительные документы по заказу») -----------------------
+
+def _upd_text(number):
+    return (FIXTURES / f"upd-{number}.txt").read_text(encoding="utf-8")
+
+
+def test_parse_closing_document():
+    upd = mail_invoices.parse_ozon_closing(_upd_text("0011"))
+    assert upd.number == "175197990" and upd.date == dt.date(2026, 12, 4)
+    assert upd.order == "0161382282-0011"
+    assert upd.amount == Decimal("561.00")  # «с налогом — всего», не без НДС и не НДС
+    assert upd.seller_inn == mail_invoices.OZON_INN and upd.buyer_inn == COOP_INN
+    assert upd.items_text == "Зажим прокалывающий для СИП 6-95/1,5-16 мм, ответвительный прокол, 4 шт."
+    upd = mail_invoices.parse_ozon_closing(_upd_text("0012"))
+    assert upd.amount == Decimal("1774.00")
+    assert upd.items_text.startswith("Картридж MLT-D108S") and upd.items_text.endswith("(1500 стр.*2)")
+    # Счёт-оферта — не УПД.
+    assert mail_invoices.parse_ozon_closing(_text("0011")) is None
+
+
+def test_closing_documents_attached_to_order_expenses(app, db, monkeypatch):
+    _make_settings(db)
+    cp = _ozon(db, prepaid=False)
+    db.commit()
+    # УПД в ящике раньше счёта по номеру письма — всё равно ложится на счёт.
+    fake = FakeImapConn({1: _ozon_closing_email("0011"), 2: _ozon_email("0011"), 3: _ozon_email("0012"),
+                         4: _ozon_closing_email("0012")})
+    monkeypatch.setattr(mail_client, "_connect_imap", lambda settings: fake)
+    _fake_pdf_text(monkeypatch)
+
+    log = mail_invoices.import_mail_invoices()
+    assert "УПД Ozon 175197990 приложен к заказу 0161382282-0011" in log
+    expenses = db.query(Expense).filter_by(counterparty_id=cp.id).all()
+    assert len(expenses) == 2
+    for e in expenses:
+        assert sorted(d.doc_type.value for d in e.documents) == ["invoice", "utd"]
+    utd = db.query(Document).filter_by(doc_type=DocumentType.UTD, number="175198096").one()
+    assert utd.expense.amount == Decimal("1774.00") and utd.is_internal
+    assert utd.file_name == "ozon-upd-0161382282-0012.pdf"
+
+    assert "новых нет" in mail_invoices.import_mail_invoices()
+    assert db.query(Document).filter_by(counterparty_id=cp.id).count() == 4
+
+
+def test_closing_document_without_invoice_creates_expense(app, db, monkeypatch):
+    _make_settings(db)
+    cp = _ozon(db, prepaid=False)
+    db.commit()
+    monkeypatch.setattr(mail_client, "_connect_imap", lambda settings: FakeImapConn({1: _ozon_closing_email("0012")}))
+    _fake_pdf_text(monkeypatch)
+
+    assert "заведён расход" in mail_invoices.import_mail_invoices()
+    expense = db.query(Expense).filter_by(counterparty_id=cp.id).one()
+    assert expense.kind == ExpenseKind.CHARGE and expense.amount == Decimal("1774.00")
+    assert expense.date == dt.date(2026, 12, 4) and expense.category == "Канцелярия"
+    assert "0161382282-0012" in expense.description
+    assert [d.doc_type for d in expense.documents] == [DocumentType.UTD]
+
+
+def test_order_paid_partly_from_ozon_balance(app, db):
+    """Прошлый заказ не забрали — деньги на балансе Озона (аванс). Новый
+    заказ: часть с баланса, по выписке — остаток с номером заказа."""
+    from app.accounting import counterparty_balance, pay_counterparty
+    account = _bank(db)
+    cp = _ozon(db, prepaid=False)
+    pay_counterparty(cp, dt.date(2026, 11, 20), Decimal("500.00"), bank_account=account,
+                     comment="Оплата по заказу 0161382282-0009 от 19.11.2026", adjust_balance=False)
+    # Ещё не оплаченный заказ постарше: аванс по FIFO сначала уходит ему,
+    # и у нового заказа «остаток» уже не равен сумме по выписке.
+    waiting = _invoice(db, cp, "300.00", "Заказ Ozon 0161382282-0014: скобы", kind=ExpenseKind.CHARGE,
+                       number="0161382282-0014")
+    order = _invoice(db, cp, "1774.00", "Заказ Ozon 0161382282-0015: картридж", kind=ExpenseKind.CHARGE,
+                     number="0161382282-0015")
+    from app.accounting import reallocate_counterparty_expenses
+    reallocate_counterparty_expenses(cp)
+    _debit(db, account, "1274.00", mail_invoices.OZON_INN, "Оплата по заказу 0161382282-0015 от 04.12.2026", day=4)
+    db.commit()
+
+    assert auto_settle_statement_lines() == 1
+    _debit(db, account, "300.00", mail_invoices.OZON_INN, "Оплата по заказу 0161382282-0014 от 05.12.2026", day=5)
+    db.commit()
+    assert auto_settle_statement_lines() == 1
+
+    db.expire_all()
+    paid = lambda e: sum(a.amount for a in db.get(Expense, e.id).allocations)  # noqa: E731
+    assert paid(order) == Decimal("1774.00") and paid(waiting) == Decimal("300.00")
+    assert counterparty_balance(db.get(Counterparty, cp.id)) == 0
+
+
+def test_closing_document_not_duplicated(app, db, monkeypatch):
+    """УПД уже приложен вручную; у предоплатного — начисление по заказу уже есть."""
+    _make_settings(db)
+    cp = _ozon(db, prepaid=True)
+    manual = _invoice(db, cp, "561.00", "Зажим прокалывающий для СИП 6-95/1,5-16мм, ответвительный прокол",
+                      kind=ExpenseKind.CHARGE)
+    db.add(Document(doc_type=DocumentType.UTD, title="doclegal_Upd_signed.pdf", date=dt.date(2026, 12, 4),
+                    counterparty_id=cp.id,
+                    expense_id=manual.id, is_internal=True))
+    charge = _invoice(db, cp, "1774.00", "Картридж MLT-D108S/ML-1610D3 (2 штуки) для Samsung", kind=ExpenseKind.CHARGE)
+    db.commit()
+    monkeypatch.setattr(mail_client, "_connect_imap", lambda settings: FakeImapConn(
+        {1: _ozon_closing_email("0011"), 2: _ozon_closing_email("0012")}))
+    _fake_pdf_text(monkeypatch)
+
+    log = mail_invoices.import_mail_invoices()
+    assert "0161382282-0012" in log and "0161382282-0011" not in log
+    assert db.query(Expense).filter_by(counterparty_id=cp.id).count() == 2
+    assert [d.number for d in charge.documents] == ["175198096"]
+    assert len(manual.documents) == 1

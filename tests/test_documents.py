@@ -256,13 +256,13 @@ def test_power_contracts(db, client):
 
     assert "мощностью 4 кВт" in body and "{{год}}" not in outside.body_html
     # Срок оплаты — не задан в реквизитах кооператива: прочерк; пени нет, «15 дней» нет.
-    assert "Срок оплаты — до ________ года, следующего за расчётным" in body
+    assert "Срок оплаты — до ________ текущего года за всю электроэнергию" in body
     assert "Пени за просрочку оплаты электроэнергии не начисляются" in body and "15 (пятнадцать)" not in body
     coop = db.query(Cooperative).one()
     coop.dues_due_day, coop.dues_due_month = 31, 3
     db.commit()
     page = client.get(f"/documents/new?template_id={outside.id}&garage_id={garage.id}").get_data(as_text=True)
-    assert "Срок оплаты — до 31 марта года, следующего за расчётным" in page
+    assert "Срок оплаты — до 31 марта текущего года за всю электроэнергию" in page
     assert "до 31 марта каждого года" in page
     # Отключение не члена — через отказ от договора (п. 5.1), без условия о погашении долга;
     # приостановка (п. 2.2.2) — без неоплаты; взнос на электросеть — по смете/затратам.

@@ -5,6 +5,8 @@
 {% include "_notification_channels_tabs.html" %}
 <p class="text-muted">{{ _("Бот MAX дублирует новости сайта в канал или группу кооператива и присылает уведомления тем, кто привязал MAX в профиле. Бота создаёт подтверждённая организация на business.max.ru («Чат-боты»), токен выдаётся там же после модерации.") }}</p>
 
+<p class="small"><a href="{{ url_for('max_settings.help_page') }}">{{ _("Как правлению работать с ботом: команды, показания, оплата, без сети") }}</a></p>
+
 {% if not is_configured %}
 <div class="alert alert-warning">{{ _("Бот ещё не настроен — новости и уведомления в MAX не отправляются.") }}</div>
 {% elif not settings.bot_username %}

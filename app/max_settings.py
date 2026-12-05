@@ -54,6 +54,14 @@ _OUTBOX_ACTIONS = {
 }
 
 
+@bp.route("/help")
+@roles_required(RoleEnum.BOARD)
+def help_page():
+    """Как правлению работать с ботом: команды, показания, оплата, обмен
+    с оффлайн-страницей (app/max_commands.py, app/offline_transfer.py)."""
+    return render_template("max_settings/help.html")
+
+
 @bp.route("/outbox/<int:item_id>/<action>", methods=["POST"])
 @grant_required("messengers")
 def outbox_action(item_id, action):

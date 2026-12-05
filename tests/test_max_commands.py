@@ -233,3 +233,19 @@ def test_reading_and_payment_with_date(app, db, monkeypatch):
     reading = db.query(ElectricityReading).filter_by(reading=Decimal("1150")).one()
     assert reading.reading_date == day
     assert db.query(Payment).one().date == day
+
+
+def test_help_page_for_board(client, db):
+    from tests.conftest import login
+    make_user(db, "helpmember", "pw", RoleEnum.MEMBER)
+    me = make_person(db, "Член Правления", max_user_id=7100)
+    make_user(db, "helpboard", "pw", RoleEnum.BOARD, person=me)
+    db.add(MaxSettings(bot_token_encrypted=crypto.encrypt("max-token"), bot_username="id77_bot"))
+    db.commit()
+    login(client, "helpmember", "pw")
+    assert client.get("/max/help").status_code in (302, 403)
+    client.get("/auth/logout")
+    login(client, "helpboard", "pw")
+    html = client.get("/max/help").get_data(as_text=True)
+    assert "15 1450 01.12" in html and "Отправить через MAX" in html and "слепок" in html
+    assert "/max/help" in client.get("/cabinet/profile").get_data(as_text=True)

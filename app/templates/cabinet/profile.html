@@ -148,6 +148,7 @@
               {% if person.max_user_id %}
                 <span class="badge bg-success">{{ _("MAX привязан") }}</span>
                 <button class="btn btn-sm btn-outline-secondary ms-2" form="maxUnlinkForm">{{ _("Отвязать") }}</button>
+                {% if is_board() %}<a class="small ms-2" href="{{ url_for('max_settings.help_page') }}">{{ _("Как работать с ботом") }}</a>{% endif %}
               {% elif max_link_url %}
                 <a href="{{ max_link_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">{{ _("Открыть в MAX и привязать") }}</a>
                 <div class="form-text">{{ _("Ссылка одноразовая — откройте её в MAX и нажмите «Начать». Привязка появится здесь в течение минуты.") }}</div>

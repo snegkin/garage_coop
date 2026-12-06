@@ -599,6 +599,7 @@ def add_member_charge(account_id):
 
     database.db_session.add(Charge(
         account_id=account.id, year=year, amount=amount, comment=f.get("comment") or None,
+        created_on=dt.date.today(),
     ))
     database.db_session.flush()
     reallocate_member_charges(account)
@@ -2012,6 +2013,7 @@ def mass_charge():
                     year=year,
                     amount=owner_amount,
                     comment=f"Массовое начисление за {year} год",
+                    created_on=dt.date.today(),
                 ))
                 charged_rows.append((ownership.person.full_name, garage.number, owner_amount))
                 charged_accounts.append((account, owner_amount))

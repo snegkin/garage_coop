@@ -109,3 +109,38 @@ def test_penalty_page_does_not_trigger_penalty_accrual(app, db, client):
     assert resp.status_code == 200
     db.expire_all()
     assert db.query(Charge).filter_by(account_id=penalty_account.id).count() == 0
+
+
+def test_charge_created_after_due_date_accrues_penalty_from_creation(app, db):
+    """Начисление заведено 29.11, после срока оплаты года (31.03): пени за
+    апрель–ноябрь нет, она идёт со следующего дня после заведения, и
+    первые 30 дней — по 1/300."""
+    from app.penalty import compute_charge_penalty_breakdown, load_amnesty_periods
+    regular_account, penalty_account, charge = _setup_overdue_charge(db)
+    charge.created_on = dt.date(2025, 11, 29)
+    db.commit()
+
+    accrue_penalties(dt.date(2025, 11, 29))
+    db.expire_all()
+    assert db.query(Charge).filter_by(account_id=penalty_account.id).count() == 0
+
+    coop = db.query(Cooperative).one()
+    periods = compute_charge_penalty_breakdown(
+        charge, coop, dt.date(2026, 1, 15), [dt.date(2025, 1, 1)], [Decimal("16.00")], load_amnesty_periods(coop),
+    )
+    assert periods[0]["start"] == dt.date(2025, 11, 30)
+    assert periods[0]["divisor"] == 300 and periods[0]["days"] == 30
+    assert periods[1]["divisor"] == 150
+
+
+def test_charge_created_before_due_date_keeps_due_date(app, db):
+    regular_account, penalty_account, charge = _setup_overdue_charge(db)
+    charge.created_on = dt.date(2025, 1, 10)
+    db.commit()
+
+    accrue_penalties(dt.date(2025, 6, 1))
+    db.expire_all()
+    pen = db.query(Charge).filter_by(account_id=penalty_account.id).one()
+    # 01.04–30.04 по 1/300 и 01.05–01.06 по 1/150, ставка 16 %
+    expected = Decimal("1000") * Decimal("0.16") * (Decimal(30) / 300 + Decimal(32) / 150)
+    assert pen.amount == expected.quantize(Decimal("0.01"))

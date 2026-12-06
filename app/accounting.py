@@ -1297,6 +1297,18 @@ def dues_due_date(coop: Cooperative, year: int) -> dt.date | None:
     return dt.date(year, coop.dues_due_month, min(coop.dues_due_day, last_day))
 
 
+def charge_due_date(coop: Cooperative, charge) -> dt.date | None:
+    """
+    Срок оплаты конкретного начисления для пени: срок оплаты взносов его
+    года (dues_due_date), а если начисление заведено позже (Charge.created_on)
+    — день заведения. Пеня — со следующего дня. None, если срок не настроен.
+    """
+    due = dues_due_date(coop, charge.year)
+    if due is not None and charge.created_on is not None and charge.created_on > due:
+        return charge.created_on
+    return due
+
+
 def key_rate_on(as_of: dt.date) -> KeyRate | None:
     """Действующая на указанную дату запись ключевой ставки ЦБ РФ (последняя не позже as_of)."""
     return (

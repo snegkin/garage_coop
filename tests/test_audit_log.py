@@ -49,6 +49,9 @@ def test_member_charge_creates_audit_entry(app, db, client):
     assert len(entries) == 1
     assert entries[0].actor_username == "boarduser"
     assert "500,00 ₽" in entries[0].summary  # audit.format_amount — всегда с запятой и ₽, вне зависимости от локали
+    # дата заведения — для пени по начислению, заведённому после срока оплаты
+    from app.models import Charge
+    assert db.query(Charge).filter_by(account_id=account.id).one().created_on == dt.date.today()
 
 
 def test_login_creates_audit_entry_with_correct_actor(app, db, client):

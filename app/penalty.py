@@ -34,7 +34,7 @@ from .i18n import translate as _, parse_decimal
 from .auth import roles_required
 from .models import Charge, Cooperative, FeeType, KeyRate, MemberAccount, Payment, PenaltyAmnesty, RoleEnum
 from .permissions import is_privileged
-from .accounting import dues_due_date, penalty_sibling_account, reallocate_member_charges
+from .accounting import charge_due_date, dues_due_date, penalty_sibling_account, reallocate_member_charges
 
 bp = Blueprint("penalty", __name__, url_prefix="/finance/penalty")
 
@@ -253,7 +253,7 @@ def compute_charge_penalty(
     (начисление ещё не просрочено / уже полностью учтено ранее).
     amnesties — см. load_amnesty_periods (None — загрузить из БД).
     """
-    due = dues_due_date(coop, charge.year)
+    due = charge_due_date(coop, charge)
     if due is None:
         return Decimal("0"), None
     if amnesties is None:
@@ -297,7 +297,7 @@ def compute_charge_penalty_breakdown(
     вся история целиком, а не только «новые» дни с последнего запуска
     начисления). Не пишет ничего в БД.
     """
-    due = dues_due_date(coop, charge.year)
+    due = charge_due_date(coop, charge)
     if due is None:
         return []
     if amnesties is None:
@@ -507,7 +507,7 @@ def reconcile_amnesty_write_offs(today: dt.date | None = None) -> dict:
     accounts_to_reallocate: dict[int, MemberAccount] = {}
 
     for charge in charges:
-        due = dues_due_date(coop, charge.year)
+        due = charge_due_date(coop, charge)
         through = charge.penalty_calculated_through
         target = Decimal("0")
         if due is not None and through is not None and through > due and any(

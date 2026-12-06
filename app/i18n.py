@@ -4673,6 +4673,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Заводит счёт (или расход) у контрагента с этим ИНН и прикладывает счёт-оферту.": "Books an invoice (or expense) for the counterparty with this INN and attaches the invoice-offer.",
         "Прикладывает УПД к расходу заказа; без счёта заводит расход по УПД.": "Attaches the UTD to the order expense; without an invoice books the expense from the UTD.",
         "Заводит расход за электроэнергию и показания общего счётчика, срок оплаты — под колокольчик. ИНН пустой — подходит любой продавец из счёта.": "Books the electricity expense and master meter reading, the due date goes to the bell. Empty INN — any seller from the invoice.",
+        "Бегет — расчётные документы за месяц": "Beget — monthly closing documents",
+        "Заводит начисление по УПД и прикладывает их; списывается с аванса. У контрагента должна быть включена «Предоплата».": "Books a charge from the UTDs and attaches them; it is deducted from the advance. The counterparty must have “Prepaid” enabled.",
         "Сайт недоступен — данные без сети": "Site unreachable — offline data",
         "Мои разделы в меню": "My sections in the menu",
         "Технические разделы, которые вам доступны. Снимите галочку с тех, что передали ответственному, — они пропадут из вашего меню, доступ останется.": "Technical sections available to you. Untick those you have handed over to someone else — they disappear from your menu, access remains.",

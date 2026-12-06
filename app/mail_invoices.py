@@ -1,7 +1,8 @@
 """Счета из почты правления — заводятся сами, без ручного ввода.
 
-Поддержаны Озон (ниже) и комплект документов ТНС энерго за месяц
-(app/tns_mail.py: расход за электроэнергию и показания общего счётчика).
+Поддержаны Озон (ниже), комплект документов ТНС энерго за месяц
+(app/tns_mail.py: расход за электроэнергию и показания общего счётчика) и
+УПД Бегета за месяц (app/beget_mail.py: начисление с аванса).
 
 Озон (Ozon для бизнеса): на каждый заказ приходит письмо
 «Счет для оплаты заказа № 0161382282-0011 от 26.11.2026» от
@@ -41,6 +42,7 @@ from decimal import Decimal
 from flask import current_app
 
 from . import audit
+from . import beget_mail
 from . import database
 from . import mail_client
 from . import mail_rules
@@ -410,10 +412,11 @@ def _imap_since(days: int) -> str:
     return f"{d.day:02d}-{_IMAP_MONTHS[d.month - 1]}-{d.year}"
 
 
-INVOICE, CLOSING, TNS = "invoice", "closing", "tns"
+INVOICE, CLOSING, TNS, BEGET = "invoice", "closing", "tns", "beget"
 
 
-_KIND_BY_SOURCE = {mail_rules.OZON_INVOICE: INVOICE, mail_rules.OZON_CLOSING: CLOSING, mail_rules.TNS: TNS}
+_KIND_BY_SOURCE = {mail_rules.OZON_INVOICE: INVOICE, mail_rules.OZON_CLOSING: CLOSING, mail_rules.TNS: TNS,
+                   mail_rules.BEGET: BEGET}
 
 
 def _imap_from(domains: list[str]) -> str:
@@ -425,28 +428,32 @@ def _imap_from(domains: list[str]) -> str:
     return criterion
 
 
-def _subject_key(kind: str, subject: str | None):
-    """Номер заказа Озона или (год, месяц) комплекта ТНС из темы."""
+def _subject_key(kind: str, subject: str | None, sent: dt.datetime | None = None):
+    """Номер заказа Озона или (год, месяц) комплекта ТНС из темы; у Бегета
+    — (год, месяц) документов по дате письма (может быть None — тогда
+    письмо всё равно разбирается, повтор отсекается по номерам УПД)."""
     if kind == TNS:
         return tns_mail.subject_period(subject)
+    if kind == BEGET:
+        return beget_mail.letter_period(sent) or ()
     match = ORDER_RE.search(subject or "")
     return match.group(1) if match else None
 
 
-def _candidate_messages(client, settings: MailboxSettings) -> list:
-    """Письма Озона и ТНС за LOOKBACK_DAYS по правилам (app/mail_rules.py):
-    (uid, INVOICE|CLOSING|TNS, ключ из темы — номер заказа Озона или
-    (год, месяц) комплекта ТНС)."""
+def _candidate_messages(client, settings: MailboxSettings, days: int = LOOKBACK_DAYS) -> list:
+    """Письма Озона, ТНС и Бегета за days дней по правилам
+    (app/mail_rules.py): (uid, INVOICE|CLOSING|TNS|BEGET, ключ — номер
+    заказа Озона или (год, месяц) комплекта ТНС / УПД Бегета)."""
     active = [rule for rule in mail_rules.rules().values() if rule.enabled]
     if not active:
         return []
     if settings.incoming_protocol == MailProtocol.IMAP:
         domains = sorted({rule.sender_domain for rule in active})
-        uids = client.search_uids(f"{_imap_from(domains)} SINCE {_imap_since(LOOKBACK_DAYS)}")
+        uids = client.search_uids(f"{_imap_from(domains)} SINCE {_imap_since(days)}")
         summaries = client.message_summaries(sorted(uids, key=int))
     else:
         summaries = client.list_messages(page=1, page_size=200).messages
-        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=LOOKBACK_DAYS)
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
         summaries = [m for m in summaries if m.date is None or m.date >= since]
     result = []
     for m in summaries:
@@ -454,19 +461,20 @@ def _candidate_messages(client, settings: MailboxSettings) -> list:
             if not mail_rules.matches(rule, m.from_addr, m.subject):
                 continue
             kind = _KIND_BY_SOURCE[rule.source]
-            key = _subject_key(kind, m.subject)
+            key = _subject_key(kind, m.subject, m.date)
             if key is not None:
                 result.append((m.uid, kind, key))
                 break
     # Счета раньше УПД: УПД должен найти расход, заведённый по счёту.
     # Комплекты ТНС — по месяцам: показания идут по порядку.
-    result.sort(key=lambda item: (item[1] != INVOICE, item[2] if item[1] == TNS else ()))
+    result.sort(key=lambda item: (item[1] != INVOICE, item[2] if item[1] in (TNS, BEGET) else ()))
     return result
 
 
 def _parse_message(client, uid, kind):
     """(документ, PDF) из первого читаемого PDF письма; (None, None) — нет."""
-    parser = {INVOICE: parse_ozon_invoice, CLOSING: parse_ozon_closing, TNS: tns_mail.parse_tns_bill}[kind]
+    parser = {INVOICE: parse_ozon_invoice, CLOSING: parse_ozon_closing, TNS: tns_mail.parse_tns_bill,
+              BEGET: beget_mail.parse_beget_upd}[kind]
     for data in pdf_attachments(client.get_raw(uid)):
         text = pdf_text(data)
         parsed = parser(text) if text else None
@@ -492,9 +500,34 @@ def _import_tns_message(client, uid, period) -> str | None:
     return result
 
 
-def import_mail_invoices() -> str:
+def _import_beget_message(client, uid, period) -> str | None:
+    """УПД Бегета из одного письма; None — уже заведены."""
+    inn = mail_rules.rules()[mail_rules.BEGET].counterparty_inn or beget_mail.BEGET_INN
+    if beget_mail.has_period_documents(beget_mail.beget_counterparty(inn), period or None):
+        return None
+    found, unreadable = [], 0
+    for data in pdf_attachments(client.get_raw(uid)):
+        text = pdf_text(data)
+        upd = beget_mail.parse_beget_upd(text) if text else None
+        if upd is None:
+            unreadable += 1
+        elif upd.seller_inn and upd.seller_inn != inn:
+            return f"Бегет: УПД № {upd.number} — ИНН продавца {upd.seller_inn}, в правиле {inn}, пропущен"
+        else:
+            found.append((upd, data))
+    if not found:
+        return "Бегет: не удалось прочитать УПД в PDF" if unreadable else None
+    result = beget_mail.import_beget_upds(found, inn, _save_pdf)
+    database.db_session.commit()
+    if unreadable:
+        result = f"{result or 'Бегет: УПД уже заведены'}; ещё {unreadable} PDF не прочитано"
+    return result
+
+
+def import_mail_invoices(days: int = LOOKBACK_DAYS) -> str:
     """Проход по почте правления — для cron (scripts/poll_mailbox.py).
-    Исключений не поднимает: возвращает строку для лога."""
+    days — за сколько дней смотреть письма (больше — разовый догон после
+    выкатки). Исключений не поднимает: возвращает строку для лога."""
     settings = database.db_session.query(MailboxSettings).first()
     if settings is None or not (settings.incoming_host and settings.username and settings.password_encrypted):
         return "Счета из почты: почта не настроена."
@@ -503,9 +536,10 @@ def import_mail_invoices() -> str:
     log = []
     try:
         with mail_client.get_incoming_client(settings) as client:
-            for uid, kind, number in _candidate_messages(client, settings):
-                if kind == TNS:
-                    result = _import_tns_message(client, uid, number)
+            for uid, kind, number in _candidate_messages(client, settings, days):
+                if kind in (TNS, BEGET):
+                    importer = _import_tns_message if kind == TNS else _import_beget_message
+                    result = importer(client, uid, number)
                     if result:
                         log.append(result)
                     continue

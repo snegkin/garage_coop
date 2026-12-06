@@ -1,4 +1,5 @@
-"""Правила разбора писем со счетами (app/mail_invoices.py, app/tns_mail.py).
+"""Правила разбора писем со счетами (app/mail_invoices.py, app/tns_mail.py,
+app/beget_mail.py).
 
 Админ может на странице «Почта → Разбор писем» (mailbox.import_rules)
 выключить вид писем, поменять домен отправителя, слова темы и ИНН
@@ -19,8 +20,9 @@ from . import database
 from .models import MailImportRule
 
 OZON_INN = "7704217370"
+BEGET_INN = "7801451618"
 
-OZON_INVOICE, OZON_CLOSING, TNS = "ozon_invoice", "ozon_closing", "tns"
+OZON_INVOICE, OZON_CLOSING, TNS, BEGET = "ozon_invoice", "ozon_closing", "tns", "beget"
 
 
 @dataclass(frozen=True)
@@ -48,11 +50,21 @@ DEFAULTS = {
         "Заводит расход за электроэнергию и показания общего счётчика, срок оплаты — под колокольчик. "
         "ИНН пустой — подходит любой продавец из счёта.",
         True, "tns-e.ru", "Комплект документов", None),
+    BEGET: Rule(
+        BEGET, "Бегет — расчётные документы за месяц",
+        "Заводит начисление по УПД и прикладывает их; списывается с аванса. "
+        "У контрагента должна быть включена «Предоплата».",
+        True, "beget.ru", "Расчетные документы", BEGET_INN),
 }
+
+# Латинские буквы, похожие на русские: Бегет пишет в теме «Pасчетные» с
+# латинской P. Приводятся к русским и в теме, и в правиле.
+_LOOKALIKES = str.maketrans("aceopxyk", "асеорхук")
 
 
 def normalize(text: str | None) -> str:
-    return re.sub(r"\s+", " ", (text or "").lower().replace("ё", "е")).strip()
+    text = (text or "").lower().replace("ё", "е").translate(_LOOKALIKES)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def clean_domain(value: str | None) -> str:

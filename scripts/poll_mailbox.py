@@ -12,7 +12,9 @@ app/notifications.py:run_board_chat_digest + scripts/board_chat_digest.py):
 
 Запуск вручную:
     cd /path/to/project && python3 scripts/poll_mailbox.py
+    python3 scripts/poll_mailbox.py --days 120   # счета из писем за 120 дней (разовый догон)
 """
+import argparse
 import datetime as dt
 import os
 import sys
@@ -25,14 +27,18 @@ from app.mail_invoices import import_mail_invoices
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--days", type=int, default=None, help="за сколько дней разбирать письма со счетами")
+    args = parser.parse_args()
     app = create_app()
     with app.app_context():
         message = refresh_unread_counts()
         print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {message}")
         if message.startswith("Ошибка подключения"):
             return 1
-        # Счета из писем (Озон) — app/mail_invoices.py.
-        print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {import_mail_invoices()}")
+        # Счета из писем (Озон, ТНС, Бегет) — app/mail_invoices.py.
+        result = import_mail_invoices(args.days) if args.days else import_mail_invoices()
+        print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {result}")
         return 0
 
 

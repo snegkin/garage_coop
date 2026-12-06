@@ -1,0 +1,6 @@
+{# Результат разбора писем из файлов (mailbox.import_eml_files) — по строке на файл. #}
+<ul class="list-unstyled small mb-0">
+  {% for ok, text in results %}
+  <li class="d-flex gap-2"><i class="bi {{ 'bi-check-circle text-success' if ok else 'bi-exclamation-circle text-warning' }}" aria-hidden="true"></i><span>{{ text }}</span></li>
+  {% endfor %}
+</ul>

@@ -10,6 +10,19 @@
 </div>
 <p class="text-muted">{{ _("Письма из почты правления, по которым счета, расходы и показания заводятся сами — каждые 5 минут, за последние 30 дней. Пустое поле — встроенное значение (показано серым). Номер заказа Озона и месяц комплекта ТНС («за октябрь 2026») должны остаться в теме письма. Если поменяется вид самого PDF, здесь это не исправить — в журнале появится «не удалось прочитать PDF», документы тогда вносятся вручную.") }}</p>
 
+<div class="card mb-3">
+  <div class="card-body">
+    <h5 class="card-title">{{ _("Разобрать письма из файлов") }}</h5>
+    <p class="text-body-secondary small mb-2">{{ _("Для писем, которых уже нет в почте (из бэкапа, пересланных): сохраните письмо как .eml и загрузите — разбор тот же, что по почте, без ограничения в 30 дней. Повторная загрузка ничего не дублирует.") }}</p>
+    <form method="post" action="{{ url_for('mailbox.import_eml_files') }}" enctype="multipart/form-data"
+          class="js-import-eml-form d-flex flex-wrap gap-2 align-items-center" data-no-ajax>
+      <input class="form-control form-control-sm w-auto" type="file" name="eml" accept=".eml,message/rfc822" multiple required>
+      <button class="btn btn-primary btn-sm">{{ _("Разобрать") }}</button>
+    </form>
+    <div class="js-import-eml-results mt-2"></div>
+  </div>
+</div>
+
 <div class="row g-3">
   {% for card in cards %}
   {% with rule=card.rule, default=card.default, row=card.row %}
@@ -40,6 +53,18 @@
 
   document.addEventListener("submit", function (e) {
     var form = e.target;
+    if (form.classList && form.classList.contains("js-import-eml-form")) {
+      e.preventDefault();
+      var box = form.parentNode.querySelector(".js-import-eml-results");
+      var btn = form.querySelector("button");
+      btn.disabled = true;
+      fetch(form.action, {method: "POST", body: new FormData(form), headers: {"X-Requested-With": "XMLHttpRequest"}})
+        .then(function (resp) { return resp.json(); })
+        .then(function (data) { box.innerHTML = data.html || ""; form.reset(); })
+        .catch(function () { alert("Не удалось разобрать письма"); })
+        .finally(function () { btn.disabled = false; });
+      return;
+    }
     if (!form.classList || !form.classList.contains("js-import-rule-form")) return;
     e.preventDefault();
     var card = form.closest("[id^='rule-']");

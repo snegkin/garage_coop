@@ -998,6 +998,31 @@ def import_rules():
     return render_template("mailbox/import_rules.html", cards=cards)
 
 
+@bp.route("/import-rules/upload", methods=["POST"])
+@grant_required("mail_login")
+def import_eml_files():
+    """Письма из файлов .eml (бэкап, пересланные, которых уже нет на
+    сервере почты) — тот же разбор, что при опросе почты. AJAX: список
+    результатов по файлам подменяет только блок результатов."""
+    from . import mail_invoices
+    files = [f for f in request.files.getlist("eml") if f and f.filename]
+    results = []
+    for f in files[:50]:
+        raw = f.read(30 * 1024 * 1024 + 1)
+        if len(raw) > 30 * 1024 * 1024:
+            results.append((False, _("{name}: больше 30 МБ", name=f.filename)))
+            continue
+        results.append(mail_invoices.import_eml(raw, f.filename))
+    if not files:
+        results.append((False, _("Выберите файлы писем (.eml).")))
+    html = render_template("mailbox/_import_eml_results.html", results=results)
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return jsonify(ok=True, html=html)
+    for ok, text in results:
+        flash(text, "success" if ok else "warning")
+    return redirect(url_for("mailbox.import_rules"))
+
+
 @bp.route("/import-rules/<source>", methods=["POST"])
 @grant_required("mail_login")
 def save_import_rule(source):

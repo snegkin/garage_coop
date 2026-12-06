@@ -32,6 +32,7 @@ poppler-utils) берутся номер и дата заказа, плател�
 import datetime as dt
 import email
 import email.policy
+import email.utils
 import os
 import re
 import subprocess
@@ -440,6 +441,18 @@ def _subject_key(kind: str, subject: str | None, sent: dt.datetime | None = None
     return match.group(1) if match else None
 
 
+def _classify(active, sender, subject, sent):
+    """(вид, ключ) письма по правилам; None — не наше."""
+    for rule in active:
+        if not mail_rules.matches(rule, sender, subject):
+            continue
+        kind = _KIND_BY_SOURCE[rule.source]
+        key = _subject_key(kind, subject, sent)
+        if key is not None:
+            return kind, key
+    return None
+
+
 def _candidate_messages(client, settings: MailboxSettings, days: int = LOOKBACK_DAYS) -> list:
     """Письма Озона, ТНС и Бегета за days дней по правилам
     (app/mail_rules.py): (uid, INVOICE|CLOSING|TNS|BEGET, ключ — номер
@@ -457,14 +470,9 @@ def _candidate_messages(client, settings: MailboxSettings, days: int = LOOKBACK_
         summaries = [m for m in summaries if m.date is None or m.date >= since]
     result = []
     for m in summaries:
-        for rule in active:
-            if not mail_rules.matches(rule, m.from_addr, m.subject):
-                continue
-            kind = _KIND_BY_SOURCE[rule.source]
-            key = _subject_key(kind, m.subject, m.date)
-            if key is not None:
-                result.append((m.uid, kind, key))
-                break
+        found = _classify(active, m.from_addr, m.subject, m.date)
+        if found is not None:
+            result.append((m.uid, *found))
     # Счета раньше УПД: УПД должен найти расход, заведённый по счёту.
     # Комплекты ТНС — по месяцам: показания идут по порядку.
     result.sort(key=lambda item: (item[1] != INVOICE, item[2] if item[1] in (TNS, BEGET) else ()))
@@ -524,6 +532,35 @@ def _import_beget_message(client, uid, period) -> str | None:
     return result
 
 
+def _import_ozon_message(client, uid, kind, number) -> str | None:
+    """Счёт или УПД Озона из одного письма; None — уже заведён."""
+    ozon_inn = _ozon_inn(mail_rules.OZON_INVOICE if kind == INVOICE else mail_rules.OZON_CLOSING)
+    counterparty = database.db_session.query(Counterparty).filter(
+        Counterparty.inn == _ozon_inn(mail_rules.OZON_INVOICE)).first()
+    if counterparty is not None and (
+            _existing_document(counterparty, number) is not None if kind == INVOICE
+            else _has_closing(counterparty, number)):
+        return None
+    label = "Счёт" if kind == INVOICE else "УПД"
+    parsed, pdf = _parse_message(client, uid, kind)
+    if parsed is None:
+        return f"{label} Ozon {number}: не удалось прочитать PDF"
+    if parsed.seller_inn and parsed.seller_inn != ozon_inn:
+        return f"{label} Ozon {number}: ИНН продавца {parsed.seller_inn}, пропущен"
+    result = import_ozon_invoice(parsed, pdf) if kind == INVOICE else import_ozon_closing(parsed, pdf)
+    database.db_session.commit()
+    return result
+
+
+_IMPORTERS = {INVOICE: _import_ozon_message, CLOSING: _import_ozon_message, TNS: _import_tns_message,
+              BEGET: _import_beget_message}
+
+
+def _import_message(client, uid, kind, key) -> str | None:
+    importer = _IMPORTERS[kind]
+    return importer(client, uid, kind, key) if importer is _import_ozon_message else importer(client, uid, key)
+
+
 def import_mail_invoices(days: int = LOOKBACK_DAYS) -> str:
     """Проход по почте правления — для cron (scripts/poll_mailbox.py).
     days — за сколько дней смотреть письма (больше — разовый догон после
@@ -531,33 +568,11 @@ def import_mail_invoices(days: int = LOOKBACK_DAYS) -> str:
     settings = database.db_session.query(MailboxSettings).first()
     if settings is None or not (settings.incoming_host and settings.username and settings.password_encrypted):
         return "Счета из почты: почта не настроена."
-    ozon_inn = {INVOICE: _ozon_inn(mail_rules.OZON_INVOICE), CLOSING: _ozon_inn(mail_rules.OZON_CLOSING)}
-    counterparty = database.db_session.query(Counterparty).filter(Counterparty.inn == ozon_inn[INVOICE]).first()
     log = []
     try:
         with mail_client.get_incoming_client(settings) as client:
-            for uid, kind, number in _candidate_messages(client, settings, days):
-                if kind in (TNS, BEGET):
-                    importer = _import_tns_message if kind == TNS else _import_beget_message
-                    result = importer(client, uid, number)
-                    if result:
-                        log.append(result)
-                    continue
-                if counterparty is not None and (
-                        _existing_document(counterparty, number) is not None if kind == INVOICE
-                        else _has_closing(counterparty, number)):
-                    continue
-                label = "Счёт" if kind == INVOICE else "УПД"
-                parsed, pdf = _parse_message(client, uid, kind)
-                if parsed is None:
-                    log.append(f"{label} Ozon {number}: не удалось прочитать PDF")
-                    continue
-                if parsed.seller_inn and parsed.seller_inn != ozon_inn[kind]:
-                    log.append(f"{label} Ozon {number}: ИНН продавца {parsed.seller_inn}, пропущен")
-                    continue
-                result = import_ozon_invoice(parsed, pdf) if kind == INVOICE else import_ozon_closing(parsed, pdf)
-                database.db_session.commit()
-                counterparty = counterparty or _ozon_counterparty()
+            for uid, kind, key in _candidate_messages(client, settings, days):
+                result = _import_message(client, uid, kind, key)
                 if result:
                     log.append(result)
     except MailError as exc:
@@ -568,3 +583,38 @@ def import_mail_invoices(days: int = LOOKBACK_DAYS) -> str:
         current_app.logger.exception("Сбой разбора счетов из почты")
         return f"Счета из почты: сбой — {exc!r}"
     return "Счета из почты: " + ("; ".join(log) if log else "новых нет.")
+
+
+class _RawMessage:
+    """Письмо из файла вместо почтового ящика — для _import_message."""
+
+    def __init__(self, raw: bytes):
+        self.raw = raw
+
+    def get_raw(self, uid):
+        return self.raw
+
+
+def import_eml(raw: bytes, file_name: str = "") -> tuple[bool, str]:
+    """Письмо из файла .eml (бэкап, пересланное, удалённое с сервера) —
+    тот же разбор, что и при опросе почты, без ограничения по давности.
+    (разобрано ли, строка результата). Без исключений."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    try:
+        sender = email.utils.parseaddr(str(msg["From"] or ""))[1]
+        subject = str(msg["Subject"] or "")
+        sent = email.utils.parsedate_to_datetime(msg["Date"]) if msg["Date"] else None
+    except (TypeError, ValueError, IndexError):
+        return False, f"{file_name}: не читается как письмо (.eml)"
+    active = [rule for rule in mail_rules.rules().values() if rule.enabled]
+    found = _classify(active, sender, subject, sent)
+    if found is None:
+        return False, f"{file_name}: не письмо со счётом по правилам ({sender or 'без отправителя'}, «{subject}»)"
+    kind, key = found
+    try:
+        result = _import_message(_RawMessage(raw), None, kind, key)
+    except Exception as exc:
+        database.db_session.rollback()
+        current_app.logger.exception("Сбой разбора письма из файла")
+        return False, f"{file_name}: сбой — {exc!r}"
+    return True, result or f"{file_name}: уже разобрано раньше"

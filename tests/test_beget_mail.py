@@ -152,3 +152,28 @@ def test_foreign_buyer_and_payment_notice_skipped(app, db, monkeypatch):
     log = _run(db, monkeypatch, {1: notice.as_bytes(), 2: _beget_email("upd-23214261-P")})
     assert "не наш" in log
     assert db.query(Document).count() == 0
+
+
+def test_upload_eml_files_on_rules_page(app, db, client, monkeypatch):
+    """Письма из бэкапа, которых нет на сервере почты: загрузка .eml на
+    странице «Разбор писем» — тот же разбор, без ограничения давности."""
+    import io
+    from tests.test_mail_rules import _make_chairman, login
+    _setup(db)
+    _make_chairman(db)
+    db.commit()
+    monkeypatch.setattr(mail_invoices, "pdf_text", lambda data: TEXTS[data.split(b" ", 1)[1].decode()])
+    login(client, "chair1", "pass1234")
+    old = _beget_email("upd-23006090", "upd-23006090-P", date="Wed, 02 Sep 2025 14:28:05 +0300")
+    ajax = {"X-Requested-With": "XMLHttpRequest"}
+
+    def upload(*files):
+        resp = client.post("/mailbox/import-rules/upload", headers=ajax, content_type="multipart/form-data",
+                           data={"eml": [(io.BytesIO(raw), name) for name, raw in files]})
+        assert resp.status_code == 200
+        return resp.get_json()["html"]
+
+    html = upload(("a.eml", old), ("b.eml", b"Subject: hi\r\nFrom: x@example.com\r\n\r\nhello"))
+    assert "247.00 ₽" in html and "b.eml: не письмо со счётом" in html
+    assert db.query(Expense).filter_by(kind=ExpenseKind.CHARGE).one().amount == Decimal("247.00")
+    assert "a.eml: уже разобрано раньше" in upload(("a.eml", old))

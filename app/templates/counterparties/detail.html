@@ -242,6 +242,14 @@
       </td>
       <td class="no-sort text-end text-nowrap">
         <button class="btn btn-sm btn-primary btn-icon-square" data-bs-toggle="modal" data-bs-target="#editExpenseModal{{ e.id }}" title="{{ _('Изменить') }}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+        {% if counterparty.prepaid %}
+        {# Та же форма, что у кнопки в окне правки (moveExpenseForm в модалке ниже):
+           счета на оплату — верхняя таблица, акты / УПД — нижняя. #}
+        <button type="submit" form="moveExpenseForm{{ e.id }}" class="btn btn-sm btn-outline-secondary btn-icon-square"
+                title="{{ _('Перенести в акты / УПД') if e.kind.value == 'INVOICE' else _('Перенести в счета на оплату') }}">
+          <i class="bi {{ 'bi-arrow-down' if e.kind.value == 'INVOICE' else 'bi-arrow-up' }}" aria-hidden="true"></i>
+        </button>
+        {% endif %}
         <form method="post" action="{{ url_for('counterparties.delete_expense', counterparty_id=counterparty.id, expense_id=e.id) }}" class="d-inline"
               onsubmit="return confirm('{{ _('Удалить запись вместе с прикреплёнными файлами?') }}')">
           <button class="btn btn-sm btn-outline-danger btn-icon-square" title="{{ _('Удалить') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>

@@ -137,6 +137,11 @@ def test_turning_prepaid_on_and_moving_to_invoices(app, db, client):
     })
     assert database.db_session.get(Expense, expense.id).kind == ExpenseKind.CHARGE
 
+    # Перенос — и значком в строке таблицы, и кнопкой в окне правки.
+    page = client.get(f"/counterparties/{counterparty.id}").get_data(as_text=True)
+    assert page.count(f'form="moveExpenseForm{expense.id}"') == 2
+    assert 'title="Перенести в счета на оплату"' in page
+
     resp = client.post(f"/counterparties/{counterparty.id}/expenses/{expense.id}/move")
     assert resp.status_code == 302
     cp = _reload(counterparty.id)

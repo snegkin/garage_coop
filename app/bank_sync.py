@@ -1271,7 +1271,65 @@ def _find_account_by_number(account_number: str):
 # доработке регэкспа доля распознавания на этом образце упадёт — это
 # регрессия, см. tests/test_bank_sync.py:
 # test_account_number_extraction_against_statement_sample.
-_ACCOUNT_NUMBER_RE = re.compile(r"л\s*/?\s*с\s*и?\s*[:№]?\s*(\d+)", re.IGNORECASE)
+# Сам номер — по формату из настроек (AccountNumberSettings, страница
+# «Формат номеров счетов»): у счёта пени впереди penalty_prefix (по
+# умолчанию «П»: П10370 — так его пишет и наша же квитанция ПД-4 в QR),
+# а код вида взноса (FeeType.type_code) и код электричества обычно цифры,
+# но могут быть и буквами. Поэтому шаблон собирается из настроек при
+# разборе (_account_number_re), а не задан раз и навсегда.
+_ACCOUNT_LABEL_RE = r"л\s*/?\s*с\s*и?\s*[:№]?\s*"
+
+# Банки и плательщики порой пишут латиницей буквы, внешне неотличимые от
+# кириллицы: префикс «Р»/«С» и т.п. принимаем в обоих написаниях.
+_HOMOGLYPHS = dict(zip("АВЕКМНОРСТХ", "ABEKMHOPCTX"))
+_HOMOGLYPHS.update({v: k for k, v in _HOMOGLYPHS.items()})
+
+
+def _letters_re(text: str) -> str:
+    parts = []
+    for ch in text:
+        alt = _HOMOGLYPHS.get(ch.upper())  # регистр — через re.IGNORECASE
+        parts.append(f"[{re.escape(ch)}{re.escape(alt)}]" if alt else re.escape(ch))
+    return "".join(parts)
+
+
+def _account_number_format() -> tuple[str, tuple[str, ...]]:
+    """(префикс пени, буквенные коды видов) из настроек кооператива. Без
+    базы (разбор вне приложения) — формат по умолчанию: «П», коды цифрами."""
+    from .models import AccountNumberSettings, FeeType
+    if database.db_session is None:
+        return "П", ()
+    settings = database.db_session.query(AccountNumberSettings).first()
+    codes = [ft.type_code for ft in database.db_session.query(FeeType).filter(FeeType.type_code.isnot(None))]
+    prefix = settings.penalty_prefix if settings is not None and settings.penalty_prefix is not None else "П"
+    if settings is not None and settings.type_code:
+        codes.append(settings.type_code)
+    letter_codes = sorted({c.strip() for c in codes if c and c.strip() and not c.strip().isdigit()}, key=len, reverse=True)
+    return prefix.strip(), tuple(letter_codes)
+
+
+_account_number_re_cache: dict[tuple, re.Pattern] = {}
+
+
+def _account_number_re(prefix: str, letter_codes: tuple[str, ...]) -> re.Pattern:
+    key = (prefix, letter_codes)
+    pattern = _account_number_re_cache.get(key)
+    if pattern is None:
+        prefix_part = rf"(?P<prefix>{_letters_re(prefix)})?\s*" if prefix else ""
+        code_part = "(?:" + "|".join(_letters_re(c) for c in letter_codes) + ")?" if letter_codes else ""
+        pattern = re.compile(rf"{_ACCOUNT_LABEL_RE}{prefix_part}(?P<number>{code_part}\d+)", re.IGNORECASE)
+        _account_number_re_cache[key] = pattern
+    return pattern
+
+
+def _canonical_code(number: str, letter_codes: tuple[str, ...]) -> str:
+    """Буквенный код вида — в написании из настроек (регистр, кириллица)."""
+    if number[:1].isdigit():
+        return number
+    for code in letter_codes:
+        if re.match(_letters_re(code), number, re.IGNORECASE):
+            return code + number[len(code):]
+    return number
 
 # Агрегированное зачисление по реестру платежей — банк одной проводкой
 # переводит сумму сразу за НЕСКОЛЬКО платежей физлиц, принятых через
@@ -1311,9 +1369,11 @@ def extract_account_number(text: str | None) -> str | None:
     if not text:
         return None
     # Сначала ищем «ЛС 12345» в тексте
-    m = _ACCOUNT_NUMBER_RE.search(text)
+    prefix, letter_codes = _account_number_format()
+    m = _account_number_re(prefix, letter_codes).search(text)
     if m:
-        return m.group(1)
+        number = _canonical_code(m.group("number"), letter_codes)
+        return prefix + number if prefix and m.group("prefix") else number
     return None
 
 

@@ -461,6 +461,38 @@ def test_extract_account_number_variants():
     assert bank_sync.extract_account_number(None) is None
 
 
+def test_extract_account_number_penalty_account():
+    """Счёт пени — с «П»: так его пишет QR нашей же квитанции ПД-4."""
+    text = ("ЛС П10370; ЛС П10370 Пеня по членскому взносу, гараж №37;"
+            "Головачев Сергей Владимирович. НДС не облагается")
+    assert bank_sync.extract_account_number(text) == "П10370"
+    assert bank_sync.extract_account_number("лс п10370") == "П10370"
+    assert bank_sync.extract_account_number("ЛС ПЕНЯ") is None
+
+
+def test_extract_account_number_follows_configured_format(app, db):
+    """Формат номеров настраивается: префикс пени и буквенные коды видов
+    берутся из настроек, латиница, похожая на кириллицу, тоже узнаётся."""
+    from app.models import AccountNumberSettings, FeeType
+    db.add(AccountNumberSettings(garage_digits=3, owner_digits=1, type_code="9", penalty_prefix="ПН-"))
+    db.add(FeeType(code="x_target", name="Целевой", type_code="Ц"))
+    db.commit()
+
+    assert bank_sync.extract_account_number("ЛС ПН-10370 пеня") == "ПН-10370"
+    assert bank_sync.extract_account_number("ЛС пн-10370") == "ПН-10370"
+    assert bank_sync.extract_account_number("ЛС Ц0370 целевой") == "Ц0370"
+    assert bank_sync.extract_account_number("ЛС ПН-ц0370") == "ПН-Ц0370"
+    assert bank_sync.extract_account_number("ЛС П10370") is None  # старый префикс больше не номер
+    assert bank_sync.extract_account_number("ЛС 10370") == "10370"
+
+
+def test_extract_account_number_accepts_latin_lookalikes(app, db):
+    from app.models import AccountNumberSettings
+    db.add(AccountNumberSettings(garage_digits=3, owner_digits=1, type_code="9", penalty_prefix="Р"))
+    db.commit()
+    assert bank_sync.extract_account_number("ЛС P10370") == "Р10370"  # латинская P → кириллическая Р
+
+
 def test_extract_account_number_slash_and_three_letter_variants():
     """Найдено на реальной выписке (структура и форматы сохранены как есть
     в tests/fixtures/statement_sample.csv, но все ФИО/ИНН/адреса/номера

@@ -40,6 +40,8 @@ sudo -u coop bash -c 'set -a; . /home/coop/garage_coop/.env; set +a; \
 `file, photo_id, date, garage, meter_number, reading, suggested_reading, suggested_meter_number, reading_ok, meter_ok`.
 Персональных данных нет, только номера гаражей и счётчиков.
 
+У счётчиков с пометкой «Номер написан от руки» (галочка в карточке счётчика гаража) `meter_number` и `meter_ok` пустые: рукописный номер распознавание не ищет, и в обучение номеров такие фото не идут. Показания с них идут как обычно.
+
 Забрать к себе и убрать с сервера:
 
 ```sh

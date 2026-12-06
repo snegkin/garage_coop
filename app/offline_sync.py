@@ -839,7 +839,7 @@ def receive_entries(items: list, photo_for) -> list[dict]:
 def _photo_doubt(result: dict) -> str:
     """Почему не внесено само — текст для страницы разбора."""
     parts = list(result.get("warnings") or [])
-    if not parts and result.get("meter_status") not in SURE_METER:
+    if not parts and result.get("meter_status") not in SURE_METER + ("handwritten",):
         parts.append("Номер счётчика на фото не прочитан — проверьте, тот ли это счётчик.")
     options = [o["value"] for o in result.get("options") or []][:4]
     if options:
@@ -880,7 +880,9 @@ def recognize_photo_entry(entry: FieldEntry) -> None:
     photo.suggested_reading = Decimal(result["suggestion"]) if result["suggestion"] else None
     photo.suggested_meter_number = result["meter_number"] if result["meter_status"] in SURE_METER else None
     p["options"] = [o["value"] for o in result["options"]][:4]
-    sure = result["suggestion"] and result["meter_status"] in SURE_METER and not result["warnings"]
+    # Номер от руки не проверить по фото — гараж указан в самой записи.
+    sure = (result["suggestion"] and result["meter_status"] in SURE_METER + ("handwritten",)
+            and not result["warnings"])
     if not sure:
         entry.payload = json.dumps(p, ensure_ascii=False)
         entry.status, entry.message = "review", _photo_doubt(result)

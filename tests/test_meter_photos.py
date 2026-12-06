@@ -260,3 +260,37 @@ def test_control_meter_number_saved_from_form(db, client):
     login(client, "board_cm", "pass12345")
     client.post("/control-meters/new", data={"name": "ВРУ-2", "parent_kind": "root", "meter_number": " 0123456 "})
     assert db.query(ControlMeter).filter_by(name="ВРУ-2").one().meter_number == "0123456"
+
+
+def test_handwritten_number_not_matched_nor_warned(db, client, ocr, monkeypatch):
+    """Номер от руки: OCR прочитал его похожим на номер другого гаража — сайт
+    не узнаёт по нему счётчик и не предупреждает, что номер не найден."""
+    monkeypatch.setattr(meter_photos, "shrink_image", lambda p: None)
+    g1, g2, other, m1, m2 = _setup(db)
+    m2.serial_handwritten = True
+    db.commit()
+    ocr["tokens"] = [tok("55501234", (100, 400, 300, 440)), tok("00845.2", (100, 100, 500, 220))]
+    login(client, "owner_mp", "pass12345")
+
+    data = _upload(client).get_json()
+    assert data["garage_id"] is None  # по рукописному номеру гараж не выбирается
+
+    data = _upload(client, garage_id=g2.id).get_json()
+    assert data["meter_status"] == "handwritten"
+    assert data["suggestion"] == "845.2"
+    assert not data["warnings"]
+
+
+def test_handwritten_checkbox_saved(db, client):
+    g1, g2, other, m1, m2 = _setup(db)
+    login(client, "board_mp", "pass12345")
+    resp = client.post(f"/garages/{g1.id}/electricity/meter/{m1.id}/edit",
+                       data={"meter_number": m1.meter_number, "serial_handwritten": "1"})
+    assert resp.status_code == 302
+    db.refresh(m1)
+    assert m1.serial_handwritten
+    page = client.get(f"/garages/{g1.id}?tab=account").get_data(as_text=True)
+    assert "написан от руки" in page
+    client.post(f"/garages/{g1.id}/electricity/meter/{m1.id}/edit", data={"meter_number": m1.meter_number})
+    db.refresh(m1)
+    assert not m1.serial_handwritten

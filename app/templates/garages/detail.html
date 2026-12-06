@@ -550,7 +550,7 @@
     {% endif %}
     {% if current_meter %}
     <table class="table table-bordered bg-body">
-      <tr><th style="width:350px">{{ _("Номер счётчика") }}</th><td>{{ current_meter.meter_number }}</td></tr>
+      <tr><th style="width:350px">{{ _("Номер счётчика") }}</th><td>{{ current_meter.meter_number }}{% if current_meter.serial_handwritten %} <span class="text-muted small">({{ _("написан от руки") }})</span>{% endif %}</td></tr>
       <tr><th>{{ _("Дата установки") }}</th><td>{{ fmt_date(current_meter.installed_date) }}</td></tr>
       <tr><th>{{ _("Дата опломбировки") }}</th><td>{{ fmt_date(current_meter.sealed_date) }}</td></tr>
       <tr><th>{{ _("Показания при установке") }}</th><td>{{ fmt2(current_meter.initial_reading) if current_meter.initial_reading is not none else "—" }}</td></tr>
@@ -607,6 +607,10 @@
                 <div class="col-md-6">
                   <label class="form-label">{{ _("Номер счётчика") }}</label>
                   <input class="form-control form-control-sm" name="meter_number" required>
+                  <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" name="serial_handwritten" value="1" id="replaceMeterHandwritten">
+                    <label class="form-check-label small" for="replaceMeterHandwritten" title="{{ _('Распознавание по фото не будет искать номер на таком счётчике') }}">{{ _("Номер написан от руки") }}</label>
+                  </div>
                 </div>
                 <div class="col-md-6">
                   <label class="form-label">{{ _("Показания при установке") }}</label>
@@ -658,6 +662,10 @@
                 <div class="col-md-6">
                   <label class="form-label">{{ _("Номер счётчика") }}</label>
                   <input class="form-control form-control-sm" name="meter_number" value="{{ current_meter.meter_number }}" required>
+                  <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" name="serial_handwritten" value="1" id="editMeterHandwritten"{% if current_meter.serial_handwritten %} checked{% endif %}>
+                    <label class="form-check-label small" for="editMeterHandwritten" title="{{ _('Распознавание по фото не будет искать номер на таком счётчике') }}">{{ _("Номер написан от руки") }}</label>
+                  </div>
                 </div>
                 <div class="col-md-6">
                   <label class="form-label">{{ _("Показания при установке") }}</label>

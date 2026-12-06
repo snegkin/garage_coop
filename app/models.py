@@ -2724,6 +2724,10 @@ class ElectricityMeter(Base):
     initial_reading: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     meter_seal_number: Mapped[str | None] = mapped_column(String(50))       # пломба на счётчике
     breaker_seal_number: Mapped[str | None] = mapped_column(String(50))    # пломба на вводном автомате
+    # Номер на старом счётчике написан от руки: распознавание по фото его
+    # не ищет (рукописные цифры OCR читает неверно и узнаёт не тот счётчик),
+    # и такие снимки не идут в обучающий набор номеров (app/meter_photos.py).
+    serial_handwritten: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     comment: Mapped[str | None] = mapped_column(Text)
 
     garage: Mapped["Garage"] = relationship(back_populates="meters")

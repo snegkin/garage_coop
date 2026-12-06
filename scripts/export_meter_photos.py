@@ -16,6 +16,9 @@
     file, photo_id, date, garage, meter_number, reading,
     suggested_reading, suggested_meter_number, reading_ok, meter_ok
 Персональных данных нет: только номера гаражей и счётчиков.
+У счётчика с номером от руки (ElectricityMeter.serial_handwritten)
+meter_number и meter_ok пустые: номер на таком фото не распознаётся
+и в обучение номеров не идёт, показания — идут.
 """
 import csv
 import os
@@ -64,13 +67,15 @@ def main(argv):
                 else:
                     reading, meter = photo.reading, photo.meter
                     where = photo.garage.number if photo.garage else ""
+                handwritten = bool(meter is not None and getattr(meter, "serial_handwritten", False))
+                number = "" if handwritten or meter is None else (meter.meter_number or "")
                 writer.writerow([
                     name, photo.id, reading.reading_date.isoformat(), where,
-                    (meter.meter_number or "") if meter else "", reading.reading,
+                    number, reading.reading,
                     photo.suggested_reading if photo.suggested_reading is not None else "",
                     photo.suggested_meter_number or "",
                     int(photo.suggested_reading is not None and photo.suggested_reading == reading.reading),
-                    int(bool(meter and photo.suggested_meter_number == meter.meter_number)),
+                    "" if not number else int(photo.suggested_meter_number == meter.meter_number),
                 ])
                 rows += 1
     print(f"{rows} фото → {out_dir}")

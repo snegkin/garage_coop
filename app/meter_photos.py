@@ -98,6 +98,8 @@ class Target:
         self.key = f"{'c' if self.is_control else 'g'}{obj.id}"
         self.meter = None if self.is_control else _current_meter(obj)
         self.meter_number = obj.meter_number if self.is_control else self.meter.meter_number
+        # Рукописный номер по фото не ищется (ElectricityMeter.serial_handwritten).
+        self.handwritten = not self.is_control and bool(self.meter.serial_handwritten)
 
     @property
     def label(self):
@@ -205,7 +207,9 @@ def analyze(photo, garages, garage_id=None, control_meters=(), target_key=None):
     numbers = extract_numbers(tokens)
     targets = _targets(garages, control_meters)
     by_key = {t.key: t for t in targets}
-    match = match_meter(numbers, [(i, t.meter_number) for i, t in enumerate(targets) if t.meter_number])
+    match = match_meter(
+        numbers, [(i, t.meter_number) for i, t in enumerate(targets) if t.meter_number and not t.handwritten],
+    )
     matched = targets[match.meter_id] if match else None
 
     warnings = []
@@ -247,7 +251,10 @@ def analyze(photo, garages, garage_id=None, control_meters=(), target_key=None):
         return result
 
     result["meter_number"] = chosen.meter_number
-    if matched is chosen:
+    if chosen.handwritten:
+        # Номер от руки: не сверяется ни с фото, ни с другими счётчиками.
+        result["meter_status"] = "handwritten"
+    elif matched is chosen:
         result["meter_status"] = "matched" if match.score == 1 else "similar"
     elif matched is not None:
         result["meter_status"] = "other"
@@ -267,7 +274,8 @@ def analyze(photo, garages, garage_id=None, control_meters=(), target_key=None):
     days = (dt.date.today() - baseline_date).days if baseline_date else None
 
     options = reading_options(
-        numbers, serial_digits=(match.found if match else digits_only(chosen.meter_number)) or None,
+        numbers,
+        serial_digits=(match.found if match and not chosen.handwritten else digits_only(chosen.meter_number)) or None,
         baseline=baseline, days=days, avg_daily=avg_daily,
     )
     result["options"] = [

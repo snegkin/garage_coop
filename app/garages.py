@@ -1169,6 +1169,7 @@ def add_electricity_meter(garage_id):
         initial_reading=parse_decimal(initial_reading) if initial_reading else None,
         meter_seal_number=f.get("meter_seal_number") or None,
         breaker_seal_number=f.get("breaker_seal_number") or None,
+        serial_handwritten=bool(f.get("serial_handwritten")),
         comment=f.get("comment") or None,
     )
     database.db_session.add(meter)
@@ -1200,6 +1201,7 @@ def edit_electricity_meter(garage_id, meter_id):
     meter.initial_reading = parse_decimal(initial_reading) if initial_reading else None
     meter.meter_seal_number = f.get("meter_seal_number") or None
     meter.breaker_seal_number = f.get("breaker_seal_number") or None
+    meter.serial_handwritten = bool(f.get("serial_handwritten"))
     meter.comment = f.get("comment") or None
 
     audit.record("electricity_meter.edit", f"Изменён счётчик гаража №{garage.number}: {meter.meter_number}", entity_type="garage", entity_id=garage.id)

@@ -3817,25 +3817,39 @@ function groupContentImages(root) {
 }
 
 // Общий на всю страницу оверлей (см. #lightboxOverlay в базовом шаблоне) —
-// собирает ВСЕ картинки с классом js-lightbox в порядке их появления в DOM
-// (на странице новости/вики это ровно одна статья, поэтому такого порядка
-// достаточно) и даёт по ним листать стрелками/клавиатурой.
+// листает картинки с классом js-lightbox в порядке их появления в DOM.
+// Если картинка лежит внутри [data-lightbox-group] (карточка новости в
+// ленте), листаются только картинки этого блока — чтобы из одной новости
+// не уезжать в фото соседних; без такого предка — все картинки страницы
+// (страница новости/вики, архив камер).
 function initLightbox() {
   var overlay = document.getElementById("lightboxOverlay");
   if (!overlay) return;
-  var images = Array.prototype.slice.call(document.querySelectorAll(".js-lightbox"));
-  if (!images.length) return;
+  var allImages = Array.prototype.slice.call(document.querySelectorAll(".js-lightbox"));
+  if (!allImages.length) return;
 
   var imgEl = overlay.querySelector(".lightbox-image");
   var counterEl = overlay.querySelector(".lightbox-counter");
   var prevBtn = overlay.querySelector(".lightbox-prev");
   var nextBtn = overlay.querySelector(".lightbox-next");
+  var images = allImages;
   var current = 0;
 
-  if (images.length <= 1) {
-    prevBtn.classList.add("d-none");
-    nextBtn.classList.add("d-none");
-    counterEl.classList.add("d-none");
+  function groupOf(img) {
+    var scope = img.closest("[data-lightbox-group]");
+    if (!scope) {
+      return allImages.filter(function (other) { return !other.closest("[data-lightbox-group]"); });
+    }
+    return allImages.filter(function (other) { return other.closest("[data-lightbox-group]") === scope; });
+  }
+
+  function open(img) {
+    images = groupOf(img);
+    var single = images.length <= 1;
+    prevBtn.classList.toggle("d-none", single);
+    nextBtn.classList.toggle("d-none", single);
+    counterEl.classList.toggle("d-none", single);
+    show(images.indexOf(img));
   }
 
   function show(index) {
@@ -3850,8 +3864,8 @@ function initLightbox() {
     imgEl.src = "";
   }
 
-  images.forEach(function (img, index) {
-    img.addEventListener("click", function () { show(index); });
+  allImages.forEach(function (img) {
+    img.addEventListener("click", function () { open(img); });
   });
   overlay.querySelector(".lightbox-close").addEventListener("click", close);
   prevBtn.addEventListener("click", function () { show(current - 1); });

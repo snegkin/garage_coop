@@ -1034,3 +1034,54 @@ def test_debt_categories_lists_electricity_once(app, db):
     assert len(electricity) == 1 and electricity[0]["label"] == "Электроэнергия"
     assert [c["label"] for c in cats].count("Электроэнергия") == 1
     assert any(c["label"] == "Членский взнос" for c in cats)
+
+
+def _penalty_only_debtor(db):
+    """Взнос за 2026 г. оплачен с опозданием, пеня по нему начислена и не
+    оплачена — основного долга нет, осталась одна пеня."""
+    from app.penalty import accrue_penalties
+    _make_coop(db, dues_due_day=31, dues_due_month=3)
+    db.add(KeyRate(rate_percent=Decimal("14.0"), effective_date=dt.date(2026, 1, 1)))
+    person = make_person(db, full_name="Опоздалов Пётр Петрович")
+    garage = make_garage(db, number="37")
+    make_ownership(db, garage, person)
+    regular = FeeType(code="membership", name="Членский взнос", type_code="1")
+    pen = FeeType(code="membership_penalty", name="Пеня по членскому взносу", type_code="1", is_penalty=True)
+    db.add_all([regular, pen])
+    db.flush()
+    account = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=regular.id, account_number="10370")
+    db.add_all([account, MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=pen.id, account_number="П10370")])
+    db.flush()
+    db.add(Charge(account_id=account.id, year=2026, amount=Decimal("797.24")))
+    db.add(Payment(account_id=account.id, date=dt.date(2026, 11, 29), amount=Decimal("797.24")))
+    db.flush()
+    reallocate_member_charges(account)
+    db.commit()
+    accrue_penalties(dt.date(2026, 12, 1))
+    return person
+
+
+def test_list_debtor_persons_finds_penalty_only_debtor(db, client):
+    person = _penalty_only_debtor(db)
+    rows = [r for r in list_debtor_persons() if r["person"].id == person.id]
+    assert len(rows) == 1
+    assert set(rows[0]["debt_by_category"]) == {"penalty"}
+
+
+def test_debt_notice_shows_accrued_penalty_breakdown(db, client):
+    person = _penalty_only_debtor(db)
+    _board_login(db, client)
+
+    body = client.post("/legal-docs/debt-notice", data={"person_id": [str(person.id)]}).get_data(as_text=True)
+    assert "Расчёт пени" in body
+    assert "01.04.2026 — 30.04.2026" in body
+    assert "28.11.2026" in body  # день оплаты (29.11) уже без пени
+    assert "1/150" in body
+
+
+def test_penalty_breakdown_rows_add_up_to_accrued_amount(db, client):
+    from app.penalty import accrued_penalty_entries
+    person = _penalty_only_debtor(db)
+    accrued = db.query(Charge).filter(Charge.penalty_for_charge_id.isnot(None)).one().amount
+    (entry,) = accrued_penalty_entries(person)
+    assert sum(p["amount"] for p in entry["periods"]) == entry["subtotal"] == accrued

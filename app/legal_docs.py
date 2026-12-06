@@ -140,6 +140,22 @@ def list_debtor_persons() -> list[dict]:
             bucket[key] = bucket.get(key, Decimal("0")) - b
             _note_unpaid_years(ma.person_id, key, ma.charges)
 
+    # Пеня — своей категорией "penalty": иначе человек, который погасил
+    # весь основной долг, но не пеню, из подборки пропадает, и уведомление
+    # о ней на бланке не напечатать.
+    penalty_accounts = (
+        database.db_session.query(MemberAccount)
+        .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
+        .filter(FeeType.is_penalty.is_(True))
+        .all()
+    )
+    for ma in penalty_accounts:
+        b = balance(ma)
+        if b < 0:
+            bucket = debt_by_category.setdefault(ma.person_id, {})
+            bucket["penalty"] = bucket.get("penalty", Decimal("0")) - b
+            _note_unpaid_years(ma.person_id, "penalty", ma.charges)
+
     ownerships = database.db_session.query(GarageOwnership).all()
     for o in ownerships:
         garage = o.garage
@@ -200,6 +216,10 @@ def debt_categories() -> list[dict]:
         "label": electricity_fee_type.name if electricity_fee_type else _("Электричество"),
         "default": False,
     })
+    # Пеня в самих документах печатается всегда (build_statement не
+    # фильтрует penalty_rows); галка влияет только на подборку — найти
+    # тех, у кого осталась одна пеня.
+    cats.append({"key": "penalty", "label": _("Пеня"), "default": False})
     return cats
 
 
@@ -835,6 +855,19 @@ def build_yearly_debt_breakdown(person: Person, categories: set[str]) -> list[di
     ]
 
 
+def build_debt_notice_doc(person: Person, categories: set[str]) -> dict:
+    """Данные одного уведомления о задолженности (legal_docs/_macros.html:
+    debt_notice_doc) — и для печати здесь, и для писем Почтой
+    (postal_letters). penalty_entries — расчёт начисленной пени по дням
+    (penalty.accrued_penalty_entries), только если пеня не погашена."""
+    summary = build_statement(person, categories=categories)
+    return {
+        "person": person, "summary": summary,
+        "years": build_yearly_debt_breakdown(person, categories),
+        "penalty_entries": penalty.accrued_penalty_entries(person) if summary["penalty_total"] < 0 else [],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Единая страница выбора должников — один мультивыбор (_debtor_picker.html)
 # и кнопки всех инструментов под ним (уведомление, заказное письмо,
@@ -863,10 +896,7 @@ def debt_notice():
 
     selected = parse_selected_categories(request.form)
     coop, chairman = _coop_and_chairman()
-    docs = [
-        {"person": p, "summary": build_statement(p, categories=selected), "years": build_yearly_debt_breakdown(p, selected)}
-        for p in persons
-    ]
+    docs = [build_debt_notice_doc(p, selected) for p in persons]
 
     context = dict(
         docs=docs, coop=coop, chairman=chairman, today=dt.date.today(), hide_chat_widgets=True,

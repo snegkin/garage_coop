@@ -327,9 +327,57 @@ def compute_charge_penalty_breakdown(
     if current is not None:
         periods.append(current)
 
-    for p in periods:
-        p["amount"] = p["amount"].quantize(Decimal("0.01"))
+    # Строки округляются по отдельности, итог — как у compute_charge_penalty
+    # (округлена сумма по дням): копейку расхождения отдаём последней строке,
+    # чтобы строки расчёта сходились с начисленной пеней.
+    if periods:
+        total = sum((p["amount"] for p in periods), Decimal("0")).quantize(Decimal("0.01"))
+        for p in periods:
+            p["amount"] = p["amount"].quantize(Decimal("0.01"))
+        periods[-1]["amount"] += total - sum((p["amount"] for p in periods), Decimal("0"))
     return periods
+
+
+def accrued_penalty_entries(person) -> list[dict]:
+    """
+    Расчёт уже НАЧИСЛЕННОЙ пени человека — по каждому его обычному
+    начислению, по которому cron считал пеню, раскладка по периодам
+    (compute_charge_penalty_breakdown) от начала просрочки по
+    penalty_calculated_through, то есть ровно за те дни, за которые пеня
+    проведена бухгалтерией, а не «по сегодня», как судебный расчёт
+    persons.penalty_calculation. Для уведомления о задолженности: когда
+    основной долг погашен и остались одни пени, это единственное место,
+    где видно, откуда сумма. Итог может отличаться от начисленного на
+    копейки (каждый запуск cron округляет свою часть отдельно).
+    [{charge, account, periods, subtotal}], отсортировано по виду взноса и году.
+    """
+    coop = database.db_session.query(Cooperative).first()
+    charges = (
+        database.db_session.query(Charge)
+        .join(MemberAccount, Charge.account_id == MemberAccount.id)
+        .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
+        .filter(FeeType.is_penalty.is_(False), MemberAccount.person_id == person.id,
+                Charge.penalty_calculated_through.isnot(None))
+        .all()
+    )
+    if coop is None or not charges:
+        return []
+    key_rows = database.db_session.query(KeyRate).order_by(KeyRate.effective_date).all()
+    key_dates = [r.effective_date for r in key_rows]
+    key_rates = [r.rate_percent for r in key_rows]
+    amnesties = load_amnesty_periods(coop)
+    entries = []
+    for charge in charges:
+        periods = compute_charge_penalty_breakdown(
+            charge, coop, charge.penalty_calculated_through, key_dates, key_rates, amnesties,
+        )
+        if periods:
+            entries.append({
+                "charge": charge, "account": charge.account, "periods": periods,
+                "subtotal": sum((p["amount"] for p in periods), Decimal("0")),
+            })
+    entries.sort(key=lambda e: (e["account"].fee_type.name, e["charge"].year))
+    return entries
 
 
 def accrue_penalties(target_date: dt.date | None = None) -> dict:

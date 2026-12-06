@@ -64,9 +64,8 @@ from . import database
 from . import audit
 from .i18n import translate as _
 from .auth import roles_required
-from .persons import build_statement
 from .legal_docs import (
-    build_yearly_debt_breakdown, parse_selected_categories, debt_notice_default_intro, debt_notice_default_closing,
+    build_debt_notice_doc, parse_selected_categories, debt_notice_default_intro, debt_notice_default_closing,
     default_debt_categories,
 )
 from .models import (
@@ -169,11 +168,7 @@ def _render_debt_notice_pdf(
     претензии, см. докстринг модуля) — письмо по Почте формируется на ту
     же задолженность, что попала бы в уведомление/иск, а не на вообще
     весь баланс человека."""
-    docs = [{
-        "person": person, "summary": build_statement(person, categories=categories),
-        "years": build_yearly_debt_breakdown(person, categories),
-        "intro_text": intro_text, "closing_text": closing_text,
-    }]
+    docs = [{**build_debt_notice_doc(person, categories), "intro_text": intro_text, "closing_text": closing_text}]
     return _render_letter_pdf(docs, coop, chairman, today)
 
 

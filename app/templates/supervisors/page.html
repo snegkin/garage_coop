@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Старшие по гаражам") }}{% endblock %}
+{% block content %}
+<h3 class="mb-3">{{ _("Старшие по гаражам") }}</h3>
+<p class="text-muted" style="max-width:760px">{{ _("Старший видит в списках гаражей и людей только свои гаражи и людей при них; весь кооператив — кнопкой «Все». Гаражи старшего выделяются на схеме.") }}</p>
+
+<div style="max-width:760px">
+{% if supervisors %}
+<table class="table bg-body align-middle">
+  <tbody>
+  {% for person, count, spec in supervisors %}
+  <tr>
+    <td><a href="{{ url_for('persons.detail', person_id=person.id) }}">{{ person.full_name }}</a>
+      <div class="small text-muted">{{ spec }}</div></td>
+    <td class="text-nowrap text-end">{{ count }}</td>
+    <td class="text-nowrap text-end">
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('supervisors.edit', person_id=person.id) }}"><i class="bi bi-map" aria-hidden="true"></i> {{ _("Гаражи на схеме") }}</a>
+      <form method="post" action="{{ url_for('supervisors.delete', person_id=person.id) }}" data-ajax class="d-inline"
+            onsubmit="return confirm('{{ _('Снять старшего со всех гаражей?') }}')">
+        <button class="btn btn-sm btn-outline-danger" title="{{ _('Больше не старший') }}" aria-label="{{ _('Больше не старший') }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="text-muted">{{ _("Старших пока нет.") }}</p>
+{% endif %}
+
+<h5 class="mt-4">{{ _("Добавить старшего") }}</h5>
+<form method="get" action="{{ url_for('supervisors.edit') }}" class="bg-body p-3 rounded border d-flex gap-2 align-items-start">
+  <div class="flex-grow-1">
+    <select class="form-select" name="person_id" data-searchable required>
+      <option value="">{{ _("— выберите человека —") }}</option>
+      {% for id, label in candidates %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn btn-primary text-nowrap">{{ _("Выбрать гаражи") }}</button>
+</form>
+</div>
+{% endblock %}

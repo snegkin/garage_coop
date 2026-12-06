@@ -9,6 +9,9 @@
   {% endif %}
 </div>
 
+{% from "_scope_tabs.html" import scope_tabs %}
+{{ scope_tabs(scopes, scope, "garages.list_garages") }}
+
 {{ stats_row([
   (stats.total, _("всего гаражей"), ""),
   (stats.with_power, _("с электричеством"), "power"),

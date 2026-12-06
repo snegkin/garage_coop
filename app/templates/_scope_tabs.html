@@ -1,0 +1,11 @@
+{# Охват списка (app/supervisors.py): «Мои гаражи» / «Старшие» / «Все».
+   scopes — [(код, подпись, число)], scope — текущий, endpoint — список. #}
+{% macro scope_tabs(scopes, scope, endpoint) %}
+{% if scopes|length > 1 %}
+<div class="btn-group btn-group-sm mb-3" role="group" aria-label="{{ _('Какие показывать') }}">
+  {% for code, label, count in scopes %}
+  <a class="btn btn-outline-primary{{ ' active' if code == scope }}" href="{{ url_for(endpoint, scope=code) }}"{% if code == scope %} aria-current="page"{% endif %}>{{ _(label) }} ({{ count }})</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}

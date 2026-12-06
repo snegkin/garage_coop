@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Гаражи старшего") }}{% endblock %}
+{% block content %}
+<style>
+  #supSvg { width: 100%; height: auto; display: block; user-select: none; -webkit-user-select: none; }
+  #supSvg.sup-frame { touch-action: none; cursor: crosshair; }
+  #supSvg .sup-road { fill: var(--bs-tertiary-bg); stroke: none; }
+  #supSvg .sup-building { fill: var(--bs-secondary-bg); stroke: var(--bs-secondary-color); stroke-dasharray: 4 3; }
+  #supSvg .sup-garage { fill: var(--bs-body-bg); stroke: var(--bs-border-color); cursor: pointer; }
+  #supSvg .sup-garage:hover { stroke: var(--bs-emphasis-color); stroke-width: 3; }
+  #supSvg .sup-other { fill: var(--bs-warning-bg-subtle); stroke: var(--bs-warning-border-subtle); }
+  #supSvg .sup-mine { fill: var(--bs-primary); stroke: var(--bs-primary); }
+  #supSvg .sup-unlinked { fill: none; stroke: var(--bs-secondary-color); stroke-dasharray: 5 4; pointer-events: none; }
+  #supSvg .sup-label { fill: var(--bs-emphasis-color); font-family: var(--bs-body-font-family); font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke; stroke: var(--bs-body-bg); stroke-width: 3px; stroke-linejoin: round; }
+  #supSvg .sup-label-mine { fill: #fff; stroke: var(--bs-primary); }
+  #supSvg .sup-rect { fill: var(--bs-primary); fill-opacity: .12; stroke: var(--bs-primary); stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .sup-swatch { display: inline-block; width: 14px; height: 14px; border-radius: .2rem; vertical-align: -2px; margin-right: .25rem; border: 1px solid; }
+</style>
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+  <h3 class="mb-0">{{ person.full_name }}</h3>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('supervisors.page') }}">{{ _("Все старшие") }}</a>
+</div>
+<p class="text-muted small mb-2">{{ _("Нажмите на гараж, чтобы выбрать его или снять. Несколько сразу — протяните рамку мышью; на телефоне — включите «Рамкой». Рамка вокруг уже выбранных гаражей снимает их.") }}</p>
+
+<form method="post" action="{{ url_for('supervisors.edit', person_id=person.id) }}" data-ajax id="supForm">
+  <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+    <button class="btn btn-primary btn-sm">{{ _("Сохранить") }}</button>
+    <span class="small">{{ _("Выбрано гаражей") }}: <strong id="supCount">0</strong></span>
+    <span class="ms-auto d-flex gap-2">
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="supFrameBtn" aria-pressed="false"><i class="bi bi-bounding-box" aria-hidden="true"></i> {{ _("Рамкой") }}</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="supRotate" title="{{ _('Повернуть схему') }}" aria-label="{{ _('Повернуть схему') }}"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-danger" id="supClear">{{ _("Снять все") }}</button>
+    </span>
+  </div>
+  <div class="small text-muted mb-2">
+    <span class="sup-swatch" style="background:var(--bs-primary);border-color:var(--bs-primary)"></span>{{ _("выбраны") }}
+    <span class="sup-swatch ms-3" style="background:var(--bs-warning-bg-subtle);border-color:var(--bs-warning-border-subtle)"></span>{{ _("у другого старшего") }}
+  </div>
+  <div id="supInputs"></div>
+  <div class="border rounded bg-body mb-3" id="supMapBox">
+    <svg id="supSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+  <p id="supNoMap" class="text-muted d-none">{{ _("Схема территории не нарисована — отметьте гаражи галочками ниже.") }}</p>
+
+  {% if unplaced %}
+  <h6 class="text-muted">{{ _("Гаражи, которых нет на схеме") }}</h6>
+  <div class="d-flex flex-wrap gap-3 mb-3">
+    {% for garage in unplaced %}
+    <div class="form-check">
+      <input class="form-check-input sup-check" type="checkbox" name="garage_id" value="{{ garage.id }}" id="supG{{ garage.id }}" {{ 'checked' if garage.id in selected }}>
+      <label class="form-check-label" for="supG{{ garage.id }}">№ {{ garage.number }}</label>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</form>
+
+<script>
+(function () {
+  var MAP = {{ map_data|tojson }};
+  var W = MAP.width, H = MAP.height, NS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("supSvg"), inputs = document.getElementById("supInputs");
+  var selected = {};
+  var placed = {};
+  MAP.shapes.forEach(function (s) { if (s.kind === "garage" && s.garage_id) placed[s.garage_id] = true; });
+  {{ selected|tojson }}.forEach(function (id) { if (placed[id]) selected[id] = true; });
+  var rotated = false, frameMode = false;
+  try { rotated = localStorage.getItem("gmRotated") === "1"; } catch (e) {}
+
+  function view(p) { return rotated ? [p[1], W - p[0]] : [p[0], p[1]]; }
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function centroid(pts) {
+    var x = 0, y = 0;
+    pts.forEach(function (p) { x += p[0]; y += p[1]; });
+    return [x / pts.length, y / pts.length];
+  }
+  function dims(pts) {
+    var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+    return [Math.max.apply(null, xs) - Math.min.apply(null, xs), Math.max.apply(null, ys) - Math.min.apply(null, ys)];
+  }
+
+  function sync() {
+    inputs.innerHTML = "";
+    var n = 0;
+    Object.keys(selected).forEach(function (id) {
+      var i = document.createElement("input");
+      i.type = "hidden"; i.name = "garage_id"; i.value = id;
+      inputs.appendChild(i);
+      n++;
+    });
+    document.querySelectorAll(".sup-check").forEach(function (c) { if (c.checked) n++; });
+    document.getElementById("supCount").textContent = n;
+  }
+
+  var garageShapes = MAP.shapes.filter(function (s) { return s.kind === "garage"; });
+  if (!garageShapes.length) {
+    document.getElementById("supMapBox").classList.add("d-none");
+    document.getElementById("supNoMap").classList.remove("d-none");
+  }
+
+  function render() {
+    svg.innerHTML = "";
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    garageShapes.forEach(function (s) { s.points.map(view).forEach(function (p) {
+      x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
+    }); });
+    if (x0 === Infinity) return;
+    var pad = Math.max(x1 - x0, y1 - y0) * 0.02;
+    svg.setAttribute("viewBox", [x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad].map(Math.round).join(" "));
+    var widths = garageShapes.map(function (s) { var d = dims(s.points.map(view)); return Math.min(d[0], d[1]); })
+      .sort(function (a, b) { return a - b; });
+    var font = widths[Math.floor(widths.length / 2)] / 2.1;
+    var order = { road: 0, building: 1, garage: 2 };
+    var labels = [];
+    MAP.shapes.slice().sort(function (a, b) { return order[a.kind] - order[b.kind]; }).forEach(function (s) {
+      var pts = s.points.map(view);
+      var cls = "sup-" + s.kind;
+      var info = s.garage_id && MAP.garages[s.garage_id];
+      if (s.kind === "garage") {
+        if (!info) cls = "sup-unlinked";
+        else if (selected[s.garage_id]) cls += " sup-mine";
+        else if (info.others) cls += " sup-other";
+      }
+      var poly = el("polygon", { points: pts.map(function (p) { return p.join(","); }).join(" "), "class": cls }, svg);
+      if (s.kind === "garage" && info) {
+        poly.setAttribute("data-garage-id", s.garage_id);
+        el("title", {}, poly).textContent = "№ " + info.number + (info.others ? " — " + info.others : "");
+        labels.push([centroid(pts), info.number, !!selected[s.garage_id]]);
+      } else if (s.kind === "garage" && s.label) {
+        labels.push([centroid(pts), s.label, false]);
+      }
+    });
+    labels.forEach(function (l) {
+      el("text", { x: l[0][0], y: l[0][1], "font-size": font, "class": "sup-label" + (l[2] ? " sup-label-mine" : "") }, svg)
+        .textContent = l[1];
+    });
+  }
+
+  function toPoint(evt) {
+    var pt = svg.createSVGPoint();
+    pt.x = evt.clientX; pt.y = evt.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  }
+
+  // Нажали и повели — рамка (мышью всегда, пальцем — в режиме «Рамкой»);
+  // нажали и отпустили на гараже — выбрать/снять его.
+  var start = null, startClient = null, startGarage = null, rect = null;
+  svg.addEventListener("pointerdown", function (evt) {
+    if (evt.button && evt.button !== 0) return;
+    start = toPoint(evt);
+    startClient = [evt.clientX, evt.clientY];
+    startGarage = evt.target.closest ? evt.target.closest("[data-garage-id]") : null;
+    rect = null;
+    if (evt.pointerType === "mouse" || frameMode) svg.setPointerCapture(evt.pointerId);
+  });
+  svg.addEventListener("pointermove", function (evt) {
+    if (!start || !(evt.pointerType === "mouse" || frameMode)) return;
+    if (!rect && Math.hypot(evt.clientX - startClient[0], evt.clientY - startClient[1]) < 6) return;
+    var p = toPoint(evt);
+    if (!rect) rect = el("rect", { "class": "sup-rect" }, svg);
+    rect.setAttribute("x", Math.min(start.x, p.x)); rect.setAttribute("y", Math.min(start.y, p.y));
+    rect.setAttribute("width", Math.abs(p.x - start.x)); rect.setAttribute("height", Math.abs(p.y - start.y));
+  });
+  svg.addEventListener("pointerup", function (evt) {
+    if (!start) return;
+    if (rect) {
+      var p = toPoint(evt);
+      var rx0 = Math.min(start.x, p.x), rx1 = Math.max(start.x, p.x), ry0 = Math.min(start.y, p.y), ry1 = Math.max(start.y, p.y);
+      var inside = garageShapes.filter(function (s) {
+        if (!s.garage_id || !MAP.garages[s.garage_id]) return false;
+        var c = centroid(s.points.map(view));
+        return c[0] >= rx0 && c[0] <= rx1 && c[1] >= ry0 && c[1] <= ry1;
+      }).map(function (s) { return s.garage_id; });
+      var allOn = inside.length && inside.every(function (id) { return selected[id]; });
+      inside.forEach(function (id) { if (allOn) delete selected[id]; else selected[id] = true; });
+    } else {
+      if (startGarage) {
+        var id = startGarage.getAttribute("data-garage-id");
+        if (selected[id]) delete selected[id]; else selected[id] = true;
+      }
+    }
+    start = null; rect = null;
+    render(); sync();
+  });
+  svg.addEventListener("pointercancel", function () { start = null; if (rect) { rect.remove(); rect = null; } });
+
+  document.getElementById("supFrameBtn").addEventListener("click", function () {
+    frameMode = !frameMode;
+    this.classList.toggle("active", frameMode);
+    this.setAttribute("aria-pressed", frameMode ? "true" : "false");
+    svg.classList.toggle("sup-frame", frameMode);
+  });
+  document.getElementById("supRotate").addEventListener("click", function () {
+    rotated = !rotated;
+    try { localStorage.setItem("gmRotated", rotated ? "1" : "0"); } catch (e) {}
+    render();
+  });
+  document.getElementById("supClear").addEventListener("click", function () {
+    selected = {};
+    document.querySelectorAll(".sup-check").forEach(function (c) { c.checked = false; });
+    render(); sync();
+  });
+  document.querySelectorAll(".sup-check").forEach(function (c) { c.addEventListener("change", sync); });
+
+  render(); sync();
+})();
+</script>
+{% endblock %}

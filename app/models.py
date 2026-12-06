@@ -1841,6 +1841,11 @@ class User(Base):
     # другому админу) — доступ остаётся, пропадают только пункты меню
     # (permissions.shows). Коды через запятую.
     hidden_sections: Mapped[str | None] = mapped_column(String(200))
+    # Последний выбранный охват списков гаражей и людей (app/supervisors.py:
+    # "mine" — гаражи, за которые человек старший, "seniors" — только
+    # старшие, "all"). Пусто — «мои», если есть закреплённые гаражи.
+    garages_scope: Mapped[str | None] = mapped_column(String(10))
+    persons_scope: Mapped[str | None] = mapped_column(String(10))
     # Принудительная смена пароля при следующем входе — выставляется при
     # массовом создании учётных записей (setup_wizard.accounts_create),
     # где пароль генерируется автоматически и человек его не выбирал.
@@ -2706,6 +2711,21 @@ class GarageContact(Base):
 
     garage: Mapped["Garage"] = relationship(back_populates="contacts")
     person: Mapped["Person"] = relationship()
+
+
+class GarageSupervisor(Base):
+    """Старший по гаражам (ряду): за какие гаражи человек отвечает. Его
+    списки гаражей и людей по умолчанию показывают только их (app/supervisors.py).
+    Назначают председатель и админ."""
+    __tablename__ = "garage_supervisor"
+    __table_args__ = (UniqueConstraint("person_id", "garage_id", name="uq_garage_supervisor"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("person.id", ondelete="CASCADE"), index=True)
+    garage_id: Mapped[int] = mapped_column(ForeignKey("garage.id", ondelete="CASCADE"), index=True)
+
+    person: Mapped["Person"] = relationship()
+    garage: Mapped["Garage"] = relationship()
 
 
 # ---------------------------------------------------------------------------

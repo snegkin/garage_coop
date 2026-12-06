@@ -210,6 +210,7 @@
             <li><a class="dropdown-item" href="{{ url_for('garages.list_garages') }}">{{ _("Гаражи") }}</a></li>
             {% if feature_on("garage_map") %}<li><a class="dropdown-item" href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('persons.list_persons') }}">{{ _("Люди") }}</a></li>
+            {% if is_chairman() or is_admin() %}<li><a class="dropdown-item" href="{{ url_for('supervisors.page') }}">{{ _("Старшие по гаражам") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('offline.app_shell') }}">{{ _("Без сети: данные на телефоне") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('counterparties.list_counterparties') }}">{{ _("Контрагенты") }}</a></li>
             <li><hr class="dropdown-divider"></li>

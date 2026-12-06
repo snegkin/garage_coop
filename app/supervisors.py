@@ -1,0 +1,209 @@
+"""
+Старшие по гаражам (рядам). В небольшом кооперативе правления фактически
+нет, но есть старшие по рядам, и каждому не нужен весь реестр с кучей
+одинаковых фамилий: по умолчанию его списки гаражей и людей показывают
+только «его» гаражи и людей при них, остальное — фильтром «Все».
+
+Кто за какие гаражи отвечает, назначают председатель и админ (страница
+«Старшие по гаражам»): гаражи выделяются прямо на схеме территории — по
+одному или рамкой; не нанесённые на схему — галочками под ней.
+
+Охват списка (scope) запоминается за пользователем (User.garages_scope /
+persons_scope): председатель, выбравший в людях «Старшие», и дальше видит
+только их.
+"""
+import re
+from functools import wraps
+
+from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
+
+from . import audit, database
+from .auth import login_required
+from .i18n import translate as _
+from .models import (
+    Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person,
+    garage_number_key, garage_sort_key,
+)
+from .permissions import is_admin, is_chairman
+
+SCOPES = {"mine": "Мои гаражи", "seniors": "Старшие", "all": "Все"}
+
+_NUMBER = re.compile(r"^(\d+)(\D*)$")
+
+
+def format_spec(garages: list[Garage]) -> str:
+    """Гаражи кратко — «1-38, 40, 1н-5н»: подряд идущие номера с одним буквенным
+    хвостом — диапазоном (хвосты — каждый своей группой, номера без цифр — в конце)."""
+    by_suffix: dict[str, list[int]] = {}
+    other = []
+    for garage in sorted(garages, key=garage_sort_key):
+        m = _NUMBER.match(garage.number.strip())
+        if m:
+            by_suffix.setdefault(m.group(2), []).append(int(m.group(1)))
+        else:
+            other.append(garage.number)
+    out = []
+    for suffix, numbers in by_suffix.items():
+        runs: list[list[int]] = []
+        for n in numbers:
+            if runs and runs[-1][1] == n - 1:
+                runs[-1][1] = n
+            else:
+                runs.append([n, n])
+        for low, high in runs:
+            if low == high:
+                out.append(f"{low}{suffix}")
+            elif high == low + 1:
+                out += [f"{low}{suffix}", f"{high}{suffix}"]
+            else:
+                out.append(f"{low}{suffix}-{high}{suffix}")
+    return ", ".join(out + other)
+
+
+def supervised_garage_ids(person_id: int | None) -> set[int]:
+    if person_id is None:
+        return set()
+    return {gid for (gid,) in database.db_session.query(GarageSupervisor.garage_id).filter(
+        GarageSupervisor.person_id == person_id)}
+
+
+def supervisor_person_ids() -> set[int]:
+    return {pid for (pid,) in database.db_session.query(GarageSupervisor.person_id).distinct()}
+
+
+def persons_of_garages(garage_ids: set[int]) -> set[int]:
+    """Люди при гаражах: собственники, лица для связи, арендаторы."""
+    if not garage_ids:
+        return set()
+    s = database.db_session
+    owners = {pid for (pid,) in s.query(GarageOwnership.person_id).filter(GarageOwnership.garage_id.in_(garage_ids))}
+    contacts = {pid for (pid,) in s.query(GarageContact.person_id).filter(GarageContact.garage_id.in_(garage_ids))}
+    return owners | contacts
+
+
+def resolve_scope(kind: str, available: list[str]) -> str:
+    """Охват списка kind ("garages"/"persons") из доступных: явный выбор в
+    адресе (?scope=) — запоминается; иначе запомненный; иначе «мои», если
+    они есть, иначе «все»."""
+    field = f"{kind}_scope"
+    asked = request.args.get("scope")
+    if asked in available:
+        if getattr(g.user, field) != asked:
+            setattr(g.user, field, asked)
+            database.db_session.commit()
+        return asked
+    saved = getattr(g.user, field)
+    if saved in available:
+        return saved
+    return "mine" if "mine" in available else "all"
+
+
+def can_manage() -> bool:
+    return is_chairman() or is_admin()
+
+
+def manage_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if not can_manage():
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+bp = Blueprint("supervisors", __name__, url_prefix="/garages/supervisors")
+
+
+@bp.route("/")
+@manage_required
+def page():
+    s = database.db_session
+    rows: dict[int, list[Garage]] = {}
+    for sup in s.query(GarageSupervisor).all():
+        rows.setdefault(sup.person_id, []).append(sup.garage)
+    people = {p.id: p for p in s.query(Person).filter(Person.id.in_(rows)).all()} if rows else {}
+    supervisors = sorted(
+        ((people[pid], len(garages), format_spec(garages)) for pid, garages in rows.items()),
+        key=lambda row: row[0].full_name,
+    )
+    # Выбор человека: к ФИО — номера его гаражей, иначе одинаковые фамилии не различить.
+    owned: dict[int, list[str]] = {}
+    for person_id, number in s.query(GarageOwnership.person_id, Garage.number).join(Garage):
+        owned.setdefault(person_id, []).append(number)
+    candidates = [
+        (p.id, p.full_name + (" (№ " + ", ".join(sorted(owned[p.id], key=garage_number_key)) + ")" if p.id in owned else ""))
+        for p in s.query(Person).filter(Person.is_archived.is_(False)).order_by(Person.full_name)
+        if p.id not in rows
+    ]
+    return render_template("supervisors/page.html", supervisors=supervisors, candidates=candidates)
+
+
+@bp.route("/edit", methods=["GET", "POST"])
+@manage_required
+def edit():
+    """Гаражи старшего — выделением на схеме (supervisors/edit.html)."""
+    s = database.db_session
+    person = s.get(Person, request.args.get("person_id", type=int) or 0)
+    if person is None:
+        flash(_("Выберите человека."), "warning")
+        return redirect(url_for("supervisors.page"))
+    if request.method == "POST":
+        return _save(person)
+
+    garages = sorted(s.query(Garage).all(), key=garage_sort_key)
+    names = {p.id: p.short_name for p in s.query(Person).filter(
+        Person.id.in_(s.query(GarageSupervisor.person_id))).all()}
+    others: dict[int, list[str]] = {}
+    for sup in s.query(GarageSupervisor).filter(GarageSupervisor.person_id != person.id):
+        others.setdefault(sup.garage_id, []).append(names[sup.person_id])
+    shapes = s.query(GarageMapShape).filter(GarageMapShape.kind.in_(("garage", "road", "building"))).all()
+    placed = {shape.garage_id for shape in shapes if shape.garage_id}
+    settings = s.query(GarageMapSettings).first()
+    return render_template(
+        "supervisors/edit.html", person=person,
+        selected=sorted(supervised_garage_ids(person.id)),
+        unplaced=[x for x in garages if x.id not in placed],
+        map_data={
+            "width": settings.width if settings else 1000, "height": settings.height if settings else 1000,
+            "shapes": [{"kind": shape.kind, "garage_id": shape.garage_id, "label": shape.label,
+                        "points": shape.point_list()} for shape in shapes],
+            "garages": {str(x.id): {"number": x.number, "others": ", ".join(others.get(x.id, []))} for x in garages},
+        },
+    )
+
+
+def _save(person: Person):
+    s = database.db_session
+    wanted = {gid for gid in request.form.getlist("garage_id", type=int)}
+    garages = s.query(Garage).filter(Garage.id.in_(wanted)).all() if wanted else []
+    wanted = {x.id for x in garages}
+    current = {sup.garage_id: sup for sup in s.query(GarageSupervisor).filter(GarageSupervisor.person_id == person.id)}
+    if set(current) != wanted:
+        for garage_id, sup in current.items():
+            if garage_id not in wanted:
+                s.delete(sup)
+        for garage_id in wanted - set(current):
+            s.add(GarageSupervisor(person_id=person.id, garage_id=garage_id))
+        audit.record(
+            "supervisor.save",
+            f"Старший {person.full_name}: " + (f"гаражи {format_spec(garages)}" if garages else "снят со всех гаражей"),
+            "person", person.id,
+        )
+        s.commit()
+    flash(_("Сохранено: {name} — {count} гаражей.", name=person.short_name, count=len(garages)), "success")
+    return redirect(url_for("supervisors.edit", person_id=person.id))
+
+
+@bp.route("/<int:person_id>/delete", methods=["POST"])
+@manage_required
+def delete(person_id):
+    s = database.db_session
+    person = s.get(Person, person_id)
+    if person is None:
+        abort(404)
+    s.query(GarageSupervisor).filter(GarageSupervisor.person_id == person_id).delete()
+    audit.record("supervisor.delete", f"{person.full_name} больше не старший по гаражам", "person", person_id)
+    s.commit()
+    flash(_("{name} больше не старший.", name=person.short_name), "success")
+    return redirect(url_for("supervisors.page"))

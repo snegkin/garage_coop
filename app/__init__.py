@@ -337,6 +337,8 @@ def create_app(config_class=Config):
     from . import features
     app.before_request(features.guard)
     app.register_blueprint(features.bp)
+    from .supervisors import bp as supervisors_bp
+    app.register_blueprint(supervisors_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(garages_bp)
     app.register_blueprint(garage_map_bp)

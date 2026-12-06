@@ -173,13 +173,22 @@ def list_garages():
         database.db_session.query(Garage).options(joinedload(Garage.meters)).all(),
         key=garage_sort_key,
     )
+    # Старшему по гаражам — по умолчанию только его гаражи (app/supervisors.py).
+    from .supervisors import SCOPES, resolve_scope, supervised_garage_ids
+    mine = supervised_garage_ids(g.user.person_id)
+    scopes = ([("mine", SCOPES["mine"], sum(1 for x in garages if x.id in mine))] if mine else []) \
+        + [("all", SCOPES["all"], len(garages))]
+    scope = resolve_scope("garages", [code for code, _l, _c in scopes])
+    if scope == "mine":
+        garages = [x for x in garages if x.id in mine]
     all_persons = database.db_session.query(Person).order_by(Person.full_name).all()
     preselect_person_id = request.args.get("new_person_id", type=int)
     balances = {garage.id: (balance(garage) if garage else None) for garage in garages}
     # Подсветка строки в списке (см. garages/list.html) — не отдельная
     # колонка, чтобы не занимать место под то, что нужно только иногда.
     has_meter = {garage.id: (_current_meter(garage) is not None) for garage in garages}
-    # Сводка над списком — по всем гаражам, независимо от фильтра на странице.
+    # Сводка над списком — по всем показанным гаражам (с учётом «Мои гаражи»),
+    # независимо от фильтра плашками на странице.
     # «С электричеством» — есть действующий счётчик (как и подсветка строк).
     stats = {
         "total": len(garages),
@@ -194,7 +203,7 @@ def list_garages():
         "garages/list.html", garages=garages, all_persons=all_persons,
         preselect_person_id=preselect_person_id, balances=balances,
         has_meter=has_meter, any_no_meter=(False in has_meter.values()), stats=stats,
-        group=request.args.get("group", ""),
+        group=request.args.get("group", ""), scopes=scopes, scope=scope,
     )
 
 

@@ -547,8 +547,9 @@ BOARD_EVENT_GROUPS = {
         "actions": ("counterparty.*", "counterparty_payment.*", "expense.*", "counterparty_api.*", "budget.*", "statement_line.*", "expense_category.*"),
     },
     "governance": {
-        "label": "Собрания, голосования, предложения, заявления, состав правления, кандидаты",
-        "actions": ("meeting.*", "vote.*", "proposal.*", "application.*", "board_term.*", "revision_commission.*", "candidacy.*"),
+        "label": "Собрания, голосования, предложения, заявления, состав правления, кандидаты, старшие",
+        "actions": ("meeting.*", "vote.*", "proposal.*", "application.*", "board_term.*", "revision_commission.*", "candidacy.*",
+                    "supervisor.*"),
     },
     "settings": {
         "label": "Почта и настройки",

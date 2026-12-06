@@ -75,7 +75,22 @@ def list_persons():
 
     archived_count = database.db_session.query(Person).filter(Person.is_archived.is_(True)).count()
     active_count = database.db_session.query(Person).filter(Person.is_archived.is_(False)).count()
-    stats, person_groups = _person_stats(active_count)
+
+    # Охват (app/supervisors.py): старшему — люди при его гаражах, можно
+    # только старших; во вкладках «Ожидают» и «Архив» — все.
+    scopes, scope, only = [], "all", None
+    if not show_archived and not show_pending_only:
+        from .supervisors import SCOPES, persons_of_garages, resolve_scope, supervised_garage_ids, supervisor_person_ids
+        active_ids = {p.id for p in persons}
+        by_scope = {"mine": persons_of_garages(supervised_garage_ids(g.user.person_id)) & active_ids,
+                    "seniors": supervisor_person_ids() & active_ids}
+        scopes = [(code, SCOPES[code], len(ids)) for code, ids in by_scope.items() if ids] \
+            + [("all", SCOPES["all"], active_count)]
+        scope = resolve_scope("persons", [code for code, _l, _c in scopes])
+        if scope != "all":
+            only = by_scope[scope]
+            persons = [p for p in persons if p.id in only]
+    stats, person_groups = _person_stats(len(only) if only is not None else active_count, only)
 
     return render_template(
         "persons/list.html",
@@ -94,11 +109,11 @@ def list_persons():
         # Фильтр плашками — только во вкладке «Все» (плашки считают людей
         # не из архива); в архиве/«ожидают» плашки ведут туда.
         group=request.args.get("group", "") if not show_archived and not show_pending_only else "",
-        q=q,
+        q=q, scopes=scopes, scope=scope,
     )
 
 
-def _person_stats(total: int) -> tuple[dict, dict[int, list[str]]]:
+def _person_stats(total: int, only: set[int] | None = None) -> tuple[dict, dict[int, list[str]]]:
     """Сводка над реестром — по людям не из архива. Человек попадает во все
     группы, к которым относится (собственник одного гаража может быть лицом
     для связи по другому), поэтому группы в сумме не обязаны давать total.
@@ -106,7 +121,9 @@ def _person_stats(total: int) -> tuple[dict, dict[int, list[str]]]:
     отдельно (GarageContact.is_tenant).
     -> (числа по группам, {person_id: группы человека} — для фильтра
     плашками: "owner", "contact", "tenant")."""
-    active =database.db_session.query(Person.id).filter(Person.is_archived.is_(False))
+    active = database.db_session.query(Person.id).filter(Person.is_archived.is_(False))
+    if only is not None:
+        active = active.filter(Person.id.in_(only))
     owners = {pid for (pid,) in database.db_session.query(GarageOwnership.person_id).filter(
         GarageOwnership.person_id.in_(active)).distinct()}
     contacts, tenants = set(), set()
@@ -787,7 +804,7 @@ def delete_person(person_id):
     отвязывается и блокируется. Себя удалить нельзя.
     """
     from sqlalchemy import delete as sql_delete
-    from .models import BoardMember, RevisionCommissionMember, VoteBallot, VoteBallotEvent
+    from .models import BoardMember, GarageSupervisor, RevisionCommissionMember, VoteBallot, VoteBallotEvent
     s = database.db_session
     person = s.get(Person, person_id)
     if person is None:
@@ -807,7 +824,7 @@ def delete_person(person_id):
         user.person_id = None
         s.flush()
     for model in (VoteBallotEvent, VoteBallot, BoardMember, RevisionCommissionMember, GarageContact,
-                  GarageOwnership, PersonDataRevision, MemberAccount, Phone):
+                  GarageOwnership, GarageSupervisor, PersonDataRevision, MemberAccount, Phone):
         s.execute(sql_delete(model).where(model.person_id == person.id))
     s.execute(sql_delete(Person).where(Person.id == person.id))
     parts = []

@@ -38,6 +38,9 @@
   {% endif %}
 </div>
 
+{% from "_scope_tabs.html" import scope_tabs %}
+{{ scope_tabs(scopes, scope, "persons.list_persons") }}
+
 {% from "_stats.html" import stats_row, stats_script %}
 {{ stats_row([
   (stats.total, _("всего людей"), ""),

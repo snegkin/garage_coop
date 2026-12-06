@@ -31,7 +31,7 @@
   </div>
   {% endif %}
   <div class="col-md-3">
-    <a class="text-decoration-none" href="{{ url_for('legal_docs.debtors') }}">
+    <a class="text-decoration-none" href="{{ url_for('legal_docs.debtors') if feature_on('debtors') else url_for('finance.member_account_stats') if is_privileged() else '#' }}">
       <div class="card h-100"><div class="card-body">
         <div class="text-muted">{{ _("Долги перед кооперативом") }}</div>
         <div class="fs-2 {{ 'text-danger' if stats.total_debt < 0 else '' }}">{{ fmt2(-stats.total_debt) }} ₽</div>
@@ -48,6 +48,7 @@
       </div></div>
     </a>
   </div>
+  {% if feature_on("electricity_monitor") %}
   <div class="col-md-6">
     <div class="card h-100">
       <div class="card-body">
@@ -66,6 +67,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 
 <div class="row g-3 mb-3">
@@ -85,6 +87,7 @@
       </div></div>
     </a>
   </div>
+  {% if feature_on("meetings") %}
   <div class="col-md-3">
     <div class="card h-100"><div class="card-body">
       <div class="text-muted">{{ _("Последнее собрание") }}</div>
@@ -101,6 +104,7 @@
       </div>
     </div></div>
   </div>
+  {% endif %}
 </div>
 
 {% set has_pending = (is_chairman() and pending_pd_count > 0) or pending_votes_count > 0 or pending_proposals_count > 0 %}

@@ -45,7 +45,7 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="card-title mb-0">{{ _("Показания") }}</h5>
           <div class="d-flex gap-2">
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('meter_photos.index', target='c' ~ node.id) }}" title="{{ _('Показания по фото') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>
+            {% if feature_on("meter_photos") %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('meter_photos.index', target='c' ~ node.id) }}" title="{{ _('Показания по фото') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>{% endif %}
             <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#readingModal">+ {{ _("Внести показания") }}</button>
           </div>
         </div>
@@ -57,7 +57,7 @@
               <td data-sort-value="{{ r.reading_date.isoformat() }}">{{ fmt_date(r.reading_date) }}</td>
               <td data-sort-value="{{ r.reading }}">{{ fmt2(r.reading) }}</td>
               <td>{{ fmt2(delta) if delta is not none else "—" }}</td>
-              <td>{{ r.comment or "—" }}{% if r.photo %} <a href="{{ url_for('meter_photos.photo_file', photo_id=r.photo.id) }}" target="_blank" title="{{ _('Фото счётчика') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>{% endif %}</td>
+              <td>{{ r.comment or "—" }}{% if r.photo and feature_on("meter_photos") %} <a href="{{ url_for('meter_photos.photo_file', photo_id=r.photo.id) }}" target="_blank" title="{{ _('Фото счётчика') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>{% endif %}</td>
               <td class="no-sort">
                 {% if loop.first %}
                 <form method="post" action="{{ url_for('control_meters.delete_reading', node_id=node.id, reading_id=r.id) }}" onsubmit="return confirm('{{ _('Удалить показание?') }}')">

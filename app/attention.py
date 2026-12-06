@@ -34,6 +34,7 @@ def counts(user) -> dict[str, int]:
     if not user:
         return result
     session = database.db_session
+    from .features import enabled
 
     # председателю — ожидающие одобрения изменения ПД
     if user.role == RoleEnum.CHAIRMAN:
@@ -49,7 +50,7 @@ def counts(user) -> dict[str, int]:
         result["owed"] = len(rows) if owed_unread(user, rows) else 0
 
     # всем — открытые голосования, где у пользователя нет ни одного бюллетеня
-    if user.person_id:
+    if user.person_id and enabled("voting"):
         result["votes"] = session.query(Vote).filter(
             Vote.status == VoteStatus.OPEN,
             Vote.closes_at > dt.datetime.utcnow(),
@@ -64,7 +65,7 @@ def counts(user) -> dict[str, int]:
     # члену правления — предложения членов кооператива, ждущие его голоса
     if user.person_id:
         from .governance import current_board_member_ids
-        if user.person_id in current_board_member_ids():
+        if user.person_id in current_board_member_ids() and enabled("voting"):
             result["proposals"] = session.query(VoteProposal).filter(
                 VoteProposal.status == ProposalStatus.PENDING,
                 ~session.query(VoteProposalBoardBallot.id).filter(
@@ -76,9 +77,10 @@ def counts(user) -> dict[str, int]:
     if is_board():
         # заявления членов кооператива без решения (app/applications.py) —
         # ответить может любой член правления, поэтому счёт общий
-        result["applications"] = session.query(Application).filter(
-            Application.status == ApplicationStatus.SUBMITTED,
-        ).count()
+        if enabled("applications"):
+            result["applications"] = session.query(Application).filter(
+                Application.status == ApplicationStatus.SUBMITTED,
+            ).count()
 
         # счета со сроком оплаты (ТНС из почты), ещё не оплаченные
         result["bills"] = len(unpaid_due_bills())

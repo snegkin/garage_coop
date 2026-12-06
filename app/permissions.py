@@ -121,6 +121,9 @@ def section_ready(name: str) -> bool:
 
 
 def section_visible(name: str) -> bool:
+    from .features import FEATURES, enabled
+    if name in FEATURES and not enabled(name):
+        return False
     return section_ready(name) or (name in SECTION_GRANT and shows(SECTION_GRANT[name]))
 
 

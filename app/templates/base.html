@@ -152,20 +152,25 @@
         {% if not current_user %}
         <li class="nav-item"><a class="nav-link" href="{{ url_for('cooperative.view') }}">{{ _("О кооперативе") }}</a></li>
         {% if section_visible("surveillance") %}<li class="nav-item"><a class="nav-link" href="{{ url_for('surveillance.view') }}">{{ _("Видеонаблюдение") }}</a></li>{% endif %}
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('bulletin.list_posts') }}">{{ _("Доска объявлений") }}</a></li>
+        {% if feature_on("bulletin") %}<li class="nav-item"><a class="nav-link" href="{{ url_for('bulletin.list_posts') }}">{{ _("Доска объявлений") }}</a></li>{% endif %}
         {% endif %}
         {% if current_user %}
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('wiki.list_pages') }}">{{ _("Вики") }}</a></li>
+        {% if feature_on("wiki") %}<li class="nav-item"><a class="nav-link" href="{{ url_for('wiki.list_pages') }}">{{ _("Вики") }}</a></li>{% endif %}
+        {# Разделы, отключённые администратором (app/features.py), — без пунктов;
+           опустевший дропдаун не показывается. #}
+        {% if feature_on("bulletin") or feature_on("forum") or section_visible("surveillance") or section_visible("electricity_monitor") %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ _("Сервисы") }}</a>
           <ul class="dropdown-menu">
-            <li><a class="dropdown-item" href="{{ url_for('bulletin.list_posts') }}">{{ _("Доска объявлений") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('forum.list_topics') }}">{{ _("Форум") }}</a></li>
+            {% if feature_on("bulletin") %}<li><a class="dropdown-item" href="{{ url_for('bulletin.list_posts') }}">{{ _("Доска объявлений") }}</a></li>{% endif %}
+            {% if feature_on("forum") %}<li><a class="dropdown-item" href="{{ url_for('forum.list_topics') }}">{{ _("Форум") }}</a></li>{% endif %}
             {# Не настроенные разделы — только тому, кто может настроить (permissions.section_visible) #}
             {% if section_visible("surveillance") %}<li><a class="dropdown-item" href="{{ url_for('surveillance.view') }}">{{ _("Видеонаблюдение") }}</a></li>{% endif %}
             {% if section_visible("electricity_monitor") %}<li><a class="dropdown-item" href="{{ url_for('electricity_monitor.view') }}">{{ _("Мониторинг электропитания") }}</a></li>{% endif %}
           </ul>
         </li>
+        {% endif %}
+        {% if feature_on("voting") %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ _("Голосования") }}</a>
           <ul class="dropdown-menu">
@@ -173,14 +178,17 @@
             <li><a class="dropdown-item" href="{{ url_for('proposals.list_proposals') }}">{{ _("Предложения") }}</a></li>
           </ul>
         </li>
+        {% endif %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ _("Правление") }}</a>
           <ul class="dropdown-menu">
             <li><a class="dropdown-item" href="{{ url_for('governance.contacts') }}">{{ _("Контакты") }}</a></li>
-            <li><a class="dropdown-item d-flex justify-content-between align-items-center gap-2" href="{{ url_for('applications.list_applications') }}">{{ _("Заявления в правление") }}{% if pending_applications_count > 0 %}<span class="badge bg-warning text-dark rounded-pill">{{ pending_applications_count }}</span>{% endif %}</a></li>
+            {% if feature_on("applications") %}<li><a class="dropdown-item d-flex justify-content-between align-items-center gap-2" href="{{ url_for('applications.list_applications') }}">{{ _("Заявления в правление") }}{% if pending_applications_count > 0 %}<span class="badge bg-warning text-dark rounded-pill">{{ pending_applications_count }}</span>{% endif %}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('governance.view') }}">{{ _("Созывы") }}</a></li>
+            {% if feature_on("meetings") %}
             <li><a class="dropdown-item" href="{{ url_for('meetings.list_meetings') }}">{{ _("Собрания") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('annual_reports.list_reports') }}">{{ _("Отчёты") }}</a></li>
+            {% endif %}
           </ul>
         </li>
         {% endif %}
@@ -194,13 +202,13 @@
             <li><hr class="dropdown-divider"></li>
             {% if is_board() %}
             <li><h6 class="dropdown-header">{{ _("Электроэнергия") }}</h6></li>
-            <li><a class="dropdown-item" href="{{ url_for('control_meters.list_tree') }}">{{ _("Контрольные счётчики") }}</a></li>
+            {% if feature_on("control_meters") %}<li><a class="dropdown-item" href="{{ url_for('control_meters.list_tree') }}">{{ _("Контрольные счётчики") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('power.view') }}">{{ _("Счётчик") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('meter_photos.index') }}">{{ _("Показания по фото") }}</a></li>
+            {% if feature_on("meter_photos") %}<li><a class="dropdown-item" href="{{ url_for('meter_photos.index') }}">{{ _("Показания по фото") }}</a></li>{% endif %}
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Реестры") }}</h6></li>
             <li><a class="dropdown-item" href="{{ url_for('garages.list_garages') }}">{{ _("Гаражи") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></li>
+            {% if feature_on("garage_map") %}<li><a class="dropdown-item" href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('persons.list_persons') }}">{{ _("Люди") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('offline.app_shell') }}">{{ _("Без сети: данные на телефоне") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('counterparties.list_counterparties') }}">{{ _("Контрагенты") }}</a></li>
@@ -223,9 +231,11 @@
             {% endif %}
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Делопроизводство") }}</h6></li>
+            {% if feature_on("debtors") %}
             <li><a class="dropdown-item" href="{{ url_for('legal_docs.debtors') }}">{{ _("Должники: уведомления, госпошлина, иски") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('postal_letters.list_view') }}">{{ _("Заказные письма (Почта России)") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('legal_docs.court_sections_list') }}">{{ _("Судебные участки") }}</a></li>
+            {% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.index') }}">{{ _("Бланки и шаблоны: справки, объявления") }}</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Коммуникации") }}</h6></li>
@@ -240,6 +250,7 @@
             {% if shows("messengers") %}<li><a class="dropdown-item" href="{{ url_for('sms_settings.view') }}">{{ _("СМС и мессенджеры") }}</a></li>{% endif %}{# убранные из своего меню разделы (permissions.shows) — не показываются #}
             {% if shows("mail_login") %}<li><a class="dropdown-item" href="{{ url_for('external_login.settings_page') }}">{{ _("Вход через Яндекс и VK") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('setup_wizard.index') }}">{{ _("Мастер первоначальной настройки") }}</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('features.page') }}">{{ _("Разделы сайта") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('finance.account_format') }}">{{ _("Формат лицевых счетов") }}</a></li>
             {% if shows("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
             {% endif %}
@@ -276,8 +287,8 @@
           <ul class="dropdown-menu dropdown-menu-end">
             <li><a class="dropdown-item" href="{{ url_for('cabinet.profile') }}"><span class="dropdown-icon"><i class="bi bi-person" aria-hidden="true"></i></span>{{ _("Мой профиль") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('cabinet.garages') }}"><span class="dropdown-icon"><i class="bi bi-house-door" aria-hidden="true"></i></span>{{ _("Мой гараж") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('meter_photos.index') }}"><span class="dropdown-icon"><i class="bi bi-camera" aria-hidden="true"></i></span>{{ _("Показания по фото") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('cabinet.candidacy') }}"><span class="dropdown-icon"><i class="bi bi-person-raised-hand" aria-hidden="true"></i></span>{{ _("Выдвижение на выборы") }}</a></li>
+            {% if feature_on("meter_photos") %}<li><a class="dropdown-item" href="{{ url_for('meter_photos.index') }}"><span class="dropdown-icon"><i class="bi bi-camera" aria-hidden="true"></i></span>{{ _("Показания по фото") }}</a></li>{% endif %}
+            {% if feature_on("elections") %}<li><a class="dropdown-item" href="{{ url_for('cabinet.candidacy') }}"><span class="dropdown-icon"><i class="bi bi-person-raised-hand" aria-hidden="true"></i></span>{{ _("Выдвижение на выборы") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('pd4.select') }}"><span class="dropdown-icon"><i class="bi bi-receipt" aria-hidden="true"></i></span>{{ _("Квитанции (по форме ПД-4)") }}</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item" href="{{ url_for('auth.logout') }}"><span class="dropdown-icon"><i class="bi bi-box-arrow-right" aria-hidden="true"></i></span>{{ _("Выйти") }}</a></li>
@@ -380,16 +391,10 @@
   ('cabinet.profile', 'person', _("Профиль")),
 ] %}
 {% else %}
-{% set bottom_tabs = [
-  (home_endpoint, 'house', _("Главная")),
-  ('bulletin.list_posts', 'megaphone', _("Объявления")),
-  ('surveillance.view', 'camera-video', _("Видео")),
-  ('auth.login', 'box-arrow-in-right', _("Войти")),
-] if section_visible("surveillance") else [
-  (home_endpoint, 'house', _("Главная")),
-  ('bulletin.list_posts', 'megaphone', _("Объявления")),
-  ('auth.login', 'box-arrow-in-right', _("Войти")),
-] %}
+{% set bottom_tabs = [(home_endpoint, 'house', _("Главная"))]
+  + ([('bulletin.list_posts', 'megaphone', _("Объявления"))] if feature_on("bulletin") else [])
+  + ([('surveillance.view', 'camera-video', _("Видео"))] if section_visible("surveillance") else [])
+  + [('auth.login', 'box-arrow-in-right', _("Войти"))] %}
 {% endif %}
 <nav class="bottom-nav d-lg-none" data-bs-theme="dark" aria-label="{{ _('Основные разделы') }}">
   {% for endpoint, icon, label in bottom_tabs %}

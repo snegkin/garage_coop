@@ -201,8 +201,10 @@ def build_snapshot() -> dict:
         })
 
     media: list[str] = []
-    garage_map = _map_snapshot(media)
-    wiki = _wiki_snapshot(media)
+    # Отключённые администратором разделы (app/features.py) — не в слепок.
+    from .features import enabled as feature_on
+    garage_map = _map_snapshot(media) if feature_on("garage_map") else None
+    wiki = _wiki_snapshot(media) if feature_on("wiki") else []
 
     return {
         "format": SNAPSHOT_FORMAT,

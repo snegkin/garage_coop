@@ -514,11 +514,12 @@ def dashboard():
     # устройств (id/label), сами данные графика подтягивает JS с
     # electricity_monitor.history_data (см. dashboard.html), чтобы не
     # дублировать здесь его логику формирования точек.
+    from .features import enabled as feature_on
     electricity_devices = (
         database.db_session.query(PowerPhaseDevice)
         .order_by(PowerPhaseDevice.sort_order, PowerPhaseDevice.id)
         .all()
-    )
+    ) if feature_on("electricity_monitor") else []
 
     # Свежесть внешних копий (app/backup_status.py) — только председателю.
     backup_warnings = []

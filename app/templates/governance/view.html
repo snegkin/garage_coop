@@ -207,10 +207,12 @@
               <option value="{{ m.id }}">{{ fmt_date(m.date) }}{% if m.agenda %} — {{ m.agenda[:60] }}{% endif %}</option>
               {% endfor %}
             </select>
+            {% if feature_on("meetings") %}
             <div class="form-text">
               {{ _("Нет нужного протокола?") }}
               <a href="{{ url_for('meetings.create') }}" target="_blank">{{ _("Добавьте собрание") }}</a>.
             </div>
+            {% endif %}
           </div>
           <p class="text-muted small">{{ _("Действующий созыв (если есть) будет автоматически закрыт этой датой.") }}</p>
         </div>

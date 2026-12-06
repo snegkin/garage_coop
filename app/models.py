@@ -113,6 +113,10 @@ class Cooperative(Base):
     # настройки не меняет веса в уже идущих/закрытых голосованиях.
     one_member_one_vote: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
+    # Отключённые администратором разделы сайта — коды через запятую
+    # (app/features.py: FEATURES). Пусто — включено всё.
+    disabled_features: Mapped[str | None] = mapped_column(String(500))
+
     # Судебный участок по месту нахождения САМОГО кооператива — фолбэк для
     # исков/госпошлины (app/legal_docs.py: resolve_court_section), когда у
     # конкретного должника (Person.court_section_id) участок не заполнен —

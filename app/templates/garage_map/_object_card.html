@@ -25,11 +25,11 @@
       <button type="button" class="btn btn-sm btn-outline-secondary gm-device-load"><i class="bi bi-plug"></i> {{ _("Подключиться к устройству") }}</button>
     </div>
     {% endif %}
-    {% if obj.wiki_page %}
+    {% if obj.wiki_page and feature_on("wiki") %}
     <div class="small mb-2"><i class="bi bi-journal-text"></i> <a href="{{ url_for('wiki.view', slug=obj.wiki_page.slug) }}" target="_blank" rel="noopener">{{ obj.wiki_page.title }}</a></div>
     {% endif %}
 
-    {% if obj.dvr_camera %}
+    {% if obj.dvr_camera and feature_on("surveillance") %}
     <a href="{{ url_for('surveillance.view') }}" class="d-block mb-1">
       <img src="{{ url_for('surveillance.snapshot', camera_id=obj.dvr_camera.id, t=snapshot_version) }}" alt="{{ obj.dvr_camera.label }}"
            class="img-fluid rounded border" onerror="this.parentNode.classList.add('d-none')">
@@ -37,7 +37,7 @@
     <div class="small mb-2"><i class="bi bi-camera-video"></i> {{ obj.dvr_camera.label }}
       <span class="text-muted">· {{ obj.dvr_camera.recorder.name }}, {{ _("канал") }} {{ obj.dvr_camera.channel }}</span></div>
     {% endif %}
-    {% if obj.dvr_recorder %}
+    {% if obj.dvr_recorder and feature_on("surveillance") %}
     <div class="small mb-2">
       <i class="bi bi-hdd-network"></i> {{ obj.dvr_recorder.name }} <span class="text-muted">{{ obj.dvr_recorder.host }}:{{ obj.dvr_recorder.port }}</span>
       {% if obj.dvr_recorder.cameras %}<br><span class="text-muted">{{ _("Камеры") }}:</span>
@@ -52,7 +52,7 @@
       {% if last_power %}<br><span class="{{ '' if last_power.is_online else 'text-danger' }}">
         {% if last_power.is_online %}{% if last_power.power_w is not none %}{{ fmt2(last_power.power_w) }} {{ _("Вт") }}{% endif %}{% if last_power.voltage_v is not none %} · {{ fmt2(last_power.voltage_v) }} {{ _("В") }}{% endif %}{% else %}{{ _("не в сети") }}{% endif %}
       </span> <span class="text-muted">{{ power_at.strftime("%d.%m.%Y %H:%M") }}</span>{% endif %}
-      <br><a href="{{ url_for('electricity_monitor.view') }}">{{ _("Мониторинг фаз") }}</a>
+      {% if feature_on("electricity_monitor") %}<br><a href="{{ url_for('electricity_monitor.view') }}">{{ _("Мониторинг фаз") }}</a>{% endif %}
     </div>
     {% endif %}
 
@@ -66,7 +66,7 @@
     <div class="small mb-2">
       <i class="bi bi-speedometer2"></i> {{ _("Контрольный счётчик") }}: {{ obj.control_meter.name }}
       {% if last_control %}<br><span class="text-muted">{{ _("Последнее показание") }}: {{ fmt2(last_control.reading) }} {{ _("от") }} {{ last_control.reading_date.strftime("%d.%m.%Y") }}</span>{% endif %}
-      <br><a href="{{ url_for('control_meters.detail', node_id=obj.control_meter.id) }}">{{ _("Открыть счётчик") }}</a>
+      {% if feature_on("control_meters") %}<br><a href="{{ url_for('control_meters.detail', node_id=obj.control_meter.id) }}">{{ _("Открыть счётчик") }}</a>{% endif %}
     </div>
     {% endif %}
 

@@ -15,7 +15,7 @@
       <p class="card-text mb-3"><strong>{{ _("Кадастровый номер гаража") }}:</strong> {{ garage.cadastral_number or "—" }}</p>
       <div class="d-flex flex-wrap gap-2">
       <a class="btn btn-sm btn-primary" href="{{ url_for('garages.detail', garage_id=garage.id) }}">{{ _("Открыть и обновить данные") }}</a>
-      {% if share is not none %}
+      {% if share is not none and feature_on("applications") %}
       {# Справку о владении тоже просят заявлением в правление — вид
          «справка о владении гаражом» (app/applications.py). #}
       <div class="btn-group">
@@ -44,7 +44,7 @@
               {{ fmt2(elec_balance) }} ₽
             </td>
             <td class="text-end text-nowrap">
-              <a class="btn btn-sm btn-outline-primary" href="{{ url_for('meter_photos.index', garage_id=garage.id) }}" title="{{ _('Внести показания по фото') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>
+              {% if feature_on("meter_photos") %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('meter_photos.index', garage_id=garage.id) }}" title="{{ _('Внести показания по фото') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>{% endif %}
               {% if elec_balance < 0 %}
               <a class="btn btn-sm btn-outline-success" href="{{ url_for('pd4.print_slips', garage_id=garage.id) }}" title="{{ _('Оплатить') }}"><i class="bi bi-credit-card" aria-hidden="true"></i></a>
               {% endif %}

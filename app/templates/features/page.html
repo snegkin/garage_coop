@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Разделы сайта") }}{% endblock %}
+{% block content %}
+<h3 class="mb-3">{{ _("Разделы сайта") }}</h3>
+<p class="text-muted">{{ _("Снимите галочку с раздела, который кооперативу не нужен: он пропадёт из меню и со страниц, а его адреса перестанут открываться. Данные раздела сохраняются — включите его снова, и всё вернётся.") }}</p>
+<form method="post" action="{{ url_for('features.save') }}" data-ajax class="bg-body p-3 rounded border" style="max-width:720px">
+  {% for code, label, hint, on in items %}
+  <div class="form-check mb-2">
+    <input class="form-check-input" type="checkbox" name="on_{{ code }}" value="1" id="on_{{ code }}" {{ 'checked' if on }} onchange="this.form.requestSubmit()">
+    <label class="form-check-label" for="on_{{ code }}">{{ _(label) }}
+      <span class="d-block form-text mt-0">{{ _(hint) }}</span>
+    </label>
+  </div>
+  {% endfor %}
+</form>
+<p class="text-muted small mt-3">{{ _("Гаражи, люди, финансы, счётчик электроэнергии, личный кабинет и квитанции отключить нельзя.") }}</p>
+{% endblock %}

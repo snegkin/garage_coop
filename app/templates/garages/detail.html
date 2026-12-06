@@ -499,7 +499,7 @@
 </form>
 {% endif %}
 
-{% if applications or is_garage_owner or (is_board() and garage.ownerships) %}
+{% if feature_on("applications") and (applications or is_garage_owner or (is_board() and garage.ownerships)) %}
 <div class="d-flex justify-content-between align-items-center mt-4 mb-2 flex-wrap gap-2">
   <h5 class="mb-0">{{ _("Заявления в правление") }}</h5>
   <div class="d-flex gap-2">
@@ -533,7 +533,7 @@
     <p class="text-muted small mb-2">
       {{ _("Контрольный узел:") }}
       {% if garage.control_meter %}
-      <a href="{{ url_for('control_meters.detail', node_id=garage.control_meter.id) }}">{{ garage.control_meter.name }}</a>
+      {% if feature_on("control_meters") %}<a href="{{ url_for('control_meters.detail', node_id=garage.control_meter.id) }}">{{ garage.control_meter.name }}</a>{% else %}{{ garage.control_meter.name }}{% endif %}
       {% else %}
       {{ _("подключён напрямую к вводу") }}
       {% endif %}
@@ -542,7 +542,7 @@
     <p class="text-muted small mb-2">
       {{ _("Через этот гараж запитаны узлы:") }}
       {% for cm in garage.supplied_control_meters %}
-      <a href="{{ url_for('control_meters.detail', node_id=cm.id) }}">{{ cm.name }}</a>{{ ", " if not loop.last }}
+      {% if feature_on("control_meters") %}<a href="{{ url_for('control_meters.detail', node_id=cm.id) }}">{{ cm.name }}</a>{% else %}{{ cm.name }}{% endif %}{{ ", " if not loop.last }}
       {% endfor %}
       — {{ _("их потребление вычитается из показаний абонентского счётчика при начислении.") }}
     </p>
@@ -755,7 +755,7 @@
       {% endif %}
       <button class="btn btn-sm btn-primary text-nowrap">{{ _("Внести показания") }}</button>
     </form>
-    <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('meter_photos.index', garage_id=garage.id) }}"><i class="bi bi-camera" aria-hidden="true"></i> {{ _("Внести по фото счётчика") }}</a>
+    {% if feature_on("meter_photos") %}<a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('meter_photos.index', garage_id=garage.id) }}"><i class="bi bi-camera" aria-hidden="true"></i> {{ _("Внести по фото счётчика") }}</a>{% endif %}
     {% endif %}
 
     {% if account and is_privileged() %}
@@ -811,7 +811,7 @@
           <td>{{ row.meter_number }}</td>
           <td data-sort-value="{{ row.reading if row.reading is not none else '' }}">
             {{ fmt2(row.reading) if row.reading is not none else "—" }}
-            {% if row.photo_id %}<a href="{{ url_for('meter_photos.photo_file', photo_id=row.photo_id) }}" target="_blank" class="ms-1" title="{{ _('Фото счётчика') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>{% endif %}
+            {% if row.photo_id and feature_on("meter_photos") %}<a href="{{ url_for('meter_photos.photo_file', photo_id=row.photo_id) }}" target="_blank" class="ms-1" title="{{ _('Фото счётчика') }}"><i class="bi bi-camera" aria-hidden="true"></i></a>{% endif %}
             {% if row.deduction %}
             <br><span class="text-muted small" title="{{ _('Вычтено при начислении — потребление узлов, запитанных через этот гараж') }}">&minus;{{ fmt2(row.deduction) }} {{ _("кВт·ч (общий узел)") }}</span>
             {% endif %}

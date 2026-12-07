@@ -238,6 +238,8 @@ def test_service_worker_serves_media_from_cache(client):
     assert "var MEDIA_CACHE = 'coop-media'" in js
     # новая версия worker'а не должна брать старые скрипты из HTTP-кеша браузера
     assert "cache: 'reload'" in js
+    # разовый обрыв на мобильном интернете — не повод уходить в оффлайн
+    assert "fetchRetry(request).then(finish" in js and "RETRY_DELAYS_MS" in js
     assert "/garages/map/object/photos/" in js and "/wiki/attachments/" in js
     assert "/static/offline/map.js" in js
 

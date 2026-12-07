@@ -145,20 +145,38 @@ function offlinePage() {
   return caches.open(OFFLINE_CACHE).then(function (cache) { return cache.match(OFFLINE_URL); });
 }
 
-// Жив ли сервер: маленький запрос с коротким тайм-аутом.
-function serverAlive() {
+// На мобильном интернете отдельные запросы часто обрываются сразу
+// («Failed to fetch» за 0,4 с) к любым адресам, следующий проходит:
+// прежде чем решить, что сайта нет, — повторы с паузой.
+var RETRY_DELAYS_MS = [700, 1500];
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function fetchRetry(request, attempt) {
+  attempt = attempt || 0;
+  return fetch(request).catch(function (err) {
+    if (attempt >= RETRY_DELAYS_MS.length || self.navigator.onLine === false) throw err;
+    return wait(RETRY_DELAYS_MS[attempt]).then(function () { return fetchRetry(request, attempt + 1); });
+  });
+}
+
+// Жив ли сервер: маленький запрос с коротким тайм-аутом (обрыв — ещё раз).
+function pingOnce() {
   var ctrl = new AbortController();
   var timer = setTimeout(function () { ctrl.abort(); }, PING_TIMEOUT_MS);
   return fetch(PING_URL, { cache: 'no-store', signal: ctrl.signal })
-    .then(function (r) { return r.ok; }, function () { return false; })
+    .then(function (r) { return r.ok; }, function () { return null; })
     .finally(function () { clearTimeout(timer); });
+}
+function serverAlive() {
+  return pingOnce().then(function (ok) {
+    return ok === null ? wait(RETRY_DELAYS_MS[0]).then(pingOnce).then(function (again) { return !!again; }) : ok;
+  });
 }
 
 function networkOrOffline(request) {
   return new Promise(function (resolve, reject) {
     var settled = false;
     function finish(response) { if (!settled) { settled = true; resolve(response); } }
-    fetch(request).then(finish, function (err) {
+    fetchRetry(request).then(finish, function (err) {
       offlinePage().then(function (page) {
         if (page) finish(page);
         else if (!settled) { settled = true; reject(err); }

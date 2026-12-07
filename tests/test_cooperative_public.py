@@ -59,9 +59,9 @@ def test_social_links_are_links_with_qr(db, client):
     coop.social_links = "Telegram: https://t.me/voskhod\nVK — https://vk.com/voskhod.\nСайт: гк-восход.рф\nпросто текст"
     db.commit()
     page = client.get("/cooperative/").get_data(as_text=True)
-    assert '<a href="https://t.me/voskhod" target="_blank" rel="noopener">https://t.me/voskhod</a>' in page
+    assert '<a href="https://t.me/voskhod" target="_blank" rel="noopener" class="text-break">https://t.me/voskhod</a>' in page
     # Точка в конце строки — не часть адреса.
-    assert '<a href="https://vk.com/voskhod" target="_blank" rel="noopener">https://vk.com/voskhod</a>.' in page
+    assert '<a href="https://vk.com/voskhod" target="_blank" rel="noopener" class="text-break">https://vk.com/voskhod</a>.' in page
     # Кириллический домен: в href — punycode, на экране — как написан.
     assert 'href="https://xn----dtbbg1a0aax0b.xn--p1ai"' in page and ">гк-восход.рф</a>" in page
     assert "просто текст" in page

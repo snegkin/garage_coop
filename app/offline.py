@@ -228,8 +228,6 @@ def build_snapshot() -> dict:
             "transfer_key": transfer_key(g.user),
             # оплату председатель и бухгалтер проводят сразу, остальные — к подтверждению
             "can_post_payments": is_privileged(),
-            # админу — ссылка на логи проверки связи и список адресов
-            "is_admin": bool(g.user.is_admin),
             # обмен через Яндекс Диск, когда сайт недоступен (app/disk_exchange.py)
             "disk": disk_config(g.user),
             "receipt_seq": last_receipt_seq(g.user.id),

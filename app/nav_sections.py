@@ -95,6 +95,8 @@ SECTIONS: tuple[Section, ...] = (
              "Внешний вход на сайт", lambda: shows("mail_login")),
         Item("Мастер первоначальной настройки", "setup_wizard.index", "magic", "Пошаговая настройка сайта"),
         Item("Разделы сайта", "features.page", "toggles", "Включить и отключить разделы"),
+        Item("Связь на территории", "yadisk_probe.logs", "broadcast",
+             "Обмен через Яндекс Диск, логи проверки связи"),
         Item("Формат лицевых счетов", "finance.account_format", "123", "Как нумеруются лицевые счета"),
         Item("Сервер", "system_logs.index", "hdd-rack", "Журналы и состояние сервера",
              lambda: shows("equipment")),

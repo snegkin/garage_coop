@@ -98,4 +98,5 @@ def test_old_address_redirects_and_accepts_logs(client, db):
     make_user(db, "admin2", "pw", RoleEnum.BOARD, is_admin=True)
     db.commit()
     login(client, "admin2", "pw")
-    assert client.get("/offline/snapshot.json").get_json()["user"]["is_admin"] is True  # ссылка на логи на оффлайн-странице
+    # страница логов и настроек — в «Администрировании», не на оффлайн-странице
+    assert "/offline/connection-check/logs" in client.get("/menu/admin").get_data(as_text=True)

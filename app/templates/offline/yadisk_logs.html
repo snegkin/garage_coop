@@ -1,8 +1,7 @@
 {% extends "base.html" %}
-{% block title %}{{ _("Проверка связи: логи") }}{% endblock %}
+{% block title %}{{ _("Связь на территории") }}{% endblock %}
 {% block content %}
-<h3 class="mb-2">{{ _("Проверка связи на территории: логи") }}</h3>
-<p class="text-muted small">{{ _("Прогоны со страницы") }} <a href="{{ url_for('yadisk_probe.page') }}">{{ _("«Проверка связи»") }}</a>{{ _(": что пропускают белые списки — сайт, MAX, Яндекс Диск, VK, Mail.ru, Авито. Лог приходит с телефона сам, когда сайт доступен.") }}</p>
+<h3 class="mb-3">{{ _("Связь на территории") }}</h3>
 <details class="mb-3"{% if not disk.on or disk.attention %} open{% endif %}>
   <summary>{{ _("Обмен через Яндекс Диск") }}: {% if disk.attention %}<span class="text-danger">{{ _("подключите заново") }}</span>{% elif disk.on %}<span class="text-success">{{ _("включён") }}</span>{% else %}<span class="text-muted">{{ _("выключен") }}</span>{% endif %}</summary>
   <div class="mt-2" style="max-width:640px">
@@ -48,6 +47,8 @@
     <button class="btn btn-sm btn-primary mt-2">{{ _("Сохранить") }}</button>
   </form>
 </details>
+<h5 class="mt-4">{{ _("Логи проверки связи") }}</h5>
+<p class="text-muted small">{{ _("Прогоны со страницы") }} <a href="{{ url_for('yadisk_probe.page') }}">{{ _("«Проверка связи»") }}</a>{{ _(": что пропускают белые списки — сайт, MAX, Яндекс Диск, VK, Mail.ru, Авито. Лог приходит с телефона сам, когда сайт доступен.") }}</p>
 {% if not rows %}
 <p class="text-muted">{{ _("Логов пока нет.") }}</p>
 {% else %}

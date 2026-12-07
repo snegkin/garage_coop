@@ -3857,6 +3857,23 @@ class MaxSettings(Base):
     last_polled_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
 
 
+class DiskExchangeSettings(Base):
+    """Единственная запись — обмен режима белых списков с сайтом через
+    Яндекс Диск (app/disk_exchange.py). Токен OAuth приложения с правом
+    только «папка приложения» (один на все кооперативы, у каждого своя
+    папка), шифруется тем же Fernet, что и остальные секреты; телефоны
+    правления получают его со слепком. last_* — итог последнего опроса
+    (scripts/field_exchange.py) для страницы настроек."""
+    __tablename__ = "disk_exchange_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_encrypted: Mapped[str | None] = mapped_column(Text)
+    last_polled_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_file_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    files_received: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
 class MessengerOutbox(Base):
     """Очередь исходящих сообщений в мессенджеры (app/messenger_outbox.py) —
     разбирается cron-скриптом scripts/poll_messengers.py раз в минуту, с

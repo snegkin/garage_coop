@@ -553,7 +553,7 @@ BOARD_EVENT_GROUPS = {
     },
     "settings": {
         "label": "Почта и настройки",
-        "actions": ("cooperative.settings_edit", "cooperative.features", "mailbox.*", "telegram.*", "max.*", "external_login.*", "sms.*", "postal_api.*",
+        "actions": ("cooperative.settings_edit", "cooperative.features", "mailbox.*", "telegram.*", "max.*", "disk_exchange.*", "external_login.*", "sms.*", "postal_api.*",
                     "notification_group.*"),
     },
     "logins": {

@@ -165,8 +165,9 @@ def logs():
         for name in sorted(os.listdir(log_dir()), reverse=True):
             if LOG_NAME_RE.match(name):
                 rows.append(dict(name=name, **_summary(os.path.join(log_dir(), name))))
+    from .disk_exchange import status as disk_status
     return render_template("offline/yadisk_logs.html", rows=rows, compare_text=compare_text(),
-                           compare_hosts=compare_hosts())
+                           compare_hosts=compare_hosts(), disk=disk_status())
 
 
 @bp.route("/logs/hosts", methods=["POST"])

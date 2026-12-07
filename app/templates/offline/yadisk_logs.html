@@ -3,6 +3,27 @@
 {% block content %}
 <h3 class="mb-2">{{ _("Проверка связи на территории: логи") }}</h3>
 <p class="text-muted small">{{ _("Прогоны со страницы") }} <a href="{{ url_for('yadisk_probe.page') }}">{{ _("«Проверка связи»") }}</a>{{ _(": что пропускают белые списки — сайт, MAX, Яндекс Диск, VK, Mail.ru, Авито. Лог приходит с телефона сам, когда сайт доступен.") }}</p>
+<details class="mb-3"{% if not disk.on %} open{% endif %}>
+  <summary>{{ _("Обмен через Яндекс Диск") }}: {% if disk.on %}<span class="text-success">{{ _("включён") }}</span>{% else %}<span class="text-muted">{{ _("выключен") }}</span>{% endif %}</summary>
+  <div class="mt-2" style="max-width:600px">
+    <p class="small text-muted mb-2">{{ _("Когда сайт с телефона не открывается, режим белых списков сам кладёт записи на Диск, а сайт раз в минуту их забирает и кладёт ответ со свежими данными. Токен — приложения Яндекса с правом только «папка приложения», один на все кооперативы; телефоны правления получают его с данными.") }}</p>
+    {% if disk.on %}
+    <p class="small mb-2">{{ _("Папка") }} <code>{{ disk.folder }}</code>.
+      {% if disk.row.last_polled_at %}{{ _("Проверено") }} {{ disk.row.last_polled_at.strftime("%d.%m %H:%M") }}.{% endif %}
+      {% if disk.row.files_received %}{{ _("Принято файлов") }}: {{ disk.row.files_received }}{% if disk.row.last_file_at %}, {{ _("последний") }} {{ disk.row.last_file_at.strftime("%d.%m %H:%M") }}{% endif %}.{% endif %}</p>
+    {% if disk.row.last_error %}<div class="alert alert-warning py-2 small">{{ disk.row.last_error }}</div>{% endif %}
+    {% endif %}
+    <form method="post" action="{{ url_for('disk_exchange.save_token') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="input-group input-group-sm">
+        <input type="password" class="form-control font-monospace" name="token" autocomplete="off" placeholder="{{ _('новый токен') if disk.on else 'y0__…' }}">
+        <button class="btn btn-primary" name="action" value="save">{{ _("Сохранить") }}</button>
+        {% if disk.on %}<button class="btn btn-outline-danger" name="action" value="remove" onclick="return confirm('{{ _("Выключить обмен через Диск?") }}')">{{ _("Удалить") }}</button>{% endif %}
+      </div>
+      <div class="form-text">{{ _("Получить токен") }}: <a href="https://oauth.yandex.ru/authorize?response_type=token&amp;client_id=971b51a5b2af41e1891f60503f8f1041" target="_blank" rel="noopener">oauth.yandex.ru</a> {{ _("под аккаунтом Диска кооператива") }}.</div>
+    </form>
+  </div>
+</details>
 <details class="mb-3"{% if not compare_hosts %} open{% endif %}>
   <summary>{{ _("Дополнительные адреса для проверки") }}{% if compare_hosts %} ({{ compare_hosts|length }}){% endif %}</summary>
   <form method="post" action="{{ url_for('yadisk_probe.save_compare_hosts') }}" class="mt-2" style="max-width:600px">

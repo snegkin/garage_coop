@@ -180,16 +180,27 @@
   function syncToast(report, manual) {
     var lines = [], kind = "success";
     var send = report.send || {};
+    var disk = report.via === "disk";
     if (send.sent) {
       var st = send.statuses || {};
       var parts = SENT_PARTS.filter(function (p) { return st[p[0]]; }).map(function (p) { return p[1] + " " + st[p[0]]; });
-      lines.push("Отправлено записей: " + send.sent + (parts.length ? " (" + parts.join(", ") + ")" : ""));
+      lines.push((disk ? "Через Диск внесено записей: " : "Отправлено записей: ") + send.sent + (parts.length ? " (" + parts.join(", ") + ")" : ""));
       if (st.review || st.rejected) kind = "warning";
     }
-    if (report.result === "failed") {
+    if (report.error) { lines.push(report.error); kind = "warning"; }
+    if (report.result === "disk-sent") {
+      var n = (report.disk || {}).count;
+      lines.push("Сайт не отвечает — " + (n ? "записи (" + n + ") отправлены через Диск" : "данные запрошены через Диск") +
+        ", ответ придёт через минуту-две.");
+      kind = "info";
+    } else if (report.result === "disk-waiting") {
+      if (!manual && !lines.length) return;
+      lines.push("Сайт не отвечает — ждём ответ через Диск.");
+      kind = "secondary";
+    } else if (report.result === "failed") {
       var waiting = queue.filter(function (e) { return e.state === "local"; }).length;
       if (!manual && !lines.length) return;
-      lines.push("Сайт не отвечает — данные не обновлены" + (waiting ? ", записей ждут отправки: " + waiting : "") + ".");
+      lines.push("Сайт не отвечает" + (disk ? ", Диск тоже" : "") + " — данные не обновлены" + (waiting ? ", записей ждут отправки: " + waiting : "") + ".");
       kind = lines.length > 1 ? "warning" : "secondary";
     } else if (report.result === "updated") {
       var ch = report.changes || {};
@@ -720,7 +731,8 @@
 
   function entryHtml(e, withActions) {
     var res = e.result && RESULT_NAMES[e.result.status];
-    var badge = e.state === "local" ? (e.max_sent_at ? '<span class="badge text-bg-info">в MAX, ждём ответ</span>'
+    var badge = e.state === "local" ? (e.disk_sent_at ? '<span class="badge text-bg-info">на Диске, ждём ответ</span>'
+      : e.max_sent_at ? '<span class="badge text-bg-info">в MAX, ждём ответ</span>'
       : '<span class="badge text-bg-warning">не отправлено</span>')
       : '<span class="badge text-bg-' + (res ? res[1] : "secondary") + '">' + (res ? res[0] : e.result && e.result.status) + "</span>";
     var html = '<div class="list-group-item"><div class="d-flex justify-content-between gap-2"><strong>' + esc(KIND_NAMES[e.kind] || e.kind) + "</strong>" + badge + "</div>" +
@@ -730,7 +742,7 @@
     if (withActions) {
       html += '<div class="mt-2 d-flex gap-2">';
       if (e.kind === "payment") html += '<a class="btn btn-sm btn-outline-secondary" href="#receipt/' + e.uuid + '">Квитанция</a>';
-      if (e.state === "local" && !e.max_sent_at) html += '<button type="button" class="btn btn-sm btn-outline-danger" data-remove="' + e.uuid + '">Удалить</button>';
+      if (e.state === "local" && !e.max_sent_at && !e.disk_sent_at) html += '<button type="button" class="btn btn-sm btn-outline-danger" data-remove="' + e.uuid + '">Удалить</button>';
       html += "</div>";
     }
     return html + "</div>";
@@ -834,6 +846,8 @@
         if (navigator.onLine !== false) {
           coopOffline.sendQueue().then(function (r) {
             if (r.sent) loadQueue().then(route).then(function () { syncToast({ result: "skipped", send: r }, false); });
+            // Сайт не ответил — сразу через Диск, без нажатия.
+            else if (r.result === "failed") coopOffline.diskSync().then(afterDisk);
           });
         }
       });
@@ -1542,6 +1556,26 @@
       return loadQueue().then(route);
     });
   }
+
+  // Итог обмена через Диск: обновились данные — перерисовать, записи — очередь.
+  function afterDisk(report) {
+    var shown = report.result === "updated" ? start("") : rec ? loadQueue().then(route) : Promise.resolve();
+    return shown.then(function () { syncToast(report, false); });
+  }
+
+  // Пока страница открыта: ждём ответ с Диска — проверяем каждые 20 с;
+  // остались неотправленные записи — раз в минуту пробуем сайт, потом Диск.
+  var tick = 0, polling = false;
+  setInterval(function () {
+    if (polling || navigator.onLine === false || document.visibilityState !== "visible" || !rec) return;
+    tick += 1;
+    polling = true;
+    coopOffline.diskWaiting().then(function (waiting) {
+      var unsent = queue.some(function (e) { return e.state === "local" && !e.disk_sent_at; });
+      if (waiting) return coopOffline.diskSync().then(afterDisk);
+      if (unsent && tick % 3 === 0) return coopOffline.sync().then(afterDisk);
+    }).catch(function () {}).then(function () { polling = false; });
+  }, 20000);
 
   start("").then(function () {
     // Открыли с сетью — тихо проверим свежесть (не чаще раза в 10 минут).

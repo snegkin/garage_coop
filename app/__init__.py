@@ -328,6 +328,7 @@ def create_app(config_class=Config):
     from .offline import bp as offline_bp
     from .offline_sync import bp as offline_sync_bp
     from .yadisk_probe import bp as yadisk_probe_bp, legacy_bp as yadisk_probe_legacy_bp
+    from .disk_exchange import bp as disk_exchange_bp
     from .max_router import bp as max_route_bp
     from .garage_map import bp as garage_map_bp
     from . import garage_map_devices  # noqa: F401 — связь с устройствами сети на том же blueprint
@@ -395,6 +396,7 @@ def create_app(config_class=Config):
     app.register_blueprint(offline_sync_bp)
     app.register_blueprint(yadisk_probe_bp)
     app.register_blueprint(yadisk_probe_legacy_bp)
+    app.register_blueprint(disk_exchange_bp)
     app.register_blueprint(max_route_bp)
     csrf.exempt(max_route_bp)  # вызывает основной кооператив, защита — общий секрет
 

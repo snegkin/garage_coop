@@ -4,8 +4,8 @@ app/offline.py), — приём с телефона и внесение в уч�
 
 Телефон копит записи в IndexedDB и, как только сайт снова доступен,
 отправляет их пачкой (POST /offline/sync) в том порядке, в каком их
-делали; при белых списках — файлом через бота MAX (app/offline_transfer.py),
-внесение то же (receive_entries). Каждая запись — FieldEntry с uuid от телефона: повтор той же
+делали; при белых списках — файлом через Яндекс Диск (app/disk_exchange.py)
+или бота MAX (app/offline_transfer.py), внесение то же (receive_entries). Каждая запись — FieldEntry с uuid от телефона: повтор той же
 записи (связь оборвалась на середине) возвращает её прежний итог, а не
 вносит второй раз.
 
@@ -84,7 +84,7 @@ STATUS_LABELS = {
 }
 # Показания только фото, без числа (сфотографировали на обходе): сайт
 # принимает запись сразу со статусом queued, распознаёт её задача cron
-# (scripts/recognize_field_photos.py, recognize_queued ниже). Уверенный
+# (scripts/field_exchange.py, recognize_queued ниже). Уверенный
 # результат вносится сам, сомнительный — на разбор с фото и вариантами.
 SURE_METER = ("matched", "similar")
 # Поля карточки, которые можно задать без сети. При правке — только те, что
@@ -180,17 +180,22 @@ def _upper_first(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _via_max(entry: FieldEntry) -> bool:
+# payload.source: max — командой боту MAX, disk — файлом через Яндекс Диск
+# (app/disk_exchange.py); нет — с сайта или файлом в MAX.
+SOURCE_NOTES = {"max": "через MAX", "disk": "через Диск"}
+
+
+def _source(entry: FieldEntry) -> str | None:
     try:
-        return json.loads(entry.payload).get("source") == "max"
+        return json.loads(entry.payload).get("source")
     except ValueError:
-        return False
+        return None
 
 
 def _field_note(entry: FieldEntry, day: dt.date | None = None) -> str:
     """Пометка в комментарии: откуда запись и когда сделана."""
     when = (day or entry.captured_at.date()).strftime("%d.%m.%Y")
-    how = "через MAX" if _via_max(entry) else "без сети"
+    how = SOURCE_NOTES.get(_source(entry), "без сети")
     return f"внесено {how} ({_who(entry)}, {when})"
 
 
@@ -302,7 +307,7 @@ def _apply_meter(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
 
 def _payment_comment(entry: FieldEntry, p: dict) -> str:
     parts = [f"Наличные, квитанция №{entry.receipt_number}" if entry.receipt_number else "Наличные"]
-    parts.append(f"принял {_who(entry)} " + ("через MAX" if _via_max(entry) else "без сети"))
+    parts.append(f"принял {_who(entry)} " + SOURCE_NOTES.get(_source(entry), "без сети"))
     if p.get("payer_name"):
         parts.append(f"плательщик {p['payer_name']}")
     text = ", ".join(parts)

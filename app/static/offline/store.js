@@ -224,7 +224,8 @@
   function queueRemove(id) {
     return tx(QUEUE, "readwrite", function (s) {
       var req = s.get(id);
-      req.onsuccess = function () { if (req.result && req.result.state === "local") s.delete(id); };
+      // ушедшую в MAX или на Диск — нет: сайт её, возможно, уже внёс
+      req.onsuccess = function () { if (req.result && req.result.state === "local" && !req.result.disk_sent_at && !req.result.max_sent_at) s.delete(id); };
     });
   }
 
@@ -320,10 +321,15 @@
     return sendQueue().then(function (sent) {
       if (sent.result === "login") return { result: "login", send: sent };
       if (sent.result === "denied") return wipe().then(function () { return { result: "denied", send: sent }; });
+      // Сайт не ответил — через Яндекс Диск (если он настроен).
+      if (sent.result === "failed") return diskSync(opts);
       // Отправили записи — слепок мог измениться, проверяем без паузы.
       var force = opts.force || sent.sent > 0;
       if (!force && checkedRecently()) return { result: "skipped", send: sent };
-      return fetchSnapshot().then(function (report) { report.send = sent; return report; });
+      return fetchSnapshot().then(function (report) {
+        report.send = sent;
+        return report.result === "failed" && !sent.sent ? diskSync(opts) : report;
+      });
     });
   }
   function refresh(opts) {
@@ -479,6 +485,21 @@
       "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".coop";
   }
 
+  // Записи (можно пустой список — «пришлите свежие данные») -> зашифрованный файл.
+  function packEntries(rec, local) {
+    var user = rec.data.user;
+    return Promise.all(local.map(function (e) {
+      return (e.photo ? blobToDataUrl(e.photo) : Promise.resolve(null)).then(function (photo) {
+        return { uuid: e.uuid, kind: e.kind, captured_at: e.captured_at, payload: e.payload, photo: photo };
+      });
+    })).then(function (entries) {
+      return seal({
+        type: "coop-entries", version: TRANSFER_VERSION, coop: (rec.data.coop && rec.data.coop.code) || null,
+        user_id: user.id, created_at: localIso(new Date()), entries: entries,
+      }, user.transfer_key);
+    });
+  }
+
   function exportQueue() {
     return load().then(function (rec) {
       var user = rec && rec.data.user;
@@ -488,20 +509,10 @@
       return queueList().then(function (list) {
         var local = list.filter(function (e) { return e.state === "local"; });
         if (!local.length) throw new TransferError("Неотправленных записей нет.");
-        return Promise.all(local.map(function (e) {
-          return (e.photo ? blobToDataUrl(e.photo) : Promise.resolve(null)).then(function (photo) {
-            return { uuid: e.uuid, kind: e.kind, captured_at: e.captured_at, payload: e.payload, photo: photo };
-          });
-        })).then(function (entries) {
-          var code = (rec.data.coop && rec.data.coop.code) || null;
-          return seal({
-            type: "coop-entries", version: TRANSFER_VERSION, coop: code, user_id: user.id,
-            created_at: localIso(new Date()), entries: entries,
-          }, user.transfer_key).then(function (bytes) {
-            var name = transferName("zapisi", code);
-            return { file: new File([bytes], name, { type: "application/octet-stream" }), count: local.length,
-              uuids: local.map(function (e) { return e.uuid; }) };
-          });
+        return packEntries(rec, local).then(function (bytes) {
+          var name = transferName("zapisi", (rec.data.coop && rec.data.coop.code) || null);
+          return { file: new File([bytes], name, { type: "application/octet-stream" }), count: local.length,
+            uuids: local.map(function (e) { return e.uuid; }) };
         });
       });
     });
@@ -526,23 +537,222 @@
       var user = rec && rec.data.user;
       if (!user || !user.transfer_key) throw new TransferError("Нет ключа для обмена через MAX: откройте эту страницу один раз с интернетом.");
       return readBytes(file).then(function (bytes) { return unseal(bytes, user.transfer_key); });
-    }).then(function (obj) {
-      if (!obj || obj.type !== "coop-reply") throw new TransferError("Это не файл ответа бота.");
-      if (obj.version !== TRANSFER_VERSION) throw new TransferError("Файл другой версии — обновите эту страницу с интернетом.");
-      if (obj.user_id !== rec.data.user.id) throw new TransferError("Файл для другой учётной записи.");
-      return queueList().then(function (list) {
-        var pending = list.filter(function (e) { return e.state === "local"; });
-        return markSent(pending, obj.results, obj.receipt_seq);
-      }).then(function (n) {
-        var snap = obj.snapshot;
-        // Более старый ответ, чем уже загруженный, слепок не откатывает.
-        var newer = !rec.replyAt || String(obj.created_at) >= rec.replyAt;
-        if (!snap || snap.format !== SNAPSHOT_FORMAT || !newer) return { results: n, snapshot: false };
-        // Картинки слепка через MAX не передаются — остаются прежние.
-        return save({ etag: obj.etag, fetchedAt: Date.now(), replyAt: String(obj.created_at), data: snap })
-          .then(function () { return { results: n, snapshot: true }; });
+    }).then(function (obj) { return applyReply(rec, obj); });
+  }
+
+  // Ответ сайта (файл бота MAX или reply.coop с Диска): итоги записей в
+  // очередь, слепок — если он новее того, что на телефоне. -> {results:
+  // сколько записей отмечено, statuses, snapshot: обновлён ли, changes, error}.
+  function applyReply(rec, obj) {
+    if (!obj || obj.type !== "coop-reply") throw new TransferError("Это не файл ответа сайта.");
+    if (obj.version !== TRANSFER_VERSION) throw new TransferError("Файл другой версии — обновите эту страницу с интернетом.");
+    if (obj.user_id !== rec.data.user.id) throw new TransferError("Файл для другой учётной записи.");
+    var statuses = {};
+    (obj.results || []).forEach(function (r) { statuses[r.status] = (statuses[r.status] || 0) + 1; });
+    return queueList().then(function (list) {
+      var pending = list.filter(function (e) { return e.state === "local"; });
+      return markSent(pending, obj.results, obj.receipt_seq);
+    }).then(function (n) {
+      var snap = obj.snapshot;
+      var report = { results: n, statuses: statuses, snapshot: false, error: obj.error || null };
+      // Более старый ответ, чем уже загруженный (с сайта или прежним
+      // ответом), слепок не откатывает.
+      var newer = obj.created_ms ? obj.created_ms > (rec.fetchedAt || 0)
+        : !rec.replyAt || String(obj.created_at) >= rec.replyAt;
+      if (!snap || snap.format !== SNAPSHOT_FORMAT || !newer) return report;
+      report.snapshot = true;
+      report.changes = diffSnapshot(rec.data, snap);
+      // Картинки слепка файлом не передаются — остаются прежние.
+      return save({ etag: obj.etag, fetchedAt: obj.created_ms || Date.now(), replyAt: String(obj.created_at), data: snap })
+        .then(function () { return report; });
+    });
+  }
+
+  // ------------------------------------------------ обмен через Яндекс Диск
+  // Сайт не отвечает — телефон кладёт зашифрованный файл в папку
+  // кооператива на Диске (data.user.disk из слепка: токен, in, out, prefix),
+  // сайт раз в минуту забирает его и кладёт ответ в out (app/disk_exchange.py).
+  // Файл — тот же, что для бота MAX. Записи без ответа через DISK_RESEND_MS
+  // уходят снова (сервер повтор не вносит второй раз).
+  var DISK_API = "https://cloud-api.yandex.net/v1/disk";
+  var DISK_RETRY_MS = [700, 1500, 3000];
+  var DISK_RESEND_MS = 10 * 60 * 1000;
+  var DISK_ASK_MS = 10 * 60 * 1000;      // «пришлите свежие данные» — не чаще
+  var DISK_WAIT_MS = 15 * 60 * 1000;     // сколько ждать ответа
+  var DISK_KEY = "disk";                 // kv: {askedAt, waitingSince}
+
+  function diskState() { return kvGet(DISK_KEY).then(function (v) { return v || {}; }).catch(function () { return {}; }); }
+  function diskSave(state) { return kvPut(DISK_KEY, state).catch(function () {}); }
+
+  // Запрос к Яндексу: без Referer (иначе downloader.disk отвечает 403 без
+  // CORS), без куки; обрыв (мгновенный «Failed to fetch» на мобильном) и
+  // 5xx — повтор. make() строит запрос заново: ссылка загрузки — новая.
+  function diskTry(make) {
+    var attempt = 0;
+    function run() {
+      return make().then(function (resp) {
+        if (resp.status >= 500 && attempt < DISK_RETRY_MS.length) throw new Error("http " + resp.status);
+        return resp;
+      }).catch(function (err) {
+        if (attempt >= DISK_RETRY_MS.length) throw err;
+        var delay = DISK_RETRY_MS[attempt++];
+        return new Promise(function (r) { setTimeout(r, delay); }).then(run);
+      });
+    }
+    return run();
+  }
+  function diskFetch(url, opts, timeoutMs) {
+    var o = Object.assign({ referrerPolicy: "no-referrer", credentials: "omit", cache: "no-store" }, opts || {});
+    return fetchWithTimeout(url, o, timeoutMs || FETCH_TIMEOUT_MS);
+  }
+  function diskApi(cfg, path) {
+    return diskFetch(DISK_API + path, { headers: { Authorization: "OAuth " + cfg.token, Accept: "application/json" } });
+  }
+
+  // Папка со всеми родителями (обычно её создаёт сайт; удалили — создаём сами).
+  function diskMkdirs(cfg, path) {
+    var head = path.slice(0, path.indexOf(":/") + 1), parts = path.slice(head.length + 1).split("/");
+    return parts.reduce(function (p, part, i) {
+      var current = head + "/" + parts.slice(0, i + 1).join("/");
+      return p.then(function () {
+        return diskTry(function () {
+          return diskFetch(DISK_API + "/resources?path=" + encodeURIComponent(current), {
+            method: "PUT", headers: { Authorization: "OAuth " + cfg.token, Accept: "application/json" } });
+        });
+      });
+    }, Promise.resolve());
+  }
+
+  function diskUpload(cfg, path, bytes, again) {
+    return diskTry(function () {
+      return diskApi(cfg, "/resources/upload?overwrite=true&path=" + encodeURIComponent(path)).then(function (resp) {
+        if (!resp.ok) return resp;
+        return resp.json().then(function (link) {
+          return diskFetch(link.href, { method: "PUT", body: bytes }, SEND_TIMEOUT_MS);
+        });
+      });
+    }).then(function (resp) {
+      if (resp.status === 409 && !again) {  // нет папки
+        return diskMkdirs(cfg, path.slice(0, path.lastIndexOf("/"))).then(function () { return diskUpload(cfg, path, bytes, true); });
+      }
+      if (resp.status !== 201 && resp.status !== 202) throw new Error("upload " + resp.status);
+    });
+  }
+
+  // -> байты или null (файла нет)
+  function diskDownload(cfg, path) {
+    return diskTry(function () {
+      return diskApi(cfg, "/resources/download?path=" + encodeURIComponent(path)).then(function (resp) {
+        if (!resp.ok) return resp;
+        return resp.json().then(function (link) { return diskFetch(link.href, {}, SEND_TIMEOUT_MS); });
+      });
+    }).then(function (resp) {
+      if (resp.status === 404) return null;
+      if (!resp.ok) throw new Error("download " + resp.status);
+      return resp.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    });
+  }
+
+  function diskName(cfg) {
+    var d = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    return cfg.prefix + "zapisi-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" +
+      pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + uuid().slice(0, 8) + ".coop";
+  }
+
+  // Забрать ответ, если ждём его. -> null (ответа нет) или отчёт applyReply.
+  function diskReceive(rec, cfg, state) {
+    if (!state.waitingSince) return Promise.resolve(null);
+    return diskDownload(cfg, cfg.out).then(function (bytes) {
+      if (!bytes) return null;
+      return unseal(bytes, rec.data.user.transfer_key).then(function (obj) {
+        // Ответ на прежний запрос (до нашего) — ещё ждём.
+        if (!obj.created_ms || obj.created_ms < state.waitingSince - 2 * 60000) return null;
+        return applyReply(rec, obj);
       });
     });
+  }
+
+  // Отправить на Диск: неотправленные записи или (ask) пустой запрос данных.
+  // -> {count: записей, ask: был ли запрос} или null (нечего).
+  function diskSend(rec, cfg, state, ask) {
+    return queueList().then(function (list) {
+      var now = Date.now();
+      var local = list.filter(function (e) {
+        return e.state === "local" && (!e.disk_sent_at || now - e.disk_sent_at > DISK_RESEND_MS);
+      });
+      if (!local.length && !(ask && (!state.askedAt || now - state.askedAt > DISK_ASK_MS || ask === "force"))) return null;
+      return packEntries(rec, local).then(function (bytes) {
+        return diskUpload(cfg, cfg.in + "/" + diskName(cfg), bytes);
+      }).then(function () {
+        state.askedAt = now;
+        if (!state.waitingSince) state.waitingSince = now;
+        return tx(QUEUE, "readwrite", function (s) {
+          local.forEach(function (e) { e.disk_sent_at = now; s.put(e); });
+        }).then(function () { return diskSave(state); }).then(function () { return { count: local.length }; });
+      });
+    });
+  }
+
+  // Обмен через Диск. -> отчёт как у sync: result "updated" | "unchanged"
+  // (пришёл ответ) | "disk-sent" (отправили, ждём) | "disk-waiting" |
+  // "skipped" (данные недавно запрошены) | "failed" (Диск не настроен или
+  // недоступен); via: "disk", send — итоги
+  // записей из ответа, disk: {count} — что отправлено сейчас, error.
+  function diskSync(opts) {
+    opts = opts || {};
+    var rec, cfg, state;
+    return load().then(function (r) {
+      rec = r;
+      cfg = rec && rec.data.user && rec.data.user.disk;
+      if (!cfg || !rec.data.user.transfer_key) return { result: "failed" };
+      return diskState().then(function (s) {
+        state = s;
+        if (state.waitingSince && Date.now() - state.waitingSince > DISK_WAIT_MS) state.waitingSince = null;
+        return diskReceive(rec, cfg, state).catch(function (err) {
+          // Не расшифровался — ключ сменился (сброс пароля): ждать нечего.
+          if (err instanceof TransferError) { state.waitingSince = null; return { error: "Ответ с Диска не расшифровался — откройте режим белых списков с интернетом, ключ обмена сменился." }; }
+          return null;
+        }).then(function (got) {
+          var report = { result: "disk-waiting", via: "disk" };
+          if (got) {
+            report.result = got.snapshot ? "updated" : "unchanged";
+            report.changes = got.changes;
+            report.error = got.error;
+            if (got.results) report.send = { sent: got.results, statuses: got.statuses, result: "sent" };
+            state.waitingSince = null;  // записи без итога ещё остались — ниже ждём снова
+            if (got.snapshot) rec = null;  // перечитать — слепок новый
+          }
+          return (rec ? Promise.resolve(rec) : load()).then(function (fresh) {
+            rec = fresh;
+            return diskQueueWaiting().then(function (waiting) {
+              if (got && waiting) state.waitingSince = Date.now();
+              return diskSave(state).then(function () {
+                // Ответ пришёл — запрос данных заново не нужен; иначе по кнопке — всегда.
+                var ask = got ? false : (opts.force ? "force" : true);
+                return diskSend(rec, cfg, state, ask);
+              });
+            });
+          }).then(function (sent) {
+            if (sent) { report.disk = sent; if (!got) report.result = "disk-sent"; }
+            // ни ответа, ни ожидания, данные недавно запрошены — нечего делать
+            else if (!got && !state.waitingSince) report.result = "skipped";
+            return report;
+          });
+        });
+      });
+    }).catch(function () { return { result: "failed", via: "disk" }; });
+  }
+
+  // Есть ли записи, ушедшие на Диск и ещё без итога.
+  function diskQueueWaiting() {
+    return queueList().then(function (list) {
+      return list.some(function (e) { return e.state === "local" && e.disk_sent_at; });
+    });
+  }
+
+  // Ждём ли ответа с Диска (страница проверяет его чаще).
+  function diskWaiting() {
+    return diskState().then(function (s) { return !!(s.waitingSince && Date.now() - s.waitingSince <= DISK_WAIT_MS); });
   }
 
   window.coopOffline = {
@@ -550,5 +760,6 @@
     queueAdd: queueAdd, queueList: queueList, queueRemove: queueRemove, sendQueue: sendQueue,
     nextReceipt: nextReceipt, MAX_AGE_DAYS: MAX_AGE_DAYS,
     exportQueue: exportQueue, markExported: markExported, importReply: importReply, TransferError: TransferError,
+    diskSync: diskSync, diskWaiting: diskWaiting,
   };
 })();

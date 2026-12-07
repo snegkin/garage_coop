@@ -29,6 +29,9 @@ aad=MAGIC); данные — JSON, сжатый gzip (или без сжатия
   от бота     {"type": "coop-reply", "version": 1, "coop": код, "user_id",
                "created_at", "results": [{uuid, status, message}],
                "receipt_seq", "snapshot": {...}, "etag"}
+Тот же файл и тот же ответ — при обмене через Яндекс Диск (app/disk_exchange.py,
+source="disk"; в ответе тогда может быть "error" — текст, почему файл не принят).
+
 Имя файла — «<код кооператива>__<что>-<время>.coop»: при одном боте на
 несколько кооперативов основной отдаёт файл нужному по метке
 (app/max_router.py), не спрашивая, с каким кооперативом работаем.
@@ -153,8 +156,9 @@ def _photo(value) -> bytes | None:
         return None
 
 
-def reply(results: list[dict] | None = None) -> dict:
-    """Ответ для g.user: итоги записей и свежий слепок."""
+def reply(results: list[dict] | None = None, error: str | None = None) -> dict:
+    """Ответ для g.user: итоги записей и свежий слепок (error — файл не
+    принят, текст для человека; так отвечает обмен через Диск)."""
     from .max_router import coop_code
     from .offline import snapshot_body
     from .offline_sync import last_receipt_seq
@@ -163,14 +167,17 @@ def reply(results: list[dict] | None = None) -> dict:
     return {
         "type": "coop-reply", "version": VERSION, "coop": coop_code() or None, "user_id": g.user.id,
         "created_at": dt.datetime.now().isoformat(timespec="seconds"),
+        # мс эпохи — телефон сравнивает с временем своего слепка (обмен через Диск)
+        "created_ms": int(dt.datetime.now().timestamp() * 1000),
         "results": results or [], "receipt_seq": last_receipt_seq(g.user.id),
-        "snapshot": json.loads(body), "etag": etag,
+        "snapshot": json.loads(body), "etag": etag, **({"error": error} if error else {}),
     }
 
 
-def receive(data: bytes) -> tuple[list[dict], bytes]:
+def receive(data: bytes, source: str | None = None) -> tuple[list[dict], bytes]:
     """Файл записей от g.user -> (итоги, файл ответа). Записи вносятся и
-    коммитятся по одной (offline_sync.receive_entries)."""
+    коммитятся по одной (offline_sync.receive_entries). source — пометка
+    канала в записях (offline_sync.SOURCE_NOTES: «disk» — через Диск)."""
     from .max_router import coop_code
     from .offline_sync import receive_entries, save_photo_bytes
 
@@ -188,6 +195,10 @@ def receive(data: bytes) -> tuple[list[dict], bytes]:
     entries = packet["entries"]
     if len(entries) > MAX_ENTRIES:
         raise TransferError(f"Слишком много записей в одном файле (больше {MAX_ENTRIES}).")
+    if source:
+        for e in entries:
+            if isinstance(e, dict) and isinstance(e.get("payload"), dict):
+                e["payload"]["source"] = source
     photos = {str(e.get("uuid") or "")[:36]: e.get("photo") for e in entries if isinstance(e, dict)}
     results = receive_entries(entries, lambda uid: save_photo_bytes(_photo(photos.get(uid))))
     return results, seal(reply(results), key)

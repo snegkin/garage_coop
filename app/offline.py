@@ -52,6 +52,7 @@ from .models import (
 from .max_router import coop_code
 from .offline_sync import last_receipt_seq
 from .offline_transfer import transfer_key
+from .disk_exchange import phone_config as disk_config
 from .permissions import is_board, is_privileged
 
 bp = Blueprint("offline", __name__, url_prefix="/offline")
@@ -229,6 +230,8 @@ def build_snapshot() -> dict:
             "can_post_payments": is_privileged(),
             # админу — ссылка на логи проверки связи и список адресов
             "is_admin": bool(g.user.is_admin),
+            # обмен через Яндекс Диск, когда сайт недоступен (app/disk_exchange.py)
+            "disk": disk_config(g.user),
             "receipt_seq": last_receipt_seq(g.user.id),
         },
         "fee_types": [{"id": f.id, "name": f.name, "penalty": bool(f.is_penalty)} for f in fee_types],

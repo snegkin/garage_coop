@@ -150,12 +150,15 @@ cron_jobs:
   - {name: cleanup_orphan_attachments, minute: "40",  hour: "3"}
   - {name: board_chat_digest,          minute: "*/5"}
   - {name: poll_mailbox,               minute: "*/5"}
-  - {name: recognize_field_photos,     minute: "*"}
+  - {name: field_exchange,             minute: "*"}
   - {name: poll_messengers,            minute: "*",   enabled: false}
   # Переименована в poll_messengers (Telegram + MAX) в ноябре 2026: старая
   # cron-строка звала бы удалённый poll_telegram.sh — retired снимает её с
   # сервера при деплое. Убрать, когда все серверы обновлены.
   - {name: poll_telegram,              minute: "*",   retired: true}
+  # Заменена field_exchange (обмен через Яндекс Диск + распознавание фото
+  # показаний) в декабре 2026. Убрать вместе с poll_telegram.
+  - {name: recognize_field_photos,     minute: "*",   retired: true}
   - {name: poll_ewelink,               minute: "*",   enabled: false}
   - {name: dvr_snapshot,               minute: "*/5", enabled: false}
 

@@ -5,7 +5,7 @@
 Мобильный интернет там только по белым спискам; неизвестно, пропускают ли
 они адреса Диска (cloud-api.yandex.net, uploader*.disk.yandex.net,
 downloader.disk.yandex.ru, *.storage.yandex.net) и даёт ли Диск запросы
-прямо со страницы нашего сайта (CORS). Страница /offline/yadisk-test
+прямо со страницы нашего сайта (CORS). Страница /offline/connection-check
 (static/offline/yadisk_test.js) по шагам пробует: доступность адресов,
 API без токена и с токеном, загрузку маленького и большого файла,
 сведения о файле, скачивание, удаление — и пишет лог каждого шага (код,
@@ -16,9 +16,9 @@ API без токена и с токеном, загрузку маленько�
 вводится на телефоне и хранится только там; в лог не попадает.
 
 Лог прогона хранится на телефоне (localStorage) и уходит на сервер сам,
-как только сайт доступен (POST /offline/yadisk-test/log, только правлению),
+как только сайт доступен (POST /offline/connection-check/log, только правлению),
 в YADISK_PROBE_FOLDER (INSTANCE_DIR/yadisk_probe/); его можно и скачать файлом. Смотрит логи
-админ: /offline/yadisk-test/logs.
+админ: /offline/connection-check/logs (меню «Администрирование» → «Связь на территории»).
 """
 import datetime as dt
 import json
@@ -31,7 +31,11 @@ from .auth import login_required
 from .i18n import translate as _
 from .permissions import is_admin, is_board
 
-bp = Blueprint("yadisk_probe", __name__, url_prefix="/offline/yadisk-test")
+bp = Blueprint("yadisk_probe", __name__, url_prefix="/offline/connection-check")
+# Прежний адрес (/offline/yadisk-test): проверяется не только Диск. На
+# телефонах ещё могут быть закешированы старые страницы — их логи
+# принимаем, а саму страницу отправляем на новый адрес.
+legacy_bp = Blueprint("yadisk_probe_legacy", __name__, url_prefix="/offline/yadisk-test")
 
 MAX_LOG_BYTES = 512 * 1024
 LOG_NAME_RE = re.compile(r"^[\w.-]+\.json$")
@@ -194,3 +198,18 @@ def log_file(name):
     resp = Response(body, mimetype="application/json")
     resp.headers["Content-Disposition"] = f'inline; filename="{name}"'
     return resp
+
+
+@legacy_bp.route("")
+def legacy_page():
+    return redirect(url_for("yadisk_probe.page"), 301)
+
+
+@legacy_bp.route("/logs")
+def legacy_logs():
+    return redirect(url_for("yadisk_probe.logs"), 301)
+
+
+@legacy_bp.route("/log", methods=["POST"])
+def legacy_save_log():
+    return save_log()

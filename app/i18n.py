@@ -4834,6 +4834,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Это другой человек, добавить": "Different person, add",
         "Список адресов сохранён: {n}. На телефоне он появится, когда страница проверки откроется с интернетом.": "Address list saved: {n}. The phone gets it when the check page is opened online.",
         "Дополнительные адреса для проверки": "Extra addresses to check",
+        "Связь на территории": "Connectivity on site",
         "По строке — домен или полный адрес; проверяются вместе с остальными в каждом прогоне. Например, свои домены второго и третьего уровня — сравнить, какие пропускает оператор.": "One domain or full address per line; checked in every run along with the rest. For example, your second- and third-level domains, to compare which ones the carrier lets through.",
         "Сделано на сайте": "Done on the site",
         "Показания счётчика": "Meter reading",

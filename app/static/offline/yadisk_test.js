@@ -327,7 +327,7 @@
       return pending.reduce(function (chain, r) {
         return chain.then(function () {
           var copy = {}; for (var k in r) if (k !== "uploaded") copy[k] = r[k];
-          return timed("/offline/yadisk-test/log", { method: "POST", credentials: "same-origin",
+          return timed("/offline/connection-check/log", { method: "POST", credentials: "same-origin",
             headers: { "Content-Type": "application/json", "X-CSRFToken": c.body.token }, body: JSON.stringify(copy) }, 20000, "json")
             .then(function (resp) {
               if (resp.status === 200) { r.uploaded = true; saveRun(r); }

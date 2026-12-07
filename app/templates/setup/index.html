@@ -46,6 +46,24 @@
   {% endfor %}
 </div>
 
+<h5 class="mt-4">{{ _("Подключения") }}</h5>
+<p class="text-muted small mb-2">{{ _("Необязательно: что подключить сверх данных — входы, мессенджеры, почта, банк, обмен с телефоном, резервные копии.") }}</p>
+<div class="list-group">
+  {% for c in connections %}
+  <a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-2" href="{{ c.url }}" data-connection="{{ c.key }}">
+    <div>
+      <div class="fw-semibold">{{ c.title }}</div>
+      <div class="text-muted small">{{ c.desc }}</div>
+      {% if c.note %}<div class="small {{ 'text-muted' if c.done else 'text-warning-emphasis' }}">{{ c.note }}</div>{% endif %}
+    </div>
+    {% if c.done %}
+    <span class="badge bg-success">{{ _("настроено") }}</span>
+    {% elif c.done is not none %}
+    <span class="badge bg-secondary">{{ _("не настроено") }}</span>
+    {% endif %}
+  </a>
+  {% endfor %}
+</div>
 <h5 class="mt-4">{{ _("Дополнительно") }}</h5>
 <div class="list-group">
   <a class="list-group-item list-group-item-action" href="{{ url_for('setup_wizard.accounts_step') }}">

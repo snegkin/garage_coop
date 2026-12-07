@@ -80,11 +80,70 @@ def wizard_status() -> dict:
     }
 
 
+def connections_status() -> list[dict]:
+    """Подключения — необязательная часть первоначальной настройки: вход
+    через Яндекс/VK, мессенджеры, почта, банк, Почта России, обмен через
+    Диск, резервные копии. Статус — по тем же признакам, что и на самих
+    страницах настроек; done: True — настроено, False — нет, None —
+    статуса нет (просто страница настроек). note — пояснение к статусу."""
+    import os
+    from flask import current_app
+    from . import backup_status, disk_exchange, max_bot, max_router, telegram_bot
+    from .external_login import enabled_providers
+    from .models import BankApiCredential, MailboxSettings, MaxSettings, PostalApiSettings, SmsSettings, TelegramSettings
+
+    db = database.db_session
+    first = lambda model: db.query(model).first()  # noqa: E731
+    mailbox = first(MailboxSettings)
+    sms = first(SmsSettings)
+    postal = first(PostalApiSettings)
+    disk = disk_exchange.status()
+
+    max_done = max_bot.is_configured(first(MaxSettings))
+    max_note = None
+    if not max_done and max_router.receives_forwarded():
+        max_done, max_note = True, _("общий бот основного кооператива")
+
+    log_dir = current_app.config["LOG_FOLDER"]
+    backup_dir = os.environ.get("BACKUP_DIR") or os.path.join(os.path.dirname(log_dir), "backups")
+    warnings = backup_status.backup_warnings(log_dir, backup_dir)
+    offsite = backup_status._read_status(log_dir)
+    backup_done = bool(offsite) and not warnings
+    backup_note = warnings[0] if warnings else (None if offsite else _("внешних копий нет — только копии на сервере"))
+
+    return [
+        dict(key="external_login", title=_("Вход через Яндекс и VK"), url=url_for("external_login.settings_page"),
+             done=bool(enabled_providers()), desc=_("Вход на сайт без пароля, через аккаунт Яндекса или VK.")),
+        dict(key="max", title=_("Бот MAX"), url=url_for("max_settings.view"), done=max_done, note=max_note,
+             desc=_("Новости в канал, уведомления, команды правления и обмен с режимом белых списков.")),
+        dict(key="telegram", title=_("Бот Telegram"), url=url_for("telegram_settings.view"),
+             done=telegram_bot.is_configured(first(TelegramSettings)), desc=_("Новости и уведомления в Telegram.")),
+        dict(key="sms", title=_("СМС"), url=url_for("sms_settings.view"), done=bool(sms and sms.counterparty_id),
+             desc=_("Коды подтверждения и восстановление пароля по телефону.")),
+        dict(key="mailbox", title=_("Почта правления"), url=url_for("mailbox.inbox"),
+             done=bool(mailbox and (mailbox.incoming_host or mailbox.smtp_host)),
+             desc=_("Почтовый ящик кооператива на сайте: письма, счета и документы из почты.")),
+        dict(key="bank", title=_("Банк по API"), url=url_for("finance.bank_accounts"),
+             done=db.query(BankApiCredential).count() > 0, desc=_("Выписки и остатки по расчётному счёту сами.")),
+        dict(key="postal", title=_("Почта России (заказные письма)"), url=url_for("postal_letters.api_settings"),
+             done=bool(postal and postal.sender_id), desc=_("Электронные заказные письма должникам.")),
+        dict(key="disk", title=_("Обмен через Яндекс Диск"), url=url_for("yadisk_probe.logs"),
+             done=disk["on"] and not disk["attention"],
+             note=_("подключите заново") if disk["attention"] else None,
+             desc=_("Режим белых списков: записи с территории, когда сайт с телефона не открывается.")),
+        dict(key="backup", title=_("Резервные копии"), url=url_for("system_logs.index", section="server"),
+             done=backup_done, note=backup_note,
+             desc=_("Внешние копии базы (Яндекс Диск, компьютер председателя) — настраиваются при установке сервера, здесь — их состояние.")),
+        dict(key="features", title=_("Разделы сайта"), url=url_for("features.page"), done=None,
+             desc=_("Отключить ненужные кооперативу разделы.")),
+    ]
+
+
 @bp.route("/")
 @admin_required
 def index():
     status = wizard_status()
-    return render_template("setup/index.html", status=status)
+    return render_template("setup/index.html", status=status, connections=connections_status())
 
 
 # ---------------------------------------------------------------------------

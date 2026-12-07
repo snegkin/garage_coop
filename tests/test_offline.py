@@ -236,6 +236,8 @@ def test_snapshot_without_map(client, db):
 def test_service_worker_serves_media_from_cache(client):
     js = client.get("/service-worker.js").get_data(as_text=True)
     assert "var MEDIA_CACHE = 'coop-media'" in js
+    # новая версия worker'а не должна брать старые скрипты из HTTP-кеша браузера
+    assert "cache: 'reload'" in js
     assert "/garages/map/object/photos/" in js and "/wiki/attachments/" in js
     assert "/static/offline/map.js" in js
 

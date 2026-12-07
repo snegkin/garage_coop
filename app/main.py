@@ -125,8 +125,11 @@ var MEDIA_CACHE = 'coop-media';
 var MEDIA_PREFIXES = %(media_prefixes)s;
 
 self.addEventListener('install', function (event) {
+  // cache: 'reload' — мимо HTTP-кеша браузера: у /static/ нет
+  // Cache-Control, и браузер часами считает старую копию свежей — новая
+  // версия worker'а положила бы в свой кеш старый скрипт.
   event.waitUntil(caches.open(OFFLINE_CACHE).then(function (cache) {
-    return cache.addAll(PRECACHE);
+    return cache.addAll(PRECACHE.map(function (url) { return new Request(url, { cache: 'reload' }); }));
   }).then(function () { return self.skipWaiting(); }));
 });
 

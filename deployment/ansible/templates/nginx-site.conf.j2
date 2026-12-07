@@ -39,8 +39,13 @@
     # Тот же предел, что MAX_CONTENT_LENGTH приложения (25 МБ), с запасом.
     client_max_body_size 30m;
 
+    # no-cache — браузер хранит копию, но перед использованием сверяет
+    # (ETag → 304): без заголовка он часами считал старый скрипт свежим и
+    # после деплоя показывал прежнюю версию (в том числе service worker
+    # оффлайн-режима клал её в свой кеш). vendor/ — с версией в пути, ниже.
     location /static/ {
         alias {{ app_dir }}/app/static/;
+        add_header Cache-Control "no-cache";
     }
     location /static/vendor/ {
         alias {{ app_dir }}/app/static/vendor/;

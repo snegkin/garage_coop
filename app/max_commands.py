@@ -56,8 +56,8 @@ HELP = (
     "• 15 взнос 2000 — принять оплату (за что — выберете кнопкой)\n"
     "• фото счётчика — распознаю номер и показания\n"
     "• долги — список должников\n"
-    "• файл с оффлайн-страницы («Отправить через MAX») — внесу записи и пришлю ответ с итогами и свежими данными\n"
-    "• слепок — свежие данные для оффлайн-страницы файлом\n"
+    "• файл из режима белых списков («Отправить через MAX») — внесу записи и пришлю ответ с итогами и свежими данными\n"
+    "• слепок — свежие данные для режима белых списков файлом\n"
     "• кооператив — сменить кооператив, если вы в правлении нескольких\n"
     "Подробно — на сайте: «Мой профиль» → «Уведомления» → «Как работать с ботом»."
 )
@@ -490,7 +490,7 @@ def _results_text(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
-REPLY_HINT = "Откройте файл ниже на оффлайн-странице: «Записи без сети» → «Загрузить ответ из MAX»."
+REPLY_HINT = "Откройте файл ниже в режиме белых списков: «Записи без сети» → «Загрузить ответ из MAX»."
 
 
 def handle_transfer(settings, max_user_id, att: dict | None) -> None:
@@ -518,7 +518,7 @@ def handle_transfer(settings, max_user_id, att: dict | None) -> None:
         _send(settings, max_user_id, str(exc))
         return
     database.db_session.commit()
-    text = ("Свежие данные для оффлайн-страницы." if results is None else _results_text(results))
+    text = ("Свежие данные для режима белых списков." if results is None else _results_text(results))
     _send(settings, max_user_id, f"{text}\n{REPLY_HINT}")
     try:
         _send_file(settings, max_user_id, filename("otvet", coop_code() or None), data)

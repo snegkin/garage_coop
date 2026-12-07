@@ -103,7 +103,7 @@
     {# Связь с сайтом пропала (скрипт внизу страницы) — тихая иконка рядом с
        названием, ведёт на данные без сети. #}
     <a id="offlineBanner" class="btn btn-sm btn-warning d-none me-auto" href="{{ url_for('offline.app_shell') }}"
-       title="{{ _('Сайт недоступен — данные без сети') }}" aria-label="{{ _('Сайт недоступен — данные без сети') }}"><i class="bi bi-cloud-slash" aria-hidden="true"></i></a>
+       title="{{ _('Сайт недоступен — режим белых списков') }}" aria-label="{{ _('Сайт недоступен — режим белых списков') }}"><i class="bi bi-cloud-slash" aria-hidden="true"></i></a>
     {% endif %}
     {# Колокольчик «Требует внимания» — ВНЕ выдвижного меню #nav: на телефоне
        меню свёрнуто, и уведомления внутри него никто не видел. Здесь он
@@ -211,7 +211,7 @@
             {% if feature_on("garage_map") %}<li><a class="dropdown-item" href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('persons.list_persons') }}">{{ _("Люди") }}</a></li>
             {% if is_chairman() or is_admin() %}<li><a class="dropdown-item" href="{{ url_for('supervisors.page') }}">{{ _("Старшие по гаражам") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('offline.app_shell') }}">{{ _("Без сети: данные на телефоне") }}</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('offline.app_shell') }}">{{ _("Режим белых списков: данные на телефоне") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('counterparties.list_counterparties') }}">{{ _("Контрагенты") }}</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><h6 class="dropdown-header">{{ _("Финансы") }}</h6></li>

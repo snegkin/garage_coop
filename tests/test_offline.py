@@ -256,7 +256,7 @@ def test_board_pages_have_unreachable_banner(client, db):
     db.commit()
     login(client, "board", "pw")
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
-    assert 'id="offlineBanner"' in html and "Сайт недоступен — данные без сети" in html
+    assert 'id="offlineBanner"' in html and "Сайт недоступен — режим белых списков" in html
 
 
 def test_snapshot_garage_photos_are_thumbnails(app, client, db):

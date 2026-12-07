@@ -59,7 +59,7 @@ MAX_ENTRIES = 500
 VERSION = 1
 
 
-NO_KEY = ("Оффлайн-страница на телефоне ещё не получила ключ для обмена через MAX: откройте её один раз "
+NO_KEY = ("Режим белых списков на телефоне ещё не получил ключ для обмена через MAX: откройте её один раз "
           "с интернетом (обновятся данные), потом отправляйте записи заново.")
 
 
@@ -116,7 +116,7 @@ def seal(obj: dict, key: bytes) -> bytes:
 
 def unseal(data: bytes, key: bytes | None) -> dict:
     if not data.startswith(MAGIC) or len(data) < len(MAGIC) + NONCE_BYTES + 16:
-        raise TransferError("Это не файл записей оффлайн-страницы.")
+        raise TransferError("Это не файл записей режима белых списков.")
     if key is None:
         raise TransferError(NO_KEY)
     nonce = data[len(MAGIC):len(MAGIC) + NONCE_BYTES]
@@ -124,7 +124,7 @@ def unseal(data: bytes, key: bytes | None) -> dict:
         plain = AESGCM(key).decrypt(nonce, data[len(MAGIC) + NONCE_BYTES:], MAGIC)
     except InvalidTag:
         raise TransferError("Файл не расшифровался: он сделан на телефоне другого человека или со старым ключом. "
-                            "Обновите данные оффлайн-страницы с интернетом и отправьте записи заново.")
+                            "Обновите данные режима белых списков с интернетом и отправьте записи заново.")
     if plain[:2] == b"\x1f\x8b":
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(plain)) as gz:
@@ -177,9 +177,9 @@ def receive(data: bytes) -> tuple[list[dict], bytes]:
     key = _key_bytes(g.user)
     packet = unseal(data, key)
     if packet.get("type") != "coop-entries" or not isinstance(packet.get("entries"), list):
-        raise TransferError("Это не файл записей оффлайн-страницы.")
+        raise TransferError("Это не файл записей режима белых списков.")
     if packet.get("version") != VERSION:
-        raise TransferError("Файл другой версии: обновите оффлайн-страницу с интернетом.")
+        raise TransferError("Файл другой версии: откройте режим белых списков с интернетом.")
     if packet.get("user_id") != g.user.id:
         raise TransferError("Файл сделан под другой учётной записью.")
     code = coop_code() or None

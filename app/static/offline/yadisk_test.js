@@ -87,6 +87,10 @@
     var t0 = performance.now();
     var timer = setTimeout(function () { timedOut = true; if (ctrl) ctrl.abort(); }, timeoutMs);
     var o = { cache: "no-store" };
+    // Чужим адресам — без Referer: downloader.disk.yandex.ru на запрос с
+    // Referer чужого сайта отвечает 403 без CORS-заголовков (защита от
+    // встраивания ссылок), и браузер видит это как ошибку CORS.
+    if (new URL(url, location.href).origin !== location.origin) o.referrerPolicy = "no-referrer";
     for (var k in (opts || {})) o[k] = opts[k];
     if (ctrl) o.signal = ctrl.signal;
     function ms() { return Math.round(performance.now() - t0); }

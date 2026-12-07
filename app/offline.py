@@ -15,7 +15,8 @@
 из вложений на телефон — только картинки и PDF/TXT, не архивы и бэкапы
 настроек устройств).
 
-Картинки (подложка схемы, фото оборудования, картинки и вложения вики)
+Картинки (фото гаражей уменьшенными копиями, подложка схемы, фото
+оборудования, картинки и вложения вики)
 слепок перечисляет в media — store.js скачивает их в отдельный кеш
 (MEDIA_CACHE), service worker отдаёт их оттуда; у каждой картинки свой
 неизменный адрес (у подложки — с ?v= от имени файла).
@@ -45,7 +46,7 @@ from sqlalchemy import func
 from . import database
 from .models import (
     Charge, ControlMeter, ControlMeterReading, Cooperative, ElectricityMeter, ElectricityReading,
-    FeeType, Garage, GarageContact, GarageMapObject, GarageMapShape, GarageOwnership, MasterMeterReading,
+    FeeType, Garage, GarageContact, GarageMapObject, GaragePhoto, GarageMapShape, GarageOwnership, MasterMeterReading,
     MemberAccount, Payment, Person, WikiPage,
 )
 from .max_router import coop_code
@@ -140,6 +141,16 @@ def build_snapshot() -> dict:
             {"person_id": c.person_id, "relation": c.relation, "tenant": bool(c.is_tenant)}
         )
 
+    # Фото гаражей — уменьшенные копии (garages.photo_thumb), на телефон
+    # всегда, как фото схемы; ?v= — заменили фото, адрес новый.
+    media: list[str] = []
+    photos = {}
+    for ph in session.query(GaragePhoto).order_by(GaragePhoto.id):
+        version = hashlib.sha256(ph.file_path.encode()).hexdigest()[:12]
+        url = url_for("garages.photo_thumb", photo_id=ph.id, v=version)
+        media.append(url)
+        photos.setdefault(ph.garage_id, []).append({"url": url, "caption": ph.caption})
+
     garages = []
     for garage in session.query(Garage).order_by(Garage.id):
         meter = current_meter.get(garage.id)
@@ -154,6 +165,7 @@ def build_snapshot() -> dict:
             "comment": garage.comment,
             "owners": ownerships.get(garage.id, []),
             "contacts": contacts.get(garage.id, []),
+            "photos": photos.get(garage.id, []),
             "electricity_balance": _money(
                 Decimal(garage_paid.get(garage.id) or 0) - Decimal(garage_charged.get(garage.id) or 0)
             ) if has_account else None,
@@ -200,7 +212,6 @@ def build_snapshot() -> dict:
             "last_date": last[1].isoformat() if last else None,
         })
 
-    media: list[str] = []
     # Отключённые администратором разделы (app/features.py) — не в слепок.
     from .features import enabled as feature_on
     garage_map = _map_snapshot(media) if feature_on("garage_map") else None

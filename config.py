@@ -154,6 +154,9 @@ class Config:
     NET_BACKUP_FOLDER = os.environ.get("NET_BACKUP_FOLDER") or os.path.join(INSTANCE_DIR, "garage_map")
     # Логи проверки канала Яндекс Диска с территории (app/yadisk_probe.py).
     YADISK_PROBE_FOLDER = os.environ.get("YADISK_PROBE_FOLDER") or os.path.join(INSTANCE_DIR, "yadisk_probe")
+    # Уменьшенные копии фото гаражей для оффлайн-режима (app/images.py:
+    # thumbnail). Пересоздаются по оригиналу, поэтому не в бэкапах.
+    THUMB_FOLDER = os.environ.get("THUMB_FOLDER") or os.path.join(INSTANCE_DIR, "thumbs")
 
     # Ограничение размера входящего запроса (загрузка файлов и т.д.) —
     # без этого анонимный/залогиненный пользователь может положить сервер

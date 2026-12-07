@@ -239,6 +239,7 @@ def _offline_service_worker_js() -> str:
         "precache": json.dumps(precache),
         "media_prefixes": json.dumps([
             "/garages/map/object/photos/", url_for("garage_map.background_file"), "/wiki/attachments/",
+            "/garages/photos/",
         ]),
     }
 

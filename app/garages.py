@@ -6,6 +6,7 @@ from flask import (
     Blueprint, render_template, request, redirect, url_for, flash, g, abort,
     current_app, send_from_directory, send_file,
 )
+from werkzeug.security import safe_join
 
 from . import database
 from . import audit
@@ -13,6 +14,7 @@ from .i18n import translate as _, parse_decimal
 from .auth import login_required, roles_required
 from .permissions import is_board, is_owner_or_board, is_chairman, is_privileged, can_view_member_account
 from .uploads import save_upload
+from .images import remove_thumbnails, thumbnail
 from .models import garage_number_key, garage_sort_key
 from .models import (
     Garage, Person, GarageOwnership, GarageOwnershipEvent, GarageOwnershipEventType, GarageContact, GaragePhoto,
@@ -1025,6 +1027,7 @@ def edit_photo(garage_id, photo_id):
         old_path = os.path.join(current_app.config["UPLOAD_FOLDER"], photo.file_path)
         if os.path.exists(old_path):
             os.remove(old_path)
+        remove_thumbnails(photo.file_path, current_app.config["THUMB_FOLDER"])
         photo.file_path = save_upload(upload, current_app.config["UPLOAD_FOLDER"], allowed_ext=ALLOWED_PHOTO_EXT)
 
     audit.record(
@@ -1045,6 +1048,7 @@ def remove_photo(garage_id, photo_id):
     file_path = os.path.join(current_app.config["UPLOAD_FOLDER"], photo.file_path)
     if os.path.exists(file_path):
         os.remove(file_path)
+    remove_thumbnails(photo.file_path, current_app.config["THUMB_FOLDER"])
     audit.record(
         "garage_photo.remove", f"Гараж №{photo.garage.number}: удалено фото", entity_type="garage", entity_id=garage_id,
     )
@@ -1063,6 +1067,24 @@ def photo_file(photo_id):
     if not is_owner_or_board(photo.garage):
         abort(403)
     return send_from_directory(current_app.config["UPLOAD_FOLDER"], photo.file_path)
+
+
+@bp.route("/photos/<int:photo_id>/thumb")
+@login_required
+def photo_thumb(photo_id):
+    """Уменьшенное фото гаража — для оффлайн-режима (app/offline.py кладёт
+    его в слепок, store.js — на телефон). Адрес с ?v= от имени файла:
+    заменили фото — адрес новый, телефон докачает."""
+    photo = database.db_session.get(GaragePhoto, photo_id)
+    if photo is None:
+        abort(404)
+    if not is_owner_or_board(photo.garage):
+        abort(403)
+    src = safe_join(current_app.config["UPLOAD_FOLDER"], photo.file_path)
+    if src is None or not os.path.isfile(src):
+        abort(404)
+    path = thumbnail(src, current_app.config["THUMB_FOLDER"]) or src
+    return send_file(path, max_age=0)
 
 
 # ---------------------------------------------------------------------------

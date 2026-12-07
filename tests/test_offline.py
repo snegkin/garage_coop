@@ -253,3 +253,68 @@ def test_board_pages_have_unreachable_banner(client, db):
     login(client, "board", "pw")
     html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
     assert 'id="offlineBanner"' in html and "Сайт недоступен — данные без сети" in html
+
+
+def test_snapshot_garage_photos_are_thumbnails(app, client, db):
+    """Фото гаражей уходят на телефон уменьшенными копиями (garages.photo_thumb)."""
+    import io
+    import os
+
+    from PIL import Image
+
+    from app.models import GaragePhoto
+
+    garage, owner = _seed(db)
+    Image.new("RGB", (3000, 2000), (120, 90, 60)).save(os.path.join(app.config["UPLOAD_FOLDER"], "gate15.jpg"), quality=95)
+    photo = GaragePhoto(garage_id=garage.id, file_path="gate15.jpg", caption="ворота")
+    db.add(photo)
+    make_user(db, "board", "pw", RoleEnum.BOARD)
+    db.commit()
+    login(client, "board", "pw")
+
+    data = client.get("/offline/snapshot.json").get_json()
+    g = next(x for x in data["garages"] if x["id"] == garage.id)
+    assert len(g["photos"]) == 1 and g["photos"][0]["caption"] == "ворота"
+    url = g["photos"][0]["url"]
+    assert url.startswith(f"/garages/photos/{photo.id}/thumb?v=") and url in data["media"]
+
+    resp = client.get(url)
+    assert resp.status_code == 200 and resp.mimetype == "image/jpeg"
+    with Image.open(io.BytesIO(resp.data)) as img:
+        assert max(img.size) == 1280
+    assert os.listdir(app.config["THUMB_FOLDER"]) == ["gate15-1280.jpg"]
+
+    # Заменили файл — адрес в слепке новый.
+    photo.file_path = "gate15b.jpg"
+    db.commit()
+    data = client.get("/offline/snapshot.json").get_json()
+    assert url not in data["media"]
+
+    js = client.get("/service-worker.js").get_data(as_text=True)
+    assert '"/garages/photos/"' in js
+
+
+def test_garage_photo_thumb_access_and_cleanup(app, client, db):
+    import os
+
+    from PIL import Image
+
+    from app.models import GaragePhoto
+
+    garage = make_garage(db, "77")
+    Image.new("RGB", (800, 600)).save(os.path.join(app.config["UPLOAD_FOLDER"], "g77.jpg"))
+    photo = GaragePhoto(garage_id=garage.id, file_path="g77.jpg")
+    db.add(photo)
+    make_user(db, "member", "pw", RoleEnum.MEMBER)
+    make_user(db, "board", "pw", RoleEnum.BOARD)
+    db.commit()
+
+    login(client, "member", "pw")
+    assert client.get(f"/garages/photos/{photo.id}/thumb").status_code == 403
+    client.get("/logout")
+
+    login(client, "board", "pw")
+    assert client.get(f"/garages/photos/{photo.id}/thumb").status_code == 200
+    assert os.listdir(app.config["THUMB_FOLDER"]) == ["g77-1280.jpg"]
+    client.post(f"/garages/{garage.id}/photos/{photo.id}/remove")
+    assert os.listdir(app.config["THUMB_FOLDER"]) == []

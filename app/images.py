@@ -73,3 +73,59 @@ def shrink_image(path: str) -> tuple[int, int] | None:
         return None
     os.replace(tmp, path)
     return before, after
+
+
+# Уменьшенные копии фото гаражей для оффлайн-режима: на телефон уходят они,
+# а не оригиналы (сотня фото по 0,5–0,8 МБ — 80–140 МБ на кооператив).
+# Хватает узнать ворота и номер. Лежат в THUMB_FOLDER, создаются по первому
+# запросу и пересоздаются, если оригинал новее.
+THUMB_SIDE = 1280
+THUMB_QUALITY = 72
+
+
+def thumbnail(src: str, folder: str, side: int = THUMB_SIDE) -> str | None:
+    """Путь к уменьшенной копии src (JPEG, не больше side по стороне) в
+    folder; None — оригинала нет или Pillow его не открыл (тогда отдаём
+    оригинал)."""
+    try:
+        src_mtime = os.path.getmtime(src)
+    except OSError:
+        return None
+    name = f"{os.path.splitext(os.path.basename(src))[0]}-{side}.jpg"
+    dst = os.path.join(folder, name)
+    try:
+        if os.path.getmtime(dst) >= src_mtime:
+            return dst
+    except OSError:
+        pass
+    os.makedirs(folder, exist_ok=True)
+    tmp = f"{dst}.{os.getpid()}.tmp"
+    try:
+        with Image.open(src) as img:
+            out = ImageOps.exif_transpose(img)
+            out.thumbnail((side, side), Image.Resampling.LANCZOS)
+            if out.mode not in ("RGB", "L"):
+                out = out.convert("RGB")
+            out.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True, progressive=True)
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        log.warning("миниатюра %s не сделана: %s", src, exc)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return None
+    os.replace(tmp, dst)
+    return dst
+
+
+def remove_thumbnails(file_name: str, folder: str) -> None:
+    """Стереть уменьшенные копии файла (фото удалили или заменили)."""
+    stem = os.path.splitext(os.path.basename(file_name))[0]
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(f"{stem}-") and name.endswith(".jpg"):
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass

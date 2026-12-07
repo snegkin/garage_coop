@@ -54,6 +54,7 @@ def app(_migrated_db_template):
     certs_dir = tempfile.mkdtemp()
     net_backup_dir = tempfile.mkdtemp()  # ssh-ключ сайта (app/net_backup.py) — не в настоящий instance
     probe_dir = tempfile.mkdtemp()  # логи проверки Яндекс Диска (app/yadisk_probe.py)
+    thumb_dir = tempfile.mkdtemp()  # уменьшенные фото гаражей (app/images.py: thumbnail)
 
     class _Config(TestConfig):
         SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_path}"
@@ -61,6 +62,7 @@ def app(_migrated_db_template):
         BANK_CERTS_FOLDER = certs_dir
         NET_BACKUP_FOLDER = net_backup_dir
         YADISK_PROBE_FOLDER = probe_dir
+        THUMB_FOLDER = thumb_dir
 
     application = create_app(_Config)
     application.testing = True
@@ -72,6 +74,7 @@ def app(_migrated_db_template):
     shutil.rmtree(certs_dir, ignore_errors=True)
     shutil.rmtree(net_backup_dir, ignore_errors=True)
     shutil.rmtree(probe_dir, ignore_errors=True)
+    shutil.rmtree(thumb_dir, ignore_errors=True)
 
 
 @pytest.fixture()

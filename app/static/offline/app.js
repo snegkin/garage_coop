@@ -361,6 +361,7 @@
     var facts = [g.area ? "площадь " + esc(g.area) + " м²" : "", g.land_privatized ? "земля приватизирована" : ""].filter(Boolean);
     if (facts.length) html += '<p class="small text-body-secondary mb-2">' + facts.join(" · ") + "</p>";
     if (g.comment) html += '<div class="card mb-3"><div class="card-body small" style="white-space:pre-line">' + esc(g.comment) + "</div></div>";
+    html += photosHtml(g.photos || []);
     if (idx.onMap[g.id]) html += '<a class="btn btn-outline-primary btn-sm me-2" href="#map/g/' + g.id + '"><i class="bi bi-map" aria-hidden="true"></i> На схеме</a>';
     if (!g.local) html += '<a class="btn btn-outline-secondary btn-sm" href="/garages/' + g.id + '">Открыть на сайте</a>';
     view.innerHTML = html;

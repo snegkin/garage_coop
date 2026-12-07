@@ -124,6 +124,12 @@ recaptcha_secret_key: ""
 # с ним плейбук создаст remote yadisk; в app_env_extra тогда
 # RESTIC_REPOSITORY: rclone:yadisk:coop-backup (см. vars.example.yml).
 rclone_yandex_token: ""
+# Обмен режима белых списков через Яндекс Диск (app/disk_exchange.py):
+# Client secret приложения Яндекса (oauth.yandex.ru, «Гаражный кооператив,
+# обмен с телефоном») — с ним админ подключает Диск кнопкой, токен
+# продлевается сам. Один на все кооперативы сервера. Пусто — токен вручную.
+yandex_disk_client_id: "971b51a5b2af41e1891f60503f8f1041"
+yandex_disk_client_secret: ""
 app_env_extra: {}                  # любые другие переменные .env: {ИМЯ: значение}
 
 # Перенос данных со своего компьютера. Делается ОДИН раз: если БД на

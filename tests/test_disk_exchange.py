@@ -222,3 +222,133 @@ def test_disk_client_errors(monkeypatch):
     assert [c[2]["path"] for c in calls if c[0] == "PUT"] == ["app:/exchange", "app:/exchange/x", "app:/exchange/x/in"]
     with pytest.raises(disk_exchange.DiskError, match="токен не подходит"):
         disk.listing("app:/exchange/y/in")
+
+
+# --- подключение кнопкой и продление ----------------------------------------
+
+class _TokenResp:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+
+    def json(self):
+        return self._body
+
+
+@pytest.fixture
+def oauth(app, monkeypatch):
+    """Яндекс OAuth: POST /token -> очередной ответ из answers."""
+    app.config["YANDEX_DISK_CLIENT_SECRET"] = "sec"
+    calls, answers = [], []
+
+    def post(url, data=None, timeout=None):
+        calls.append((url, dict(data)))
+        return answers.pop(0)
+
+    monkeypatch.setattr(disk_exchange.requests, "post", post)
+    yield calls, answers
+    app.config["YANDEX_DISK_CLIENT_SECRET"] = ""
+
+
+def _admin(client, db):
+    from tests.conftest import login, make_user
+    admin = make_user(db, "adm", "pw", RoleEnum.CHAIRMAN)
+    admin.is_admin = True
+    db.commit()
+    login(client, "adm", "pw")
+    return admin
+
+
+def test_connect_and_callback(client, db, app, disk, oauth):
+    from urllib.parse import parse_qs, urlparse
+    calls, answers = oauth
+    _admin(client, db)
+    page = client.get("/offline/connection-check/logs").get_data(as_text=True)
+    assert "Подключить Диск" in page and "/offline/disk-exchange/callback" in page
+
+    resp = client.get("/offline/disk-exchange/connect")
+    q = parse_qs(urlparse(resp.headers["Location"]).query)
+    assert resp.headers["Location"].startswith("https://oauth.yandex.ru/authorize")
+    assert q["response_type"] == ["code"] and q["device_id"] == ["garage-coop-main"]
+    assert q["redirect_uri"][0].endswith("/offline/disk-exchange/callback")
+    state = q["state"][0]
+
+    # чужой state — не принимаем
+    client.get("/offline/disk-exchange/callback?code=c&state=bad")
+    assert not calls
+
+    client.get("/offline/disk-exchange/connect")
+    with client.session_transaction() as s:
+        state = s[disk_exchange.STATE_KEY]
+    answers.append(_TokenResp(200, {"access_token": "acc1", "refresh_token": "ref1", "expires_in": 31536000}))
+    client.get(f"/offline/disk-exchange/callback?code=c0de&state={state}")
+    assert calls[-1][1]["grant_type"] == "authorization_code" and calls[-1][1]["code"] == "c0de"
+    assert calls[-1][1]["client_secret"] == "sec" and calls[-1][1]["device_id"] == "garage-coop-main"
+    row = db.query(DiskExchangeSettings).one()
+    db.refresh(row)
+    assert crypto.decrypt(row.token_encrypted) == "acc1" and crypto.decrypt(row.refresh_encrypted) == "ref1"
+    assert row.expires_at > dt.datetime.now() + dt.timedelta(days=360)
+    assert "app:/exchange/main/in" in disk.dirs
+    assert "продлевается сам" in client.get("/offline/connection-check/logs").get_data(as_text=True)
+
+
+def test_callback_access_denied(client, db, app, disk, oauth):
+    calls, _answers = oauth
+    _admin(client, db)
+    client.get("/offline/disk-exchange/connect")
+    with client.session_transaction() as s:
+        state = s[disk_exchange.STATE_KEY]
+    client.get(f"/offline/disk-exchange/callback?error=access_denied&state={state}")
+    assert not calls and db.query(DiskExchangeSettings).count() == 0
+
+
+def test_connect_without_secret(client, db, app, disk):
+    _admin(client, db)
+    page = client.get("/offline/connection-check/logs").get_data(as_text=True)
+    assert "Подключить Диск" not in page and "yandex_disk_client_secret" in page
+    assert client.get("/offline/disk-exchange/connect").status_code == 302
+    assert db.query(DiskExchangeSettings).count() == 0
+
+
+def test_renew_before_expiry_and_failure_to_bell(client, db, app, disk, oauth):
+    from app import attention
+    calls, answers = oauth
+    _admin(client, db)
+    row = DiskExchangeSettings(token_encrypted=crypto.encrypt("old"), refresh_encrypted=crypto.encrypt("ref"),
+                               expires_at=dt.datetime.now() + dt.timedelta(days=100))
+    db.add(row)
+    db.commit()
+    with app.app_context():
+        assert disk_exchange.renew() is False and not calls  # рано
+    db.query(DiskExchangeSettings).update({"expires_at": dt.datetime.now() + dt.timedelta(days=10)})
+    db.commit()
+    answers.append(_TokenResp(200, {"access_token": "new", "refresh_token": "ref2", "expires_in": 31536000}))
+    _poll(app)
+    assert calls[-1][1] == {"grant_type": "refresh_token", "refresh_token": "ref", "client_id": app.config["YANDEX_DISK_CLIENT_ID"],
+                            "client_secret": "sec"}
+    row = db.query(DiskExchangeSettings).one()
+    db.refresh(row)
+    assert crypto.decrypt(row.token_encrypted) == "new" and crypto.decrypt(row.refresh_encrypted) == "ref2"
+    assert disk.tokens[-1] == "new"
+
+    # не продлился — колокольчик админа
+    db.query(DiskExchangeSettings).update({"expires_at": dt.datetime.now() + dt.timedelta(days=5)})
+    db.commit()
+    answers.append(_TokenResp(400, {"error": "invalid_grant", "error_description": "token revoked"}))
+    with app.test_request_context("/"):
+        assert disk_exchange.renew(force=True) is False
+        assert "token revoked" in db.query(DiskExchangeSettings).one().renew_error
+        admin = db.query(User).filter_by(username="adm").one()
+        assert attention.counts(admin)["disk"] == 1
+        assert any(i["key"] == "disk" for i in attention.items(admin))
+    assert "Токен не продлился" in client.get("/offline/connection-check/logs").get_data(as_text=True)
+
+
+def test_manual_token_clears_refresh(client, db, app, disk):
+    _admin(client, db)
+    db.add(DiskExchangeSettings(token_encrypted=crypto.encrypt("a"), refresh_encrypted=crypto.encrypt("r"),
+                                expires_at=dt.datetime.now(), renew_error="x"))
+    db.commit()
+    client.post("/offline/disk-exchange/token", data={"token": "manual", "action": "save"})
+    row = db.query(DiskExchangeSettings).one()
+    db.refresh(row)
+    assert row.refresh_encrypted is None and row.expires_at is None and row.renew_error is None

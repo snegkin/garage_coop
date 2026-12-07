@@ -21,8 +21,14 @@
 Аккаунт Диска один на все кооперативы (Восхода, gmvoshod), приложение
 Яндекса с правом только «папка приложения» — токен видит лишь app:/.
 Кооперативы разделены папками (<кооператив> — max_router.coop_code, у
-основного «main»). Токен вставляет админ в настройки (страница логов
-проверки связи), телефоны правления получают его со слепком.
+основного «main»). Подключает админ на странице логов проверки связи
+кнопкой «Подключить Диск»: вход в Яндекс под аккаунтом Диска, возврат на
+сайт (/offline/disk-exchange/callback), сайт получает токен и ключ
+продления; у каждого сайта свой токен (device_id — по кооперативу). Токен
+живёт год — cron (poll → renew) продлевает его за RENEW_BEFORE до срока;
+не вышло — пункт в колокольчике админа «подключить заново». Без Client
+secret в окружении (YANDEX_DISK_CLIENT_SECRET) — токен вставляется
+вручную. Телефоны правления получают токен со слепком.
 
 Защита — не токен, а шифрование: файл зашифрован ключом пользователя
 (AES-GCM, ключ вычисляется на сайте и не хранится), подделать запись от
@@ -37,9 +43,10 @@
 """
 import datetime as dt
 import re
+import secrets
 
 import requests
-from flask import Blueprint, abort, current_app, flash, redirect, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, request, session, url_for
 
 from . import audit, database
 from .auth import login_required
@@ -51,6 +58,10 @@ from .permissions import is_admin
 bp = Blueprint("disk_exchange", __name__, url_prefix="/offline/disk-exchange")
 
 API = "https://cloud-api.yandex.net/v1/disk"
+OAUTH_AUTHORIZE = "https://oauth.yandex.ru/authorize"
+OAUTH_TOKEN = "https://oauth.yandex.ru/token"
+RENEW_BEFORE = dt.timedelta(days=30)
+STATE_KEY = "disk_exchange_oauth_state"
 ROOT = "app:/exchange"
 MAIN_FOLDER = "main"   # у основного кооператива нет кода MAX
 REPLY_NAME = "reply.coop"
@@ -85,7 +96,16 @@ def token() -> str | None:
 def status() -> dict:
     """Для страницы настроек: есть ли токен и итог последнего опроса."""
     row = database.db_session.query(DiskExchangeSettings).first()
-    return {"on": bool(row and row.token_encrypted), "row": row, "folder": f"{ROOT}/{folder()}"}
+    return {"on": bool(row and row.token_encrypted), "row": row, "folder": f"{ROOT}/{folder()}",
+            "can_connect": can_connect(), "redirect_uri": redirect_uri(), "attention": needs_attention()}
+
+
+def needs_attention() -> bool:
+    """Обмен был подключён, но токен не продлился или истёк — для колокольчика админа."""
+    row = database.db_session.query(DiskExchangeSettings).first()
+    if not row or not row.token_encrypted:
+        return False
+    return bool(row.renew_error) or bool(row.expires_at and row.expires_at <= dt.datetime.now())
 
 
 def folder() -> str:
@@ -183,6 +203,73 @@ class Disk:
 
 
 # ---------------------------------------------------------------------------
+# OAuth: подключение кнопкой и продление
+# ---------------------------------------------------------------------------
+
+def can_connect() -> bool:
+    return bool(current_app.config.get("YANDEX_DISK_CLIENT_SECRET"))
+
+
+def redirect_uri() -> str:
+    """Адрес возврата — его же нужно добавить в Redirect URI приложения Яндекса."""
+    return url_for("disk_exchange.callback", _external=True)
+
+
+def _device() -> dict:
+    """Свой токен у каждого сайта: продление одного не трогает другие."""
+    from .models import Cooperative
+    coop = database.db_session.query(Cooperative).first()
+    name = (coop.short_name or coop.full_name) if coop else None
+    return {"device_id": f"garage-coop-{folder()}"[:50], "device_name": (name or folder())[:100]}
+
+
+def _token_request(data: dict) -> dict:
+    data = dict(data, client_id=current_app.config["YANDEX_DISK_CLIENT_ID"],
+                client_secret=current_app.config["YANDEX_DISK_CLIENT_SECRET"])
+    try:
+        resp = requests.post(OAUTH_TOKEN, data=data, timeout=TIMEOUT)
+        body = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise DiskError(f"Яндекс не ответил: {exc.__class__.__name__}")
+    if resp.status_code >= 400 or not body.get("access_token"):
+        raise DiskError("Яндекс отказал: " + str(body.get("error_description") or body.get("error") or resp.status_code))
+    return body
+
+
+def _store(row: DiskExchangeSettings, body: dict) -> None:
+    row.token_encrypted = crypto.encrypt(body["access_token"])
+    if body.get("refresh_token"):
+        row.refresh_encrypted = crypto.encrypt(body["refresh_token"])
+    expires_in = body.get("expires_in")
+    row.expires_at = dt.datetime.now() + dt.timedelta(seconds=int(expires_in)) if expires_in else None
+    row.renew_error = None
+    row.last_error = None
+
+
+def renew(force: bool = False) -> bool:
+    """Продлить токен, если до срока меньше RENEW_BEFORE. -> продлён ли."""
+    row = database.db_session.query(DiskExchangeSettings).first()
+    if not row or not row.refresh_encrypted or not can_connect():
+        return False
+    if not force and row.expires_at and row.expires_at - dt.datetime.now() > RENEW_BEFORE:
+        return False
+    # не вышло — пробуем раз в час, а не каждую минуту
+    if not force and row.renew_error and dt.datetime.now().minute != 0:
+        return False
+    try:
+        body = _token_request({"grant_type": "refresh_token", "refresh_token": crypto.decrypt(row.refresh_encrypted)})
+    except DiskError as exc:
+        row.renew_error = str(exc)
+        database.db_session.commit()
+        current_app.logger.warning("Диск: токен обмена не продлился: %s", exc)
+        return False
+    _store(row, body)
+    audit.record("disk_exchange.token_renewed", "Токен обмена через Яндекс Диск продлён")
+    database.db_session.commit()
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Опрос (cron)
 # ---------------------------------------------------------------------------
 
@@ -209,6 +296,7 @@ def poll() -> int:
     from .max_commands import _is_board
     from .offline_transfer import MAX_FILE_BYTES
 
+    renew()
     oauth = token()
     if not oauth:
         return 0
@@ -261,7 +349,7 @@ def save_token():
     row = settings()
     value = (request.form.get("token") or "").strip()
     if request.form.get("action") == "remove":
-        row.token_encrypted = None
+        row.token_encrypted = row.refresh_encrypted = row.expires_at = row.renew_error = None
         audit.record("disk_exchange.token_removed", "Обмен через Яндекс Диск выключен (токен удалён)")
         database.db_session.commit()
         flash(_("Токен удалён — телефоны перестанут обмениваться через Диск после обновления данных."), "success")
@@ -275,8 +363,51 @@ def save_token():
         flash(_("Токен не сохранён: {error}", error=str(exc)), "danger")
         return redirect(url_for("yadisk_probe.logs"))
     row.token_encrypted = crypto.encrypt(value)
+    row.refresh_encrypted, row.expires_at, row.renew_error = None, None, None  # вручную — срок неизвестен
     row.last_error = None
     audit.record("disk_exchange.token_saved", "Токен обмена через Яндекс Диск сохранён")
     database.db_session.commit()
     flash(_("Токен сохранён, папка на Диске создана. Телефоны получат его со следующим обновлением данных."), "success")
+    return redirect(url_for("yadisk_probe.logs"))
+
+
+@bp.route("/connect")
+@login_required
+def connect():
+    """Вход в Яндекс под аккаунтом Диска — вернётся на callback."""
+    if not is_admin():
+        abort(403)
+    if not can_connect():
+        flash(_("Нет Client secret приложения Яндекса (yandex_disk_client_secret в vars.yml) — вставьте токен вручную."), "danger")
+        return redirect(url_for("yadisk_probe.logs"))
+    state = secrets.token_urlsafe(24)
+    session[STATE_KEY] = state
+    params = {"response_type": "code", "client_id": current_app.config["YANDEX_DISK_CLIENT_ID"],
+              "redirect_uri": redirect_uri(), "state": state, "force_confirm": "yes", **_device()}
+    return redirect(requests.Request("GET", OAUTH_AUTHORIZE, params=params).prepare().url)
+
+
+@bp.route("/callback")
+@login_required
+def callback():
+    if not is_admin():
+        abort(403)
+    expected = session.pop(STATE_KEY, None)
+    if not expected or request.args.get("state") != expected:
+        flash(_("Подключение Диска не удалось: ответ Яндекса устарел — нажмите «Подключить Диск» ещё раз."), "danger")
+        return redirect(url_for("yadisk_probe.logs"))
+    if request.args.get("error") or not request.args.get("code"):
+        flash(_("Яндекс не дал доступ: {error}", error=request.args.get("error_description") or request.args.get("error") or "—"), "warning")
+        return redirect(url_for("yadisk_probe.logs"))
+    try:
+        body = _token_request({"grant_type": "authorization_code", "code": request.args["code"], **_device()})
+        Disk(body["access_token"]).mkdirs(in_dir())
+    except DiskError as exc:
+        flash(_("Диск не подключён: {error}", error=str(exc)), "danger")
+        return redirect(url_for("yadisk_probe.logs"))
+    row = settings()
+    _store(row, body)
+    audit.record("disk_exchange.connected", "Обмен через Яндекс Диск подключён")
+    database.db_session.commit()
+    flash(_("Диск подключён, токен будет продлеваться сам. Телефоны получат его со следующим обновлением данных."), "success")
     return redirect(url_for("yadisk_probe.logs"))

@@ -3860,14 +3860,21 @@ class MaxSettings(Base):
 class DiskExchangeSettings(Base):
     """Единственная запись — обмен режима белых списков с сайтом через
     Яндекс Диск (app/disk_exchange.py). Токен OAuth приложения с правом
-    только «папка приложения» (один на все кооперативы, у каждого своя
-    папка), шифруется тем же Fernet, что и остальные секреты; телефоны
+    только «папка приложения» (аккаунт один на все кооперативы, у каждого
+    своя папка и свой токен), шифруется тем же Fernet, что и остальные секреты; телефоны
     правления получают его со слепком. last_* — итог последнего опроса
     (scripts/field_exchange.py) для страницы настроек."""
     __tablename__ = "disk_exchange_settings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     token_encrypted: Mapped[str | None] = mapped_column(Text)
+    # Подключение кнопкой «Подключить Диск» (OAuth с возвратом на сайт):
+    # ключ продления и срок токена — cron продлевает его заранее. Токен,
+    # вставленный вручную, срока не знает (expires_at пусто).
+    refresh_encrypted: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    # Продлить не удалось — подключить заново (колокольчик админа).
+    renew_error: Mapped[str | None] = mapped_column(Text)
     last_polled_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     last_error: Mapped[str | None] = mapped_column(Text)
     last_file_at: Mapped[dt.datetime | None] = mapped_column(DateTime)

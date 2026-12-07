@@ -3,25 +3,41 @@
 {% block content %}
 <h3 class="mb-2">{{ _("Проверка связи на территории: логи") }}</h3>
 <p class="text-muted small">{{ _("Прогоны со страницы") }} <a href="{{ url_for('yadisk_probe.page') }}">{{ _("«Проверка связи»") }}</a>{{ _(": что пропускают белые списки — сайт, MAX, Яндекс Диск, VK, Mail.ru, Авито. Лог приходит с телефона сам, когда сайт доступен.") }}</p>
-<details class="mb-3"{% if not disk.on %} open{% endif %}>
-  <summary>{{ _("Обмен через Яндекс Диск") }}: {% if disk.on %}<span class="text-success">{{ _("включён") }}</span>{% else %}<span class="text-muted">{{ _("выключен") }}</span>{% endif %}</summary>
-  <div class="mt-2" style="max-width:600px">
-    <p class="small text-muted mb-2">{{ _("Когда сайт с телефона не открывается, режим белых списков сам кладёт записи на Диск, а сайт раз в минуту их забирает и кладёт ответ со свежими данными. Токен — приложения Яндекса с правом только «папка приложения», один на все кооперативы; телефоны правления получают его с данными.") }}</p>
+<details class="mb-3"{% if not disk.on or disk.attention %} open{% endif %}>
+  <summary>{{ _("Обмен через Яндекс Диск") }}: {% if disk.attention %}<span class="text-danger">{{ _("подключите заново") }}</span>{% elif disk.on %}<span class="text-success">{{ _("включён") }}</span>{% else %}<span class="text-muted">{{ _("выключен") }}</span>{% endif %}</summary>
+  <div class="mt-2" style="max-width:640px">
+    <p class="small text-muted mb-2">{{ _("Когда сайт с телефона не открывается, режим белых списков сам кладёт записи на Диск, а сайт раз в минуту их забирает и кладёт ответ со свежими данными. Аккаунт Диска один на все кооперативы, приложение Яндекса — с правом только «папка приложения»; телефоны правления получают токен с данными.") }}</p>
     {% if disk.on %}
     <p class="small mb-2">{{ _("Папка") }} <code>{{ disk.folder }}</code>.
+      {% if disk.row.expires_at %}{{ _("Токен до") }} {{ disk.row.expires_at.strftime("%d.%m.%Y") }}{% if disk.row.refresh_encrypted %}, {{ _("продлевается сам") }}{% endif %}.{% else %}{{ _("Токен вставлен вручную — срок не известен, продлевать вручную.") }}{% endif %}
       {% if disk.row.last_polled_at %}{{ _("Проверено") }} {{ disk.row.last_polled_at.strftime("%d.%m %H:%M") }}.{% endif %}
       {% if disk.row.files_received %}{{ _("Принято файлов") }}: {{ disk.row.files_received }}{% if disk.row.last_file_at %}, {{ _("последний") }} {{ disk.row.last_file_at.strftime("%d.%m %H:%M") }}{% endif %}.{% endif %}</p>
+    {% if disk.row.renew_error %}<div class="alert alert-danger py-2 small">{{ _("Токен не продлился") }}: {{ disk.row.renew_error }}</div>{% endif %}
     {% if disk.row.last_error %}<div class="alert alert-warning py-2 small">{{ disk.row.last_error }}</div>{% endif %}
     {% endif %}
-    <form method="post" action="{{ url_for('disk_exchange.save_token') }}">
+    {% if disk.can_connect %}
+    <a class="btn btn-sm btn-primary mb-2" href="{{ url_for('disk_exchange.connect') }}"><i class="bi bi-cloud-check me-1"></i>{{ _("Подключить заново") if disk.on else _("Подключить Диск") }}</a>
+    <div class="form-text mb-2">{{ _("Откроется Яндекс: войдите под аккаунтом Диска кооператива и разрешите доступ. В приложении Яндекса в Redirect URI должен быть адрес") }} <code class="user-select-all">{{ disk.redirect_uri }}</code></div>
+    {% else %}
+    <div class="form-text mb-2">{{ _("Чтобы подключать кнопкой и токен продлевался сам: в приложении Яндекса добавьте в Redirect URI адрес") }} <code class="user-select-all">{{ disk.redirect_uri }}</code>{{ _(", а его Client secret — в vars.yml (yandex_disk_client_secret) и прогоните плейбук.") }}</div>
+    {% endif %}
+    <details{% if not disk.can_connect %} open{% endif %}>
+      <summary class="small">{{ _("Вставить токен вручную") }}</summary>
+      <form method="post" action="{{ url_for('disk_exchange.save_token') }}" class="mt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="input-group input-group-sm">
+          <input type="password" class="form-control font-monospace" name="token" autocomplete="off" placeholder="y0__…">
+          <button class="btn btn-outline-primary" name="action" value="save">{{ _("Сохранить") }}</button>
+        </div>
+        <div class="form-text">{{ _("Получить токен") }}: <a href="https://oauth.yandex.ru/authorize?response_type=token&amp;client_id={{ config.YANDEX_DISK_CLIENT_ID }}" target="_blank" rel="noopener">oauth.yandex.ru</a> {{ _("под аккаунтом Диска кооператива") }}. {{ _("Такой токен живёт год и сам не продлевается.") }}</div>
+      </form>
+    </details>
+    {% if disk.on %}
+    <form method="post" action="{{ url_for('disk_exchange.save_token') }}" class="mt-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="input-group input-group-sm">
-        <input type="password" class="form-control font-monospace" name="token" autocomplete="off" placeholder="{{ _('новый токен') if disk.on else 'y0__…' }}">
-        <button class="btn btn-primary" name="action" value="save">{{ _("Сохранить") }}</button>
-        {% if disk.on %}<button class="btn btn-outline-danger" name="action" value="remove" onclick="return confirm('{{ _("Выключить обмен через Диск?") }}')">{{ _("Удалить") }}</button>{% endif %}
-      </div>
-      <div class="form-text">{{ _("Получить токен") }}: <a href="https://oauth.yandex.ru/authorize?response_type=token&amp;client_id=971b51a5b2af41e1891f60503f8f1041" target="_blank" rel="noopener">oauth.yandex.ru</a> {{ _("под аккаунтом Диска кооператива") }}.</div>
+      <button class="btn btn-sm btn-outline-danger" name="action" value="remove" onclick="return confirm('{{ _("Выключить обмен через Диск?") }}')">{{ _("Выключить обмен") }}</button>
     </form>
+    {% endif %}
   </div>
 </details>
 <details class="mb-3"{% if not compare_hosts %} open{% endif %}>

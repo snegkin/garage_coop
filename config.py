@@ -154,6 +154,12 @@ class Config:
     NET_BACKUP_FOLDER = os.environ.get("NET_BACKUP_FOLDER") or os.path.join(INSTANCE_DIR, "garage_map")
     # Логи проверки канала Яндекс Диска с территории (app/yadisk_probe.py).
     YADISK_PROBE_FOLDER = os.environ.get("YADISK_PROBE_FOLDER") or os.path.join(INSTANCE_DIR, "yadisk_probe")
+    # Приложение Яндекса для обмена режима белых списков через Диск
+    # (app/disk_exchange.py, кнопка «Подключить Диск»): ClientID не секрет,
+    # Client secret — из vars.yml (yandex_disk_client_secret). Без секрета
+    # токен вставляется вручную и раз в год меняется так же.
+    YANDEX_DISK_CLIENT_ID = os.environ.get("YANDEX_DISK_CLIENT_ID") or "971b51a5b2af41e1891f60503f8f1041"
+    YANDEX_DISK_CLIENT_SECRET = os.environ.get("YANDEX_DISK_CLIENT_SECRET") or ""
     # Уменьшенные копии фото гаражей для оффлайн-режима (app/images.py:
     # thumbnail). Пересоздаются по оригиналу, поэтому не в бэкапах.
     THUMB_FOLDER = os.environ.get("THUMB_FOLDER") or os.path.join(INSTANCE_DIR, "thumbs")

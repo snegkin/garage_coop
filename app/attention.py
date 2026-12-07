@@ -30,9 +30,14 @@ from .permissions import is_board
 def counts(user) -> dict[str, int]:
     """Счётчики по видам; ключи есть всегда (0, если пользователю вид не
     положен) — контекст-процессор отдаёт их шаблонам как pending_*_count."""
-    result = {"pd": 0, "votes": 0, "proposals": 0, "applications": 0, "mail": 0, "owed": 0, "field": 0, "bills": 0}
+    result = {"pd": 0, "votes": 0, "proposals": 0, "applications": 0, "mail": 0, "owed": 0, "field": 0, "bills": 0,
+              "disk": 0}
     if not user:
         return result
+    # админу — токен обмена через Яндекс Диск не продлился (app/disk_exchange.py)
+    if user.is_admin:
+        from .disk_exchange import needs_attention
+        result["disk"] = int(needs_attention())
     session = database.db_session
     from .features import enabled
 
@@ -129,6 +134,7 @@ def items(user, by_key: dict[str, int] | None = None) -> list[dict]:
          url_for("applications.list_applications", status="submitted")),
         ("owed", "cash-coin", _("К выплате людям (оплата труда, возмещение)"), url_for("year_report.view") + "#owed"),
         ("field", "phone", _("Записи без сети ждут решения"), url_for("offline_sync.entries")),
+        ("disk", "cloud-slash", _("Обмен через Диск: подключите заново"), url_for("yadisk_probe.logs")),
     ]
     result = [
         {"key": key, "icon": icon, "label": label, "url": url, "count": c[key]}

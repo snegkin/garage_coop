@@ -49,6 +49,12 @@ app_env_extra:
 # вставить JSON из вывода (между ---> и <---) одной строкой в кавычках:
 # rclone_yandex_token: '{"access_token":"…","token_type":"OAuth","refresh_token":"…","expiry":"…"}'
 
+# Обмен режима белых списков через Яндекс Диск: Client secret приложения
+# Яндекса (oauth.yandex.ru) — админ подключает Диск кнопкой на странице логов
+# проверки связи, токен продлевается сам. В Redirect URI приложения — адрес,
+# который показывает та же страница (по одному на кооператив).
+# yandex_disk_client_secret: "<Client secret>"
+
 # Агенты на ЭТОМ компьютере (компьютер председателя) — ставит сам плейбук,
 # deployment/setup.sh --tags local (спросит пароль sudo). Остальные local_backup_*/ezp_* —
 # в defaults.yml.

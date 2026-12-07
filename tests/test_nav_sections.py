@@ -32,6 +32,8 @@ def test_board_dropdown_lists_sections_not_items(client, db):
     assert 'href="/menu/reports"' not in menu and 'href="/menu/admin"' not in menu
     # отдельных пунктов в дропдауне больше нет
     assert "Контрагенты" not in menu and "dropdown-header" not in menu
+    # оффлайн-режим — отдельным последним пунктом
+    assert menu.rstrip().endswith("Оффлайн режим (Белые списки)</a></li>")
 
 
 def test_section_page_shows_tiles(client, db):

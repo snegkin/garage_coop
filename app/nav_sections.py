@@ -59,7 +59,6 @@ SECTIONS: tuple[Section, ...] = (
         Item("Люди", "persons.list_persons", "people", "Члены кооператива и контакты"),
         Item("Старшие по гаражам", "supervisors.page", "person-badge", "Кто за какими гаражами смотрит",
              lambda: is_chairman() or is_admin()),
-        Item("Режим белых списков", "offline.app_shell", "phone", "Данные на телефоне без сети"),
         Item("Контрагенты", "counterparties.list_counterparties", "building", "Поставщики и организации"),
     )),
     Section("finance", "Финансы", "wallet2", is_board, (

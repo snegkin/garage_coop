@@ -27,7 +27,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Члены кооператива и контакты": "Members and contacts",
         "Кто за какими гаражами смотрит": "Who looks after which garages",
         "Режим белых списков": "Whitelist mode",
-        "Данные на телефоне без сети": "Data on the phone without a connection",
+        "Оффлайн режим (Белые списки)": "Offline mode (whitelists)",
         "Поставщики и организации": "Suppliers and organisations",
         "Выписки и движение денег": "Statements and cash flow",
         "Расчёт пени за просрочку": "Late payment penalty calculation",

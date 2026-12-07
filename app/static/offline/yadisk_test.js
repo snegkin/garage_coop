@@ -158,6 +158,18 @@
     return true;
   }
 
+  // Запрос оборвался сразу (Failed to fetch): сеть или CORS? Повторяем
+  // тот же адрес без чтения ответа (no-cors, GET) — прошёл, значит хост
+  // доступен, а браузер не дал странице прочитать ответ (нет CORS у Диска
+  // для этого адреса); не прошёл — хост закрыт (белые списки) или сбой.
+  function diagnose(group, label, url, r) {
+    if (!r || !r.error || r.timeout) return Promise.resolve();
+    return timed(url, { method: "GET", mode: "no-cors", credentials: "omit" }, REACH_TIMEOUT_MS).then(function (d) {
+      step(group, label + ": разбор ошибки (no-cors)", "GET", url, d, null,
+        d.error ? "хост не отвечает и без CORS — сеть/белые списки" : "хост доступен — ответ не дал прочитать CORS");
+    });
+  }
+
   // Загрузить на Диск: ссылка для загрузки -> PUT по ней. -> ok
   function uploadFile(group, label, path, body) {
     return api("/resources/upload?path=" + encodeURIComponent(path) + "&overwrite=true").then(function (r) {
@@ -168,7 +180,7 @@
       return timed(href, { method: "PUT", body: body }, 60000).then(function (p) {
         var ok = p.status === 201 || p.status === 202;
         step(group, label + ": загрузка " + (body.length || body.size) + " байт", "PUT", href, p, ok);
-        return ok;
+        return diagnose(group, label + ": загрузка", href, p).then(function () { return ok; });
       });
     });
   }
@@ -183,7 +195,7 @@
         var ok = d.status === 200 && sameBytes(d.body, expect);
         step(group, label + ": скачивание", "GET", href, d, ok,
           d.body ? d.body.length + " байт" + (ok ? ", совпало" : ", НЕ совпало с загруженным") : null);
-        return ok;
+        return diagnose(group, label + ": скачивание", href, d).then(function () { return ok; });
       });
     });
   }

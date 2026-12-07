@@ -21,14 +21,6 @@
   var API = "https://cloud-api.yandex.net/v1/disk";
   var REACH = [
     ["наш сайт (без CORS)", location.origin + "/offline/ping"],
-    // Все наши домены — один сервер (85.198.64.56), разница только в имени
-    // (SNI): на Ростелекоме/Tele2 замечено, что второй уровень открывается,
-    // а третий (2./4.автомотолюбитель.рф) — нет. Сравнение в одном прогоне.
-    ["домен гм-восход.рф", "https://xn----dtbbg1boax0b.xn--p1ai/offline/ping"],
-    ["домен gm-voshod.ru", "https://gm-voshod.ru/offline/ping"],
-    ["домен автомотолюбитель.рф", "https://xn--80accnoqddrba8bde6m0a.xn--p1ai/"],
-    ["домен 2.автомотолюбитель.рф", "https://2.xn--80accnoqddrba8bde6m0a.xn--p1ai/offline/ping"],
-    ["домен 4.автомотолюбитель.рф", "https://4.xn--80accnoqddrba8bde6m0a.xn--p1ai/offline/ping"],
     ["MAX", "https://max.ru/"],
     ["MAX API бота", "https://platform-api2.max.ru/"],
     ["ya.ru", "https://ya.ru/"],
@@ -44,6 +36,15 @@
   ];
 
   var $ = function (id) { return document.getElementById(id); };
+
+  // Дополнительные адреса для сравнения — список админа (страница логов
+  // проверки связи), встроен в страницу: например, свои домены второго и
+  // третьего уровня — один сервер, разница только в имени.
+  (function () {
+    var extra = [];
+    try { extra = JSON.parse(($("ydCompare") || {}).textContent || "[]") || []; } catch (e) {}
+    REACH.splice.apply(REACH, [1, 0].concat(extra.map(function (h) { return [h.label, h.url]; })));
+  })();
   var current = null;   // идущий или выбранный прогон
   var running = false;
 

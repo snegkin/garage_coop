@@ -3,6 +3,14 @@
 {% block content %}
 <h3 class="mb-2">{{ _("Проверка связи на территории: логи") }}</h3>
 <p class="text-muted small">{{ _("Прогоны со страницы") }} <a href="{{ url_for('yadisk_probe.page') }}">{{ _("«Проверка связи»") }}</a>{{ _(": что пропускают белые списки — сайт, MAX, Яндекс Диск, VK, Mail.ru, Авито. Лог приходит с телефона сам, когда сайт доступен.") }}</p>
+<details class="mb-3"{% if not compare_hosts %} open{% endif %}>
+  <summary>{{ _("Дополнительные адреса для проверки") }}{% if compare_hosts %} ({{ compare_hosts|length }}){% endif %}</summary>
+  <form method="post" action="{{ url_for('yadisk_probe.save_compare_hosts') }}" class="mt-2" style="max-width:600px">
+    <textarea class="form-control font-monospace" name="hosts" rows="6" placeholder="gm-voshod.ru&#10;автомотолюбитель.рф&#10;2.автомотолюбитель.рф">{{ compare_text }}</textarea>
+    <div class="form-text">{{ _("По строке — домен или полный адрес; проверяются вместе с остальными в каждом прогоне. Например, свои домены второго и третьего уровня — сравнить, какие пропускает оператор.") }}</div>
+    <button class="btn btn-sm btn-primary mt-2">{{ _("Сохранить") }}</button>
+  </form>
+</details>
 {% if not rows %}
 <p class="text-muted">{{ _("Логов пока нет.") }}</p>
 {% else %}

@@ -248,7 +248,8 @@ def _offline_service_worker_js() -> str:
     precache = _offline_precache()
     digest = hashlib.sha256(json.dumps(precache).encode())
     digest.update(render_template("offline/app.html").encode())
-    digest.update(render_template("offline/yadisk_test.html").encode())
+    from .yadisk_probe import page_html as probe_page_html
+    digest.update(probe_page_html().encode())
     for name in ("store.js", "map.js", "app.js", "yadisk_test.js"):
         with open(os.path.join(current_app.static_folder, "offline", name), "rb") as f:
             digest.update(f.read())

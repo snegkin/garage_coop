@@ -25,9 +25,10 @@ import json
 import os
 import re
 
-from flask import Blueprint, Response, abort, current_app, g, jsonify, render_template, request
+from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, redirect, render_template, request, url_for
 
 from .auth import login_required
+from .i18n import translate as _
 from .permissions import is_admin, is_board
 
 bp = Blueprint("yadisk_probe", __name__, url_prefix="/offline/yadisk-test")
@@ -42,10 +43,67 @@ def log_dir() -> str:
     return current_app.config["YADISK_PROBE_FOLDER"]
 
 
+# Дополнительные адреса для сравнения (настраивает админ на странице логов):
+# по строке — домен («автомотолюбитель.рф», «gm-voshod.ru») или полный
+# адрес; «#» — комментарий. Свой у каждого кооператива, в каталоге логов.
+COMPARE_FILE = "compare_hosts.txt"
+MAX_COMPARE = 30
+
+
+def _compare_path() -> str:
+    return os.path.join(log_dir(), COMPARE_FILE)
+
+
+def compare_text() -> str:
+    try:
+        with open(_compare_path(), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def parse_compare(text: str) -> list[dict]:
+    """[{label, url}] — домен без схемы и пути проверяется по https://домен/;
+    кириллица в адресе — в punycode (подпись остаётся как написана)."""
+    out, seen = [], set()
+    for line in (text or "").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        url = line if re.match(r"^https?://", line, re.I) else "https://" + line
+        m = re.match(r"^(https?://)([^/?#]+)(.*)$", url, re.I)
+        if not m:
+            continue
+        try:
+            host = m.group(2).encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            continue
+        if not re.fullmatch(r"[a-z0-9.-]+(:\d+)?", host):
+            continue
+        url = m.group(1).lower() + host + (m.group(3) or "/")
+        if url in seen:
+            continue
+        seen.add(url)
+        out.append({"label": line, "url": url})
+        if len(out) >= MAX_COMPARE:
+            break
+    return out
+
+
+def compare_hosts() -> list[dict]:
+    return parse_compare(compare_text())
+
+
+def page_html() -> str:
+    """Страница проверки (её же кеширует worker — main.py: от неё зависит
+    версия, так что новый список адресов доходит до телефона)."""
+    return render_template("offline/yadisk_test.html", compare_hosts=compare_hosts())
+
+
 @bp.route("")
 def page():
     """Оболочка без данных — открыта без входа (кешируется worker'ом)."""
-    return render_template("offline/yadisk_test.html")
+    return page_html()
 
 
 @bp.route("/log", methods=["POST"])
@@ -103,7 +161,22 @@ def logs():
         for name in sorted(os.listdir(log_dir()), reverse=True):
             if LOG_NAME_RE.match(name):
                 rows.append(dict(name=name, **_summary(os.path.join(log_dir(), name))))
-    return render_template("offline/yadisk_logs.html", rows=rows)
+    return render_template("offline/yadisk_logs.html", rows=rows, compare_text=compare_text(),
+                           compare_hosts=compare_hosts())
+
+
+@bp.route("/logs/hosts", methods=["POST"])
+@login_required
+def save_compare_hosts():
+    if not is_admin():
+        abort(403)
+    text = (request.form.get("hosts") or "").replace("\r\n", "\n").strip()
+    os.makedirs(log_dir(), exist_ok=True)
+    with open(_compare_path(), "w", encoding="utf-8") as f:
+        f.write(text + ("\n" if text else ""))
+    flash(_("Список адресов сохранён: {n}. На телефоне он появится, когда страница проверки откроется с интернетом.",
+            n=len(parse_compare(text))), "success")
+    return redirect(url_for("yadisk_probe.logs"))
 
 
 @bp.route("/logs/<name>")

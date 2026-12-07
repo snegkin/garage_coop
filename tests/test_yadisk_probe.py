@@ -64,3 +64,27 @@ def test_logs_page_admin_only(app, client, db):
     resp = client.get("/offline/yadisk-test/logs/20261205101500-board-abc123def4.json")
     assert resp.status_code == 200 and resp.get_json()["operator"] == "МТС"
     assert client.get("/offline/yadisk-test/logs/..%2Fcoop.db").status_code == 404
+
+
+def test_compare_hosts_configurable(client, db, app):
+    """Дополнительные адреса для проверки: админ задаёт списком, страница
+    проверки получает их встроенными (и новая версия worker'а)."""
+    from app.yadisk_probe import parse_compare
+    from tests.conftest import login, make_user
+
+    parsed = parse_compare("gm-voshod.ru\n2.автомотолюбитель.рф # поддомен\n\nhttps://example.org/x\ngm-voshod.ru\n!!!")
+    assert [h["url"] for h in parsed] == [
+        "https://gm-voshod.ru/", "https://2.xn--80accnoqddrba8bde6m0a.xn--p1ai/", "https://example.org/x",
+    ]
+    assert parsed[1]["label"] == "2.автомотолюбитель.рф"
+
+    sw_before = client.get("/service-worker.js").get_data(as_text=True)
+    make_user(db, "admin1", "pw", RoleEnum.BOARD, is_admin=True)
+    db.commit()
+    login(client, "admin1", "pw")
+    resp = client.post("/offline/yadisk-test/logs/hosts", data={"hosts": "gm-voshod.ru\r\nавтомотолюбитель.рф"})
+    assert resp.status_code == 302
+    page = client.get("/offline/yadisk-test").get_data(as_text=True)
+    assert "https://gm-voshod.ru/" in page and "https://xn--80accnoqddrba8bde6m0a.xn--p1ai/" in page
+    assert "автомотолюбитель.рф" in client.get("/offline/yadisk-test/logs").get_data(as_text=True)
+    assert client.get("/service-worker.js").get_data(as_text=True) != sw_before

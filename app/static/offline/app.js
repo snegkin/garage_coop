@@ -147,6 +147,65 @@
   // (_install_app.html), не здесь.
   var FALLBACK = location.pathname.replace(/\/+$/, "") !== "/offline";  // подставлена вместо страницы сайта
   var noteTimer = null;
+
+  // Уведомление на несколько секунд (как тосты сайта, base.html) — итог
+  // обмена: что отправлено, что обновилось, или что связи нет.
+  function toast(html, kind) {
+    var box = document.getElementById("olToasts");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "olToasts";
+      box.className = "toast-container position-fixed top-0 end-0 p-3";
+      box.style.marginTop = "3.5rem";
+      box.style.zIndex = "1090";
+      document.body.appendChild(box);
+    }
+    var el = document.createElement("div");
+    el.className = "toast show align-items-center border-0 text-bg-" + (kind || "success");
+    el.setAttribute("role", "status");
+    el.innerHTML = '<div class="d-flex"><div class="toast-body">' + html + "</div>" +
+      '<button type="button" class="btn-close btn-close-white me-2 m-auto" aria-label="Закрыть"></button></div>';
+    el.querySelector("button").addEventListener("click", function () { el.remove(); });
+    box.appendChild(el);
+    setTimeout(function () { el.remove(); }, Math.min(15000, 4500 + 40 * el.textContent.length));
+  }
+
+  // Итог обмена (coopOffline.sync) уведомлением. manual — по кнопке: тогда
+  // и «всё актуально», и «нет связи»; сам по себе — только если что-то
+  // отправилось или обновилось.
+  var SENT_PARTS = [["applied", "внесено"], ["pending", "ждёт председателя"], ["queued", "распознаётся"],
+    ["review", "на разборе"], ["rejected", "отклонено"], ["done", "сделано на сайте"]];
+  var CHANGE_PARTS = [["garages", "гаражи"], ["readings", "показания"], ["persons", "люди"], ["accounts", "взносы"],
+    ["controls", "контрольные"], ["wiki", "вики"]];
+  function syncToast(report, manual) {
+    var lines = [], kind = "success";
+    var send = report.send || {};
+    if (send.sent) {
+      var st = send.statuses || {};
+      var parts = SENT_PARTS.filter(function (p) { return st[p[0]]; }).map(function (p) { return p[1] + " " + st[p[0]]; });
+      lines.push("Отправлено записей: " + send.sent + (parts.length ? " (" + parts.join(", ") + ")" : ""));
+      if (st.review || st.rejected) kind = "warning";
+    }
+    if (report.result === "failed") {
+      var waiting = queue.filter(function (e) { return e.state === "local"; }).length;
+      if (!manual && !lines.length) return;
+      lines.push("Сайт не отвечает — данные не обновлены" + (waiting ? ", записей ждут отправки: " + waiting : "") + ".");
+      kind = lines.length > 1 ? "warning" : "secondary";
+    } else if (report.result === "updated") {
+      var ch = report.changes || {};
+      if (ch.first) lines.push("Данные загружены: гаражей " + D.garages.length + ", людей " + D.persons.length + ".");
+      else {
+        var cp = CHANGE_PARTS.filter(function (p) { return ch[p[0]]; }).map(function (p) { return p[1] + " " + ch[p[0]]; });
+        if (ch.map) cp.push("схема");
+        lines.push(cp.length ? "Обновлено: " + cp.join(", ") + "." : "Данные обновлены.");
+      }
+    } else if (report.result === "unchanged" || report.result === "skipped") {
+      if (manual && !lines.length && !report.media) lines.push("Всё актуально.");
+    }
+    if (report.media) lines.push("Фото скачано: " + report.media + ".");
+    if (lines.length) toast(lines.map(esc).join("<br>"), kind);
+  }
+
   function renderBanner(note) {
     banner.innerHTML = note || "";
     clearTimeout(noteTimer);
@@ -181,15 +240,14 @@
   function doRefresh() {
     refreshBtn.disabled = true;
     refreshBtn.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
-    coopOffline.refresh({ force: true }).then(function (result) {
+    coopOffline.sync({ force: true }).then(function (report) {
+      var result = report.result;
       refreshBtn.disabled = false;
       refreshBtn.innerHTML = '<i class="bi bi-arrow-clockwise" aria-hidden="true"></i>';
       var note = "";
-      if (result === "failed") note = '<div class="alert alert-secondary py-2">Сайт не отвечает — обновить не удалось. Показаны прежние данные. ' +
-        'Обновить через MAX — <a class="alert-link" href="#queue">записи без сети</a>.</div>';
       if (result === "denied") note = '<div class="alert alert-danger py-2">Нужно войти на сайт под учётной записью правления — данные на этом телефоне стёрты. <a class="alert-link" href="/auth/login?next=/offline/">Войти</a></div>';
       if (result === "login") note = '<div class="alert alert-warning py-2">Чтобы отправить записи и обновить данные, войдите на сайт. <a class="alert-link" href="/auth/login?next=/offline/">Войти</a></div>';
-      return start(note);
+      return start(note).then(function () { syncToast(report, true); });
     });
   }
   refreshBtn.addEventListener("click", doRefresh);
@@ -252,7 +310,9 @@
       '<div id="olResults"></div>' +
       '<a class="btn btn-outline-primary btn-sm mt-2 me-2" href="#f/person"><i class="bi bi-person-plus" aria-hidden="true"></i> Новый человек</a>' +
       '<a class="btn btn-outline-primary btn-sm mt-2" href="#f/garage"><i class="bi bi-plus-square" aria-hidden="true"></i> Новый гараж</a>' +
-      '<div class="mt-3"><a class="small text-body-secondary" href="/offline/connection-check"><i class="bi bi-reception-4" aria-hidden="true"></i> Проверка связи</a></div>';
+      '<div class="mt-3"><a class="small text-body-secondary" href="/offline/connection-check"><i class="bi bi-reception-4" aria-hidden="true"></i> Проверка связи</a>' +
+      (rec && rec.data.user && rec.data.user.is_admin
+        ? ' <a class="small text-body-secondary ms-3" href="/offline/connection-check/logs">логи и адреса</a>' : "") + "</div>";
     var input = document.getElementById("olQ");
     var results = document.getElementById("olResults");
     function update() {
@@ -772,7 +832,9 @@
         if (location.hash.replace(/^#/, "") === String(target).replace(/^#/, "")) route();
         else location.hash = target;
         if (navigator.onLine !== false) {
-          coopOffline.sendQueue().then(function (r) { if (r.sent) loadQueue().then(route); });
+          coopOffline.sendQueue().then(function (r) {
+            if (r.sent) loadQueue().then(route).then(function () { syncToast({ result: "skipped", send: r }, false); });
+          });
         }
       });
     });
@@ -1484,9 +1546,10 @@
   start("").then(function () {
     // Открыли с сетью — тихо проверим свежесть (не чаще раза в 10 минут).
     if (location.pathname.replace(/\/+$/, "") === "/offline" && navigator.onLine !== false) {
-      coopOffline.refresh().then(function (result) {
-        if (result === "updated") start("");
-        else if (rec) loadQueue().then(function () { if (/^(queue|[gp]\/)/.test(location.hash.slice(1))) route(); });
+      coopOffline.sync().then(function (report) {
+        var shown = report.result === "updated" ? start("")
+          : rec ? loadQueue().then(function () { if (/^(queue|[gp]\/)/.test(location.hash.slice(1))) route(); }) : Promise.resolve();
+        return shown.then(function () { syncToast(report, false); });
       });
     }
   });

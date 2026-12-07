@@ -254,7 +254,6 @@
             <li><a class="dropdown-item" href="{{ url_for('features.page') }}">{{ _("Разделы сайта") }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('finance.account_format') }}">{{ _("Формат лицевых счетов") }}</a></li>
             {% if shows("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('yadisk_probe.logs') }}">{{ _("Связь на территории") }}</a></li>
             {% endif %}
           </ul>
         </li>

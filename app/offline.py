@@ -227,6 +227,8 @@ def build_snapshot() -> dict:
             "transfer_key": transfer_key(g.user),
             # оплату председатель и бухгалтер проводят сразу, остальные — к подтверждению
             "can_post_payments": is_privileged(),
+            # админу — ссылка на логи проверки связи и список адресов
+            "is_admin": bool(g.user.is_admin),
             "receipt_seq": last_receipt_seq(g.user.id),
         },
         "fee_types": [{"id": f.id, "name": f.name, "penalty": bool(f.is_penalty)} for f in fee_types],

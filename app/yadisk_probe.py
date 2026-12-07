@@ -18,7 +18,7 @@ API без токена и с токеном, загрузку маленько�
 Лог прогона хранится на телефоне (localStorage) и уходит на сервер сам,
 как только сайт доступен (POST /offline/connection-check/log, только правлению),
 в YADISK_PROBE_FOLDER (INSTANCE_DIR/yadisk_probe/); его можно и скачать файлом. Смотрит логи
-админ: /offline/connection-check/logs (меню «Администрирование» → «Связь на территории»).
+админ: /offline/connection-check/logs (ссылка на оффлайн-странице рядом с «Проверка связи»).
 """
 import datetime as dt
 import json

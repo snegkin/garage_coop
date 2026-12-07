@@ -144,19 +144,22 @@
           else cache.delete(r);
         });
         var queue = urls.filter(function (u) { return !have[absolute(u)]; });
+        var saved = 0;
         function worker() {
           var url = queue.shift();
           if (!url) return Promise.resolve();
           return fetchWithTimeout(url, { credentials: "same-origin" }).then(function (resp) {
             var type = resp.headers.get("Content-Type") || "";
-            if (resp.ok && !resp.redirected && type.indexOf("text/html") !== 0) return cache.put(absolute(url), resp);
+            if (resp.ok && !resp.redirected && type.indexOf("text/html") !== 0) {
+              return cache.put(absolute(url), resp).then(function () { saved += 1; });
+            }
           }).catch(function () {}).then(worker);
         }
         var workers = [];
         for (var i = 0; i < MEDIA_PARALLEL; i++) workers.push(worker());
-        return Promise.all(workers);
+        return Promise.all(workers).then(function () { return saved; });
       });
-    }).catch(function () {});
+    }).catch(function () { return 0; });
   }
 
   function isExpired(rec) {
@@ -273,7 +276,8 @@
       return cleanupSent(list).then(function () {
         var local = list.filter(function (e) { return e.state === "local"; });
         if (!local.length) return { sent: 0, result: "nothing" };
-        if (navigator.onLine === false) return { sent: 0, result: "failed" };
+        var waiting = local.length;
+        if (navigator.onLine === false) return { sent: 0, result: "failed", waiting: waiting };
         return fetchWithTimeout("/offline/csrf", { credentials: "same-origin", cache: "no-store" }).then(function (resp) {
           if (resp.status === 401 || resp.redirected) return { sent: 0, result: "login" };
           if (!resp.ok) return { sent: 0, result: "failed" };
@@ -291,7 +295,9 @@
               if (!resp.ok) return { sent: 0, result: "failed" };
               return resp.json().then(function (data) {
                 return markSent(local, data.results, data.receipt_seq).then(function (n) {
-                  return { sent: n, result: "sent" };
+                  var statuses = {};
+                  (data.results || []).forEach(function (r) { statuses[r.status] = (statuses[r.status] || 0) + 1; });
+                  return { sent: n, result: "sent", statuses: statuses };
                 });
               });
             });
@@ -303,17 +309,61 @@
   }
 
   // ------------------------------------------------------------------ слепок
-  function refresh(opts) {
+  // Обмен с сайтом: отправить записи, проверить слепок, докачать картинки.
+  // -> отчёт {result: "updated" | "unchanged" | "skipped" | "failed" | "login"
+  // | "denied", send: итог sendQueue, changes: что поменялось (diffSnapshot),
+  // media: сколько картинок докачано} — оффлайн-страница показывает его
+  // уведомлением.
+  function sync(opts) {
     opts = opts || {};
-    if (navigator.onLine === false) return Promise.resolve("failed");
+    if (navigator.onLine === false) return Promise.resolve({ result: "failed" });
     return sendQueue().then(function (sent) {
-      if (sent.result === "login") return "login";
-      if (sent.result === "denied") return wipe().then(function () { return "denied"; });
+      if (sent.result === "login") return { result: "login", send: sent };
+      if (sent.result === "denied") return wipe().then(function () { return { result: "denied", send: sent }; });
       // Отправили записи — слепок мог измениться, проверяем без паузы.
       var force = opts.force || sent.sent > 0;
-      if (!force && checkedRecently()) return "skipped";
-      return fetchSnapshot();
+      if (!force && checkedRecently()) return { result: "skipped", send: sent };
+      return fetchSnapshot().then(function (report) { report.send = sent; return report; });
     });
+  }
+  function refresh(opts) {
+    return sync(opts).then(function (report) { return report.result; });
+  }
+
+  // Что поменялось в слепке: {garages, readings, persons, accounts, controls,
+  // wiki, map} — число изменённых, новых и пропавших; first — данных не было.
+  function diffSnapshot(a, b) {
+    if (!a) return { first: true };
+    function byId(list, strip) {
+      var m = {};
+      (list || []).forEach(function (x) {
+        var copy = x;
+        if (strip) { copy = {}; for (var k in x) if (strip.indexOf(k) === -1) copy[k] = x[k]; }
+        m[x.id] = JSON.stringify(copy);
+      });
+      return m;
+    }
+    function count(listA, listB, strip) {
+      var ma = byId(listA, strip), mb = byId(listB, strip), n = 0, id;
+      for (id in mb) if (ma[id] !== mb[id]) n += 1;
+      for (id in ma) if (!(id in mb)) n += 1;
+      return n;
+    }
+    var readings = 0, ga = {};
+    (a.garages || []).forEach(function (g) { ga[g.id] = g.meter ? g.meter.last_reading + "|" + g.meter.last_date : ""; });
+    (b.garages || []).forEach(function (g) {
+      var now = g.meter ? g.meter.last_reading + "|" + g.meter.last_date : "";
+      if (g.meter && g.meter.last_reading != null && ga[g.id] !== now) readings += 1;
+    });
+    return {
+      garages: count(a.garages, b.garages, ["meter"]),
+      readings: readings,
+      persons: count(a.persons, b.persons),
+      accounts: count(a.accounts, b.accounts),
+      controls: count(a.control_meters, b.control_meters),
+      wiki: count(a.wiki, b.wiki),
+      map: JSON.stringify(a.map || null) !== JSON.stringify(b.map || null),
+    };
   }
 
   function fetchSnapshot() {
@@ -323,29 +373,30 @@
       return fetchWithTimeout(SNAPSHOT_URL, { credentials: "same-origin", headers: headers, cache: "no-store" })
         .then(function (resp) {
           // Истекла сессия — данные не трогаем, просим войти; не правление — стираем.
-          if (resp.status === 401) return "login";
-          if (resp.status === 403) return wipe().then(function () { return "denied"; });
+          if (resp.status === 401) return { result: "login" };
+          if (resp.status === 403) return wipe().then(function () { return { result: "denied" }; });
           var etag = (resp.headers.get("ETag") || "").replace(/^W\//, "").replace(/"/g, "");
           if (resp.status === 304 && rec) {
             rec.fetchedAt = Date.now();
             return save(rec).then(function () {
               markChecked();
-              return syncMedia(rec.data.media || []).then(function () { return "unchanged"; });
+              return syncMedia(rec.data.media || []).then(function (n) { return { result: "unchanged", media: n }; });
             });
           }
-          if (!resp.ok) return "failed";
+          if (!resp.ok) return { result: "failed" };
           return resp.json().then(function (data) {
+            var changes = diffSnapshot(rec && rec.data, data);
             return save({ etag: etag, fetchedAt: Date.now(), data: data }).then(function () {
               markChecked();
               // Без этого Safari может стереть данные сайта при нехватке места.
               if (navigator.storage && navigator.storage.persist) {
                 navigator.storage.persist().catch(function () {});
               }
-              return syncMedia(data.media || []).then(function () { return "updated"; });
+              return syncMedia(data.media || []).then(function (n) { return { result: "updated", changes: changes, media: n }; });
             });
           });
         });
-    }).catch(function () { return "failed"; });
+    }).catch(function () { return { result: "failed" }; });
   }
 
   // ------------------------------------------------- обмен файлом через MAX
@@ -495,7 +546,7 @@
   }
 
   window.coopOffline = {
-    load: load, refresh: refresh, wipe: wipe, isExpired: isExpired, mediaStatus: mediaStatus,
+    load: load, refresh: refresh, sync: sync, wipe: wipe, isExpired: isExpired, mediaStatus: mediaStatus,
     queueAdd: queueAdd, queueList: queueList, queueRemove: queueRemove, sendQueue: sendQueue,
     nextReceipt: nextReceipt, MAX_AGE_DAYS: MAX_AGE_DAYS,
     exportQueue: exportQueue, markExported: markExported, importReply: importReply, TransferError: TransferError,

@@ -5,6 +5,8 @@ import gzip
 import json
 from decimal import Decimal
 
+import pytest
+
 from app import max_commands, max_router, offline_transfer
 from app.models import ElectricityReading, FieldEntry, MaxUserRoute, MeterPhoto, RoleEnum, User
 from tests.test_max_commands import BOARD_MAX, TODAY, Bot, _world
@@ -94,8 +96,44 @@ def test_snapshot_has_transfer_key(client, db, app):
     data = client.get("/offline/snapshot.json").get_json()
     key = data["user"]["transfer_key"]
     assert len(base64.b64decode(key)) == 32 and "code" in data["coop"]
-    assert client.get("/offline/snapshot.json").get_json()["user"]["transfer_key"] == key  # ключ хранится
-    assert db.query(User).filter_by(username="snapboard").one().offline_transfer_key != key  # зашифрован
+    assert client.get("/offline/snapshot.json").get_json()["user"]["transfer_key"] == key  # вычисляется так же
+
+
+def test_transfer_key_derived_and_rotated(client, db, app):
+    """Ключ не хранится: свой у каждого, зависит от ключа сайта, меняется
+    при сбросе пароля и отключении доступа."""
+    from tests.conftest import login, make_person, make_user
+    a = make_user(db, "keya", "pw", RoleEnum.BOARD)
+    b = make_user(db, "keyb", "pw", RoleEnum.BOARD)
+    person = make_person(db, "Ключев Пётр")
+    b.person_id = person.id
+    make_user(db, "chair", "pw", RoleEnum.CHAIRMAN)
+    db.commit()
+    with app.test_request_context("/"):
+        ka, kb = offline_transfer.transfer_key(a), offline_transfer.transfer_key(b)
+        assert ka != kb and len(base64.b64decode(ka)) == 32
+        app.config["BANK_API_ENCRYPTION_KEY"] = "другой ключ сайта"
+        try:
+            assert offline_transfer.transfer_key(a) != ka
+        finally:
+            app.config["BANK_API_ENCRYPTION_KEY"] = None
+        assert offline_transfer.transfer_key(a) == ka
+        packet = offline_transfer.seal({"type": "x"}, base64.b64decode(kb))
+
+    login(client, "chair", "pw")
+    client.post(f"/persons/{person.id}/account/reset-password", data={"password": "новый-пароль"})
+    db.refresh(b)
+    with app.test_request_context("/"):
+        kb2 = offline_transfer.transfer_key(b)
+        assert kb2 != kb
+        with pytest.raises(offline_transfer.TransferError):
+            offline_transfer.unseal(packet, base64.b64decode(kb2))  # старый файл новым ключом не открыть
+
+    client.post(f"/persons/{person.id}/account/toggle-active")
+    db.refresh(b)
+    assert not b.is_active
+    with app.test_request_context("/"):
+        assert offline_transfer.transfer_key(b) not in (kb, kb2)
 
 
 def test_entries_by_file_applied_and_answered(app, db, monkeypatch):
@@ -170,10 +208,7 @@ def test_wrong_coop_and_version(app, db, monkeypatch):
 def test_snapshot_command(app, db, monkeypatch):
     _world(db)
     bot = FileBot(monkeypatch)
-    with app.app_context():
-        bot.say("слепок")
-        assert "ключ" in bot.last_text() and not bot.fake.uploads  # телефон ключа ещё не получал
-    key = _key(app, db)
+    key = _key(app, db)  # ключ вычисляется — заводить его заранее не нужно
     with app.app_context():
         bot.say("слепок")
         _name, reply = bot.reply(key)

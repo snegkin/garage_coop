@@ -15,9 +15,10 @@
 второй раз, возвращается её прежний итог.
 
 Файл шифруется (в переписке MAX не должно лежать ФИО и телефонов всего
-кооператива): ключ AES-256 у каждого пользователя свой (User.
-offline_transfer_key), телефон получает его со слепком, пока есть
-интернет. Чужой файл (другой ключ) не расшифруется.
+кооператива): ключ AES-256 у каждого пользователя свой, телефон получает его со слепком, пока есть
+интернет. Ключ не хранится, а вычисляется (_key_bytes); сброс пароля и
+отключение доступа меняют его (rotate_transfer_key). Чужой файл (другой
+ключ) не расшифруется.
 
 Формат файла: MAGIC + nonce (12 байт) + AES-GCM(ключ, nonce, данные,
 aad=MAGIC); данные — JSON, сжатый gzip (или без сжатия, если браузер не
@@ -41,11 +42,11 @@ import json
 import os
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from flask import g
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from flask import current_app, g
 
-from . import database
-from .bank_api import crypto
 from .models import User
 
 MAGIC = b"COOPX1"
@@ -66,19 +67,27 @@ class TransferError(Exception):
     """Файл не принят — текст для человека."""
 
 
+def _key_bytes(user: User) -> bytes:
+    """Ключ пользователя: HKDF-SHA256 от ключа шифрования секретов сайта
+    (как у bank_api.crypto: BANK_API_ENCRYPTION_KEY, иначе SECRET_KEY), id и
+    версии. Не хранится; ключ сайта с сервера не уходит — телефон получает
+    только свой производный ключ."""
+    secret = current_app.config.get("BANK_API_ENCRYPTION_KEY") or current_app.config["SECRET_KEY"]
+    return HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=b"coop-offline-transfer",
+        info=f"user:{user.id}:v{user.offline_transfer_key_version or 0}".encode("ascii"),
+    ).derive(secret.encode("utf-8"))
+
+
 def transfer_key(user: User) -> str:
-    """Ключ пользователя (base64); нет — создать (коммитит вызывающий)."""
-    key = crypto.decrypt(user.offline_transfer_key) if user.offline_transfer_key else None
-    if not key:
-        key = base64.b64encode(os.urandom(32)).decode("ascii")
-        user.offline_transfer_key = crypto.encrypt(key)
-        database.db_session.flush()
-    return key
+    """Ключ пользователя для телефона (base64)."""
+    return base64.b64encode(_key_bytes(user)).decode("ascii")
 
 
-def _key_bytes(user: User) -> bytes | None:
-    key = crypto.decrypt(user.offline_transfer_key) if user.offline_transfer_key else None
-    return base64.b64decode(key) if key else None
+def rotate_transfer_key(user: User) -> None:
+    """Новый ключ: файлы со старым больше не расшифруются, телефон получит
+    новый со следующим слепком (коммитит вызывающий)."""
+    user.offline_transfer_key_version = (user.offline_transfer_key_version or 0) + 1
 
 
 def file_code(filename: str | None) -> str | None:
@@ -186,7 +195,4 @@ def receive(data: bytes) -> tuple[list[dict], bytes]:
 
 def snapshot_file() -> bytes:
     """Файл ответа без записей — только свежий слепок (команда «слепок»)."""
-    key = _key_bytes(g.user)
-    if key is None:
-        raise TransferError(NO_KEY)
-    return seal(reply(), key)
+    return seal(reply(), _key_bytes(g.user))

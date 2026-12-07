@@ -15,6 +15,7 @@ from .i18n import translate as _
 from .auth import admin_required, login_required, roles_required, is_safe_next_url, login_taken, grant_required
 from .login_generation import generate_password, generate_unique_login
 from .person_names import same_name_persons
+from .offline_transfer import rotate_transfer_key
 from .permissions import is_admin, is_board, is_chairman, is_privileged, sync_user_role
 from .models import garage_number_key, garage_sort_key
 from .models import (
@@ -971,6 +972,7 @@ def reset_password(person_id):
     user.password_hash = generate_password_hash(password)
     if password_generated:
         user.must_change_password = True
+    rotate_transfer_key(user)  # сброс пароля — и новый ключ обмена с телефоном
     audit.record(
         "account.password_reset", entity_type="user", entity_id=user.id,
         summary=f"Правление сбросило пароль пользователю «{user.username}» ({person.short_name})",
@@ -1029,6 +1031,8 @@ def _toggle_user_active(user: User) -> None:
     неё просто нет карточки персоны, откуда иначе можно было бы её
     отключить)."""
     user.is_active = not user.is_active
+    if not user.is_active:
+        rotate_transfer_key(user)  # потеряли телефон — его файлы обмена больше не примутся
     person_note = f" ({user.person.short_name})" if user.person else ""
     audit.record(
         "account.toggle_active", entity_type="user", entity_id=user.id,

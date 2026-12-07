@@ -361,7 +361,6 @@ def snapshot():
     if not is_board():
         return _json_error(403, "board only")
     body, etag = snapshot_body()
-    database.db_session.commit()  # ключ обмена через MAX мог только что появиться
     if request.if_none_match.contains(etag):
         resp = Response(status=304)
     else:

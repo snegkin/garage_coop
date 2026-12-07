@@ -139,7 +139,8 @@ def test_messenger_settings_menu_only_for_chairman(client, db):
     make_user(db, "chaironly", "pw", RoleEnum.CHAIRMAN, is_admin=True)
     db.commit()
     login(client, "boardonly", "pw")
-    assert "СМС и мессенджеры" not in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert 'href="/menu/admin"' not in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert client.get("/menu/admin").status_code == 404
     client.get("/auth/logout")
     login(client, "chaironly", "pw")
-    assert "СМС и мессенджеры" in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert "СМС и мессенджеры" in client.get("/menu/admin").get_data(as_text=True)

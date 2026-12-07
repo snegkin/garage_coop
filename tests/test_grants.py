@@ -41,7 +41,8 @@ def test_admin_without_board_role_reaches_technical_sections(client, db):
     _as(client, "admin")
     for url in ("/max/", "/telegram/", "/persons/accounts", "/setup/", "/finance/account-format"):
         assert client.get(url).status_code == 200, url
-    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    assert 'href="/menu/admin"' in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    html = client.get("/menu/admin").get_data(as_text=True)
     assert "СМС и мессенджеры" in html and "Учётные записи" in html and "Мастер первоначальной настройки" in html
     # Решения председателя — нет.
     assert _denied(client, "/finance/mass-charge")
@@ -160,8 +161,9 @@ def test_admin_hides_handed_over_sections(client, db):
     client.post("/cabinet/profile/menu-sections", data={"show_accounts_bank": "1"})
     db.refresh(admin)
     assert set(admin.hidden_sections.split(",")) == {"messengers", "mail_login", "equipment"}
-    html = client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
-    assert "СМС и мессенджеры" not in html and "Видеонаблюдение" not in html and "Сервер" not in html
+    assert "Видеонаблюдение" not in client.get("/dashboard", follow_redirects=True).get_data(as_text=True)
+    html = client.get("/menu/admin").get_data(as_text=True)
+    assert "СМС и мессенджеры" not in html and "Сервер" not in html
     assert "Учётные записи" in html
     assert client.get("/max/").status_code == 200  # доступ остался
 

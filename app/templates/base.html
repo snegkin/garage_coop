@@ -198,63 +198,13 @@
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ _("Кооператив") }}</a>
           <ul class="dropdown-menu">
-            <li><a class="dropdown-item" href="{{ url_for('cooperative.view') }}">{{ _("Информация") }}</a></li>
-            <li><hr class="dropdown-divider"></li>
-            {% if is_board() %}
-            <li><h6 class="dropdown-header">{{ _("Электроэнергия") }}</h6></li>
-            {% if feature_on("control_meters") %}<li><a class="dropdown-item" href="{{ url_for('control_meters.list_tree') }}">{{ _("Контрольные счётчики") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('power.view') }}">{{ _("Счётчик") }}</a></li>
-            {% if feature_on("meter_photos") %}<li><a class="dropdown-item" href="{{ url_for('meter_photos.index') }}">{{ _("Показания по фото") }}</a></li>{% endif %}
-            <li><hr class="dropdown-divider"></li>
-            <li><h6 class="dropdown-header">{{ _("Реестры") }}</h6></li>
-            <li><a class="dropdown-item" href="{{ url_for('garages.list_garages') }}">{{ _("Гаражи") }}</a></li>
-            {% if feature_on("garage_map") %}<li><a class="dropdown-item" href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('persons.list_persons') }}">{{ _("Люди") }}</a></li>
-            {% if is_chairman() or is_admin() %}<li><a class="dropdown-item" href="{{ url_for('supervisors.page') }}">{{ _("Старшие по гаражам") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('offline.app_shell') }}">{{ _("Режим белых списков: данные на телефоне") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('counterparties.list_counterparties') }}">{{ _("Контрагенты") }}</a></li>
-            <li><hr class="dropdown-divider"></li>
-            <li><h6 class="dropdown-header">{{ _("Финансы") }}</h6></li>
-            <li><a class="dropdown-item" href="{{ url_for('finance.bank_accounts') }}">{{ _("Расчётные счета") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('penalty.view') }}">{{ _("Пеня") }}</a></li>
-            {% if is_chairman() %}
-            <li><a class="dropdown-item" href="{{ url_for('finance.mass_charge') }}">{{ _("Массовое начисление") }}</a></li>
-            {% endif %}
-            {% if is_privileged() %}
-            <li><hr class="dropdown-divider"></li>
-            <li><h6 class="dropdown-header">{{ _("Отчёты") }}</h6></li>
-            <li><a class="dropdown-item" href="{{ url_for('finance.member_account_stats') }}">{{ _("Статистика взносов") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('finance.dues_by_garage') }}">{{ _("Оплата взносов по гаражам") }}</a></li>
-            {% if is_chairman() %}
-            <li><a class="dropdown-item" href="{{ url_for('year_report.view') }}">{{ _("Финансы за год") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('year_report.categories_view') }}">{{ _("Статьи доходов и расходов") }}</a></li>
-            {% endif %}
-            {% endif %}
-            <li><hr class="dropdown-divider"></li>
-            <li><h6 class="dropdown-header">{{ _("Делопроизводство") }}</h6></li>
-            {% if feature_on("debtors") %}
-            <li><a class="dropdown-item" href="{{ url_for('legal_docs.debtors') }}">{{ _("Должники: уведомления, госпошлина, иски") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('postal_letters.list_view') }}">{{ _("Заказные письма (Почта России)") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('legal_docs.court_sections_list') }}">{{ _("Судебные участки") }}</a></li>
-            {% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('documents.index') }}">{{ _("Бланки и шаблоны: справки, объявления") }}</a></li>
-            <li><hr class="dropdown-divider"></li>
-            <li><h6 class="dropdown-header">{{ _("Коммуникации") }}</h6></li>
-            {% if section_visible("mailbox") %}<li><a class="dropdown-item d-flex justify-content-between align-items-center" href="{{ url_for('mailbox.inbox') }}">{{ _("Почта") }}<span class="badge bg-primary rounded-pill {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span></a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('notification_groups.view') }}">{{ _("Группы уведомлений") }}</a></li>
-            {% endif %}
-
-            {% if is_admin() %}
-            <li><hr class="dropdown-divider"></li>
-            <li><h6 class="dropdown-header">{{ _("Администрирование") }}</h6></li>
-            {% if shows("accounts_bank") %}<li><a class="dropdown-item" href="{{ url_for('persons.accounts_list') }}">{{ _("Учётные записи") }}</a></li>{% endif %}
-            {% if shows("messengers") %}<li><a class="dropdown-item" href="{{ url_for('sms_settings.view') }}">{{ _("СМС и мессенджеры") }}</a></li>{% endif %}{# убранные из своего меню разделы (permissions.shows) — не показываются #}
-            {% if shows("mail_login") %}<li><a class="dropdown-item" href="{{ url_for('external_login.settings_page') }}">{{ _("Вход через Яндекс и VK") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('setup_wizard.index') }}">{{ _("Мастер первоначальной настройки") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('features.page') }}">{{ _("Разделы сайта") }}</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('finance.account_format') }}">{{ _("Формат лицевых счетов") }}</a></li>
-            {% if shows("equipment") %}<li><a class="dropdown-item" href="{{ url_for('system_logs.index', section='server') }}">{{ _("Сервер") }}</a></li>{% endif %}
-            {% endif %}
+            {# Только заголовки разделов — каждый ведёт на страницу с плитками
+               пунктов (app/nav_sections.py, там же состав и условия показа). #}
+            {% set current_nav_section = current_nav_section_code() %}
+            <li><a class="dropdown-item {{ 'active' if request.endpoint == 'cooperative.view' }}" href="{{ url_for('cooperative.view') }}"><span class="dropdown-icon"><i class="bi bi-info-circle" aria-hidden="true"></i></span>{{ _("Информация") }}</a></li>
+            {% for nav_section, _nav_items in nav_sections() %}
+            <li><a class="dropdown-item d-flex align-items-center {{ 'active' if nav_section.code == current_nav_section }}" href="{{ url_for('nav_sections.view', code=nav_section.code) }}"><span class="dropdown-icon"><i class="bi bi-{{ nav_section.icon }}" aria-hidden="true"></i></span><span class="me-auto">{{ _(nav_section.title) }}</span>{% if nav_section.code == "communications" and section_visible("mailbox") %}<span class="badge bg-primary rounded-pill ms-3 {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span>{% endif %}</a></li>
+            {% endfor %}
           </ul>
         </li>
         {% endif %}

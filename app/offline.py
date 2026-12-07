@@ -220,6 +220,8 @@ def build_snapshot() -> dict:
 
     return {
         "format": SNAPSHOT_FORMAT,
+        # кнопки обмена файлом через MAX — только если запасной канал включён (features: offline_max)
+        "max_transfer": feature_on("offline_max"),
         # code — метка кооператива в имени файла для бота MAX (app/max_router.py)
         "coop": {"name": (coop.short_name or coop.full_name) if coop else None, "code": coop_code() or None},
         "user": {

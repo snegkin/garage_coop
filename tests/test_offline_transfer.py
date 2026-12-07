@@ -7,12 +7,19 @@ from decimal import Decimal
 
 import pytest
 
-from app import max_commands, max_router, offline_transfer
+from app import features, max_commands, max_router, offline_transfer
 from app.models import ElectricityReading, FieldEntry, MaxUserRoute, MeterPhoto, RoleEnum, User
 from tests.test_max_commands import BOARD_MAX, TODAY, Bot, _world
 from tests.test_max_news import FakeResponse
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+@pytest.fixture(autouse=True)
+def max_transfer_on(monkeypatch):
+    """Обмен файлом через MAX — запасной канал, по умолчанию выключен
+    (features.DEFAULT_OFF); здесь проверяем его самого."""
+    monkeypatch.setattr(features, "DEFAULT_OFF", set())
 
 
 def _key(app, db, username="boarduser"):
@@ -249,3 +256,26 @@ def test_file_routed_to_coop_by_name(app, db, monkeypatch):
         # своя метка — обрабатывается здесь
         bot.send_file("voshod__zapisi-2.coop", b"x")
         assert len(forwarded) == 1 and "не файл записей" in bot.last_text()
+
+
+def test_transfer_off_by_default(app, db, monkeypatch):
+    """Без галочки в «Разделах сайта» бот файлы и «слепок» не принимает, а
+    телефон не показывает кнопок MAX."""
+    monkeypatch.setattr(features, "DEFAULT_OFF", {"offline_max"})
+    garage, _meter = _world(db)
+    key = _key(app, db)
+    user_id = db.query(User).filter_by(username="boarduser").one().id
+    bot = FileBot(monkeypatch)
+    with app.app_context():
+        bot.send_file("zapisi-1.coop", _packet(key, user_id, [_reading("off-1", garage.id, "1200")]))
+        assert "Обмен файлом через MAX выключен" in bot.last_text()
+        bot.say("слепок")
+        assert "Обмен файлом через MAX выключен" in bot.last_text()
+        bot.say("помощь")
+        assert "слепок" not in bot.last_text()
+    assert db.query(FieldEntry).count() == 0 and not bot.fake.uploads
+    with app.test_request_context("/"):
+        from flask import g
+        from app.offline import build_snapshot
+        g.user = db.query(User).filter_by(username="boarduser").one()
+        assert build_snapshot()["max_transfer"] is False

@@ -755,19 +755,27 @@
 
   function renderQueue() {
     var local = localEntries();
+    // Обмен файлом через бота MAX — запасной канал, включается в «Разделах
+    // сайта» (offline_max); обычно хватает сайта и Яндекс Диска.
+    var viaMax = !!(rec && rec.data.max_transfer);
+    var viaDisk = !!(rec && rec.data.user && rec.data.user.disk);
     var html = '<h4 class="mb-2">Записи без сети</h4>' +
-      '<p class="small text-body-secondary">Отправляются сами, как только сайт станет доступен (при открытии сайта или этой страницы с интернетом). ' +
+      '<p class="small text-body-secondary">Отправляются сами: на сайт, а если он не открывается — ' +
+      (viaDisk ? "через Яндекс Диск (ответ приходит через минуту-две). " : "как только он станет доступен. ") +
       "Пока запись не отправлена, её можно удалить, если ошиблись.</p>" +
-      '<p class="small text-body-secondary">Сайт недоступен, а MAX работает — «Отправить через MAX»: файл с записями уйдёт боту, ' +
+      (viaMax ? '<p class="small text-body-secondary">Не помогает и это, а MAX работает — «Отправить через MAX»: файл с записями уйдёт боту, ' +
       "он внесёт их и пришлёт файл ответа; его загрузите здесь — отметятся итоги и обновятся данные. " +
-      "Только свежие данные — напишите боту «слепок».</p>";
+      "Только свежие данные — напишите боту «слепок».</p>" : "");
     html += '<div class="d-flex flex-wrap gap-2 mb-3">';
     if (local.length) {
       html += '<button type="button" class="btn btn-primary" id="olSendNow">Отправить сейчас (' + local.length + ")</button>" +
-        '<button type="button" class="btn btn-outline-primary" id="olSendMax"><i class="bi bi-send me-1" aria-hidden="true"></i>Отправить через MAX</button>';
+        (viaMax ? '<button type="button" class="btn btn-outline-primary" id="olSendMax"><i class="bi bi-send me-1" aria-hidden="true"></i>Отправить через MAX</button>' : "");
     }
-    html += '<label class="btn btn-outline-secondary mb-0"><i class="bi bi-file-earmark-arrow-down me-1" aria-hidden="true"></i>Загрузить ответ из MAX' +
-      '<input type="file" id="olImport" class="d-none" accept=".coop,application/octet-stream"></label></div>';
+    if (viaMax) {
+      html += '<label class="btn btn-outline-secondary mb-0"><i class="bi bi-file-earmark-arrow-down me-1" aria-hidden="true"></i>Загрузить ответ из MAX' +
+        '<input type="file" id="olImport" class="d-none" accept=".coop,application/octet-stream"></label>';
+    }
+    html += "</div>";
     if (!queue.length) html += '<p class="text-body-secondary">Записей нет.</p>';
     html += '<div class="list-group mb-3">' + queue.slice().reverse().map(function (e) { return entryHtml(e, true); }).join("") + "</div>";
     view.innerHTML = html;
@@ -775,7 +783,8 @@
     if (btn) btn.addEventListener("click", doRefresh);
     var maxBtn = document.getElementById("olSendMax");
     if (maxBtn) maxBtn.addEventListener("click", function () { sendViaMax(maxBtn); });
-    document.getElementById("olImport").addEventListener("change", function (evt) {
+    var imp = document.getElementById("olImport");
+    if (imp) imp.addEventListener("change", function (evt) {
       var file = evt.target.files && evt.target.files[0];
       evt.target.value = "";
       if (file) importFromMax(file);

@@ -247,5 +247,7 @@ def test_help_page_for_board(client, db):
     client.get("/auth/logout")
     login(client, "helpboard", "pw")
     html = client.get("/max/help").get_data(as_text=True)
-    assert "15 1450 01.12" in html and "Отправить через MAX" in html and "слепок" in html
+    # обмен файлом через MAX по умолчанию выключен («Разделы сайта») — в справке его нет
+    assert "15 1450 01.12" in html and "Отправить через MAX" not in html and "<code>слепок</code>" not in html
+    assert "Яндекс Диск" in html
     assert "/max/help" in client.get("/cabinet/profile").get_data(as_text=True)

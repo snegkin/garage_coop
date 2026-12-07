@@ -62,7 +62,7 @@ def test_admin_toggles_sections(client, db):
     assert 'name="on_forum"' in page
     on = {f"on_{code}": "1" for code in ("bulletin", "wiki", "voting", "elections", "meetings", "applications",
                                           "debtors", "garage_map", "control_meters", "meter_photos",
-                                          "surveillance", "electricity_monitor")}
+                                          "surveillance", "electricity_monitor", "offline_disk")}
     client.post("/admin/features/", data=on)
     db.refresh(coop)
     assert coop.disabled_features == "forum"

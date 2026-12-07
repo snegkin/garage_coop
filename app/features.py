@@ -11,7 +11,8 @@
 
 Хранится список ОТКЛЮЧЁННЫХ кодов (Cooperative.disabled_features): по
 умолчанию включено всё, новый раздел у существующих кооперативов
-появляется сам.
+появляется сам. Исключение — DEFAULT_OFF (запасное, обычно не нужное):
+выключено, пока не включат; включённое хранится как «+код».
 """
 from flask import Blueprint, abort, flash, has_request_context, redirect, render_template, request, url_for
 
@@ -40,14 +41,31 @@ FEATURES: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
     "surveillance": ("Видеонаблюдение", "Камеры и регистраторы.", ("surveillance",), ()),
     "electricity_monitor": ("Мониторинг электропитания", "Напряжение и мощность по фазам (eWeLink).",
                             ("electricity_monitor",), ()),
+    "offline_disk": ("Обмен режима белых списков через Яндекс Диск",
+                     "Когда сайт с телефона не открывается, записи и свежие данные идут через Яндекс Диск "
+                     "(подключение — «Администрирование» → «Связь на территории»).", ("disk_exchange",), ()),
+    "offline_max": ("Обмен режима белых списков через MAX",
+                    "Запасной канал: записи файлом в диалог с ботом MAX и файл ответа обратно, команда «слепок». "
+                    "Обычно не нужен — записи уходят на сайт или через Яндекс Диск сами.", (), ()),
 }
+# Выключены, пока админ не включит (запасное, обычно не нужное). В
+# disabled_features включённый такой раздел хранится как «+код».
+DEFAULT_OFF = {"offline_max"}
 
 _BLUEPRINT_FEATURE = {bp: code for code, (_l, _h, bps, _e) in FEATURES.items() for bp in bps}
 _ENDPOINT_FEATURE = {ep: code for code, (_l, _h, _b, eps) in FEATURES.items() for ep in eps}
 
 
 def _parse(value: str | None) -> set[str]:
-    return {code for code in (value or "").split(",") if code in FEATURES}
+    """disabled_features -> множество ОТКЛЮЧЁННЫХ кодов (с учётом DEFAULT_OFF)."""
+    tokens = {t.strip() for t in (value or "").split(",")}
+    off = {code for code in tokens if code in FEATURES and code not in DEFAULT_OFF}
+    return off | {code for code in DEFAULT_OFF if "+" + code not in tokens}
+
+
+def _serialize(off: set[str]) -> str | None:
+    parts = sorted(c for c in off if c not in DEFAULT_OFF) + sorted("+" + c for c in DEFAULT_OFF if c not in off)
+    return ",".join(parts) or None
 
 
 def disabled() -> set[str]:
@@ -100,7 +118,7 @@ def save():
     before = _parse(coop.disabled_features)
     after = {code for code in FEATURES if request.form.get(f"on_{code}") != "1"}
     if after != before:
-        coop.disabled_features = ",".join(sorted(after)) or None
+        coop.disabled_features = _serialize(after)
         request.environ.pop("coop.disabled_features", None)
         turned_off = sorted(after - before)
         turned_on = sorted(before - after)

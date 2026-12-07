@@ -56,11 +56,25 @@ HELP = (
     "• 15 взнос 2000 — принять оплату (за что — выберете кнопкой)\n"
     "• фото счётчика — распознаю номер и показания\n"
     "• долги — список должников\n"
-    "• файл из режима белых списков («Отправить через MAX») — внесу записи и пришлю ответ с итогами и свежими данными\n"
-    "• слепок — свежие данные для режима белых списков файлом\n"
     "• кооператив — сменить кооператив, если вы в правлении нескольких\n"
     "Подробно — на сайте: «Мой профиль» → «Уведомления» → «Как работать с ботом»."
 )
+# Обмен файлом с режимом белых списков — только если включён в «Разделах
+# сайта» (features: offline_max); обычно записи идут через Яндекс Диск.
+HELP_TRANSFER = (
+    "• файл из режима белых списков («Отправить через MAX») — внесу записи и пришлю ответ с итогами и свежими данными\n"
+    "• слепок — свежие данные для режима белых списков файлом\n"
+)
+TRANSFER_OFF = ("Обмен файлом через MAX выключен: режим белых списков сам отправляет записи на сайт или через "
+                "Яндекс Диск. Включить запасной канал может админ сайта в «Разделах сайта».")
+
+
+def help_text() -> str:
+    from .features import enabled
+    if not enabled("offline_max"):
+        return HELP
+    head, sep, tail = HELP.partition("• кооператив")
+    return head + HELP_TRANSFER + sep + tail
 
 
 # ---------------------------------------------------------------------------
@@ -575,19 +589,23 @@ def handle_message(settings, update: dict) -> None:
         _send(settings, max_user_id, "Уведомления с сайта приходят сюда. Команды бота — только для правления.")
         return
     text = " ".join(((message.get("body") or {}).get("text") or "").split())
+    from .features import enabled as feature_on
     from .offline_transfer import is_transfer_file
 
     with _as_user(user):
         url = _image_url(message)
         att = _file_attachment(message)
-        if att and is_transfer_file(att.get("filename")):
+        transfer = (att and is_transfer_file(att.get("filename"))) or text.lower() in ("слепок", "данные", "/snapshot")
+        if transfer and not feature_on("offline_max"):
+            _send(settings, max_user_id, TRANSFER_OFF)
+        elif att and is_transfer_file(att.get("filename")):
             handle_transfer(settings, max_user_id, att)
         elif text.lower() in ("слепок", "данные", "/snapshot"):
             handle_transfer(settings, max_user_id, None)
         elif url:
             handle_photo(settings, max_user_id, user, url)
         elif not text or text.lower() in ("помощь", "/help", "/start", "?", "help", "start", "команды"):
-            _send(settings, max_user_id, HELP)
+            _send(settings, max_user_id, help_text())
         elif text.lower() in ("долги", "должники", "/debts"):
             _send(settings, max_user_id, debtors_text())
         elif text.lower() in ("кооператив", "/coop"):

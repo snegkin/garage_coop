@@ -111,7 +111,7 @@ def connections_status() -> list[dict]:
     backup_done = bool(offsite) and not warnings
     backup_note = warnings[0] if warnings else (None if offsite else _("внешних копий нет — только копии на сервере"))
 
-    return [
+    items = [
         dict(key="external_login", title=_("Вход через Яндекс и VK"), url=url_for("external_login.settings_page"),
              done=bool(enabled_providers()), desc=_("Вход на сайт без пароля, через аккаунт Яндекса или VK.")),
         dict(key="max", title=_("Бот MAX"), url=url_for("max_settings.view"), done=max_done, note=max_note,
@@ -137,6 +137,8 @@ def connections_status() -> list[dict]:
         dict(key="features", title=_("Разделы сайта"), url=url_for("features.page"), done=None,
              desc=_("Отключить ненужные кооперативу разделы.")),
     ]
+    from .features import enabled as feature_on
+    return [i for i in items if i["key"] != "disk" or feature_on("offline_disk")]
 
 
 @bp.route("/")

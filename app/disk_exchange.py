@@ -103,7 +103,7 @@ def status() -> dict:
 def needs_attention() -> bool:
     """Обмен был подключён, но токен не продлился или истёк — для колокольчика админа."""
     row = database.db_session.query(DiskExchangeSettings).first()
-    if not row or not row.token_encrypted:
+    if not row or not row.token_encrypted or not enabled():
         return False
     return bool(row.renew_error) or bool(row.expires_at and row.expires_at <= dt.datetime.now())
 
@@ -121,8 +121,17 @@ def out_path(user_id: int) -> str:
     return f"{ROOT}/{folder()}/out/{user_id}/{REPLY_NAME}"
 
 
+def enabled() -> bool:
+    """Раздел «Обмен через Яндекс Диск» не отключён (features: offline_disk)."""
+    from .features import enabled as feature_on
+    return feature_on("offline_disk")
+
+
 def phone_config(user: User) -> dict | None:
-    """Для слепка: токен и пути этого пользователя (или None — не настроено)."""
+    """Для слепка: токен и пути этого пользователя (или None — не настроено
+    или раздел отключён)."""
+    if not enabled():
+        return None
     value = token()
     if not value:
         return None
@@ -296,6 +305,8 @@ def poll() -> int:
     from .max_commands import _is_board
     from .offline_transfer import MAX_FILE_BYTES
 
+    if not enabled():
+        return 0
     renew()
     oauth = token()
     if not oauth:

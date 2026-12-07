@@ -352,3 +352,19 @@ def test_manual_token_clears_refresh(client, db, app, disk):
     row = db.query(DiskExchangeSettings).one()
     db.refresh(row)
     assert row.refresh_encrypted is None and row.expires_at is None and row.renew_error is None
+
+
+def test_section_off(client, db, app, disk):
+    """«Разделы сайта» → обмен через Диск отключён: телефоны токена не
+    получают, cron Диск не трогает, настройки скрыты, адреса — 404."""
+    from app.models import Cooperative
+    _world(db)
+    _token_on(db)
+    db.add(Cooperative(full_name="ГСК", inn="1", kpp="1", ogrn="1", disabled_features="offline_disk"))
+    db.commit()
+    assert _poll(app) == 0 and not disk.tokens
+    admin = _admin(client, db)
+    assert client.get("/offline/snapshot.json").get_json()["user"]["disk"] is None
+    assert "Обмен через Яндекс Диск" not in client.get("/offline/connection-check/logs").get_data(as_text=True)
+    assert client.post("/offline/disk-exchange/token", data={"action": "remove"}).status_code == 404
+    assert 'data-connection="disk"' not in client.get("/setup/").get_data(as_text=True)

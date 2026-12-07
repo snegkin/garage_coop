@@ -194,42 +194,43 @@
       // без токена Диск отвечает 401 — значит, достучались и CORS пропустил
       step(G, "API без токена (ждём 401)", "GET", API + "/", r, r.status === 401 || r.status === 200);
       if (!token()) { skip(G, "Остальные шаги Диска", "токен не задан"); return; }
-      return api("/").then(function (r2) {
-        step(G, "API с токеном", "GET", API + "/", r2, r2.status === 200, apiDetail(r2));
-        if (r2.status !== 200) { skip(G, "Остальные шаги Диска", "API с токеном не ответило"); return; }
-        return api("/resources?path=" + encodeURIComponent("app:/probe"), { method: "PUT" }).then(function (r3) {
-          step(G, "папка app:/probe", "PUT", API + "/resources", r3, r3.status === 201 || r3.status === 409,
-            r3.status === 409 ? "уже есть" : apiDetail(r3));
-          var small = new TextEncoder().encode("Проверка связи " + id + " " + localIso() + "\n" + "x".repeat(900));
-          var big = randomBytes(BIG_BYTES);
-          var pSmall = "app:/probe/" + id + "-small.txt", pBig = "app:/probe/" + id + "-big.bin";
-          var upSmall, upBig;
-          return uploadFile(G, "маленький файл", pSmall, small).then(function (ok) {
-            upSmall = ok;
-            return uploadFile(G, "файл 256 КБ", pBig, big);
-          }).then(function (ok) {
-            upBig = ok;
-            if (!upSmall) return;
-            return api("/resources?path=" + encodeURIComponent(pSmall) + "&fields=size,md5,modified").then(function (m) {
-              step(G, "сведения о файле", "GET", API + "/resources", m, m.status === 200,
-                m.body && m.body.size != null ? m.body.size + " байт, изменён " + m.body.modified : apiDetail(m));
-            });
-          }).then(function () {
-            return upSmall ? downloadFile(G, "маленький файл", pSmall, small) : null;
-          }).then(function () {
-            return upBig ? downloadFile(G, "файл 256 КБ", pBig, big) : null;
-          }).then(function () {
-            var dels = [];
-            if (upSmall) dels.push(pSmall);
-            if (upBig) dels.push(pBig);
-            return dels.reduce(function (chain, p) {
-              return chain.then(function () {
-                return api("/resources?path=" + encodeURIComponent(p) + "&permanently=true", { method: "DELETE" }, "text").then(function (d) {
-                  step(G, "удаление " + p.split("-").pop(), "DELETE", API + "/resources", d, d.status === 204 || d.status === 202);
-                });
-              });
-            }, Promise.resolve());
+      // Сведения о Диске (GET /v1/disk/) токену «только папка приложения»
+      // не положены (403, нужно право disk.info) — токен проверяем
+      // созданием своей папки: 201 — создана, 409 — уже есть.
+      return api("/resources?path=" + encodeURIComponent("app:/probe"), { method: "PUT" }).then(function (r3) {
+        var tokenOk = r3.status === 201 || r3.status === 409;
+        step(G, "API с токеном: папка app:/probe", "PUT", API + "/resources", r3, tokenOk,
+          r3.status === 409 ? "уже есть" : apiDetail(r3));
+        if (!tokenOk) { skip(G, "Остальные шаги Диска", "токен не принят"); return; }
+        var small = new TextEncoder().encode("Проверка связи " + id + " " + localIso() + "\n" + "x".repeat(900));
+        var big = randomBytes(BIG_BYTES);
+        var pSmall = "app:/probe/" + id + "-small.txt", pBig = "app:/probe/" + id + "-big.bin";
+        var upSmall, upBig;
+        return uploadFile(G, "маленький файл", pSmall, small).then(function (ok) {
+          upSmall = ok;
+          return uploadFile(G, "файл 256 КБ", pBig, big);
+        }).then(function (ok) {
+          upBig = ok;
+          if (!upSmall) return;
+          return api("/resources?path=" + encodeURIComponent(pSmall) + "&fields=size,md5,modified").then(function (m) {
+            step(G, "сведения о файле", "GET", API + "/resources", m, m.status === 200,
+              m.body && m.body.size != null ? m.body.size + " байт, изменён " + m.body.modified : apiDetail(m));
           });
+        }).then(function () {
+          return upSmall ? downloadFile(G, "маленький файл", pSmall, small) : null;
+        }).then(function () {
+          return upBig ? downloadFile(G, "файл 256 КБ", pBig, big) : null;
+        }).then(function () {
+          var dels = [];
+          if (upSmall) dels.push(pSmall);
+          if (upBig) dels.push(pBig);
+          return dels.reduce(function (chain, p) {
+            return chain.then(function () {
+              return api("/resources?path=" + encodeURIComponent(p) + "&permanently=true", { method: "DELETE" }, "text").then(function (d) {
+                step(G, "удаление " + p.split("-").pop(), "DELETE", API + "/resources", d, d.status === 204 || d.status === 202);
+              });
+            });
+          }, Promise.resolve());
         });
       });
     });
@@ -274,7 +275,10 @@
       // Копия лога на Диск — если Диск работает, лог не потеряется и без сайта.
       if (!token()) return;
       var body = new TextEncoder().encode(JSON.stringify(current, null, 1));
-      return uploadFile("Лог", "лог прогона на Диск", "app:/probe-logs/" + current.started_at.replace(/\D/g, "") + "-" + id + ".json", body);
+      // Папку — заранее: в несуществующую Диск не загружает (409).
+      return api("/resources?path=" + encodeURIComponent("app:/probe-logs"), { method: "PUT" }).then(function () {
+        return uploadFile("Лог", "лог прогона на Диск", "app:/probe-logs/" + current.started_at.replace(/\D/g, "") + "-" + id + ".json", body);
+      });
     }).then(function () {
       current.finished_at = localIso();
       saveRun(current);

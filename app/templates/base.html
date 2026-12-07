@@ -205,7 +205,8 @@
             {% for nav_section, _nav_items in nav_sections() %}
             <li><a class="dropdown-item d-flex align-items-center {{ 'active' if nav_section.code == current_nav_section }}" href="{{ url_for('nav_sections.view', code=nav_section.code) }}"><span class="dropdown-icon"><i class="bi bi-{{ nav_section.icon }}" aria-hidden="true"></i></span><span class="me-auto">{{ _(nav_section.title) }}</span>{% if nav_section.code == "communications" and section_visible("mailbox") %}<span class="badge bg-primary rounded-pill ms-3 {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span>{% endif %}</a></li>
             {% endfor %}
-            {% if is_board() %}
+            {# админу — там же проверка связи #}
+            {% if is_board() or is_admin() %}
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'offline.app_shell' }}" href="{{ url_for('offline.app_shell') }}"><span class="dropdown-icon"><i class="bi bi-cloud-slash" aria-hidden="true"></i></span>{{ _("Оффлайн режим (Белые списки)") }}</a></li>
             {% endif %}

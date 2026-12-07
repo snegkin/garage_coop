@@ -73,3 +73,12 @@ def test_admin_and_chairman_sections(client, db):
     body = client.get("/menu/admin").get_data(as_text=True)
     assert 'href="/system-logs' in body or "Сервер" in body
     assert "Мастер первоначальной настройки" in body
+
+
+def test_offline_item_for_admin_without_board_role(client, db):
+    make_user(db, "admin_ns", "pass12345", role=RoleEnum.MEMBER, is_admin=True)
+    db.commit()
+    login(client, "admin_ns", "pass12345")
+
+    menu = _coop_dropdown(client.get("/cabinet/garages").get_data(as_text=True))
+    assert "Оффлайн режим (Белые списки)" in menu and 'href="/menu/admin"' in menu

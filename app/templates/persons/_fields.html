@@ -79,7 +79,7 @@
   <div class="col-12">
     <hr><h6>{{ _("Управление кооперативом") }}</h6>
     <p class="text-muted small mb-0">
-      {% if person %}
+      {% if person and person.id %}
         {% if person.is_chairman %}{{ _("Председатель") }}{% elif person.is_accountant %}{{ _("Бухгалтер") }}{% elif person.is_board_member %}{{ _("Член правления") }}{% else %}{{ _("Рядовой член кооператива") }}{% endif %}
         —
       {% endif %}

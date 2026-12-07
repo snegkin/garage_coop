@@ -57,6 +57,7 @@ from .accounting import reallocate_garage_charges, reallocate_member_charges
 from .auth import roles_required
 from .i18n import translate as _, parse_decimal
 from .images import shrink_image
+from .person_names import same_name_persons
 from .models import (
     ControlMeter, ControlMeterReading, ElectricityMeter, FieldEntry, Garage, GarageContact, GarageOwnership,
     MemberAccount, MeterPhoto, Payment, Person, Phone, RoleEnum,
@@ -406,18 +407,10 @@ def _link(entry: FieldEntry, person: Person, link: dict | None) -> str:
     raise EntryProblem("Не указано, кем человек приходится гаражу.")
 
 
-def _name_key(name: str) -> str:
-    return " ".join((name or "").replace("ё", "е").replace("Ё", "Е").casefold().split())
-
-
 def _same_name(name: str) -> Person | None:
-    """Человек с тем же ФИО — без учёта регистра и «ё»/«е» (ilike в SQLite
-    регистр кириллицы не сводит, поэтому сравнение здесь, в Python)."""
-    key = _name_key(name)
-    for person_id, full_name in database.db_session.query(Person.id, Person.full_name):
-        if _name_key(full_name) == key:
-            return database.db_session.get(Person, person_id)
-    return None
+    """Человек с тем же ФИО — без учёта регистра и «ё»/«е»."""
+    same = same_name_persons(name)
+    return same[0] if same else None
 
 
 def _apply_person_create(entry: FieldEntry, p: dict) -> tuple[str, int, str]:

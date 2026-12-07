@@ -3,8 +3,28 @@
 {% block content %}
 <h3 class="mb-3">{{ _("Редактирование") if person else _("Новый человек") }}</h3>
 <form method="post" class="bg-body p-4 rounded border" style="max-width:700px">
+  {% if same_name is defined and same_name %}
+  <div class="alert alert-warning">
+    {{ _("Человек с таким именем уже есть — проверьте, не он ли это:") }}
+    <ul class="mb-2">
+      {% for p in same_name %}
+      <li><a href="{{ url_for('persons.detail', person_id=p.id) }}" target="_blank">{{ p.full_name }}</a>
+        {%- set nums = same_garages.get(p.id, []) %}
+        {%- if nums %} <span class="text-body-secondary">— {{ _("гараж") }} №{{ nums|join(", №") }}</span>{% endif %}
+        {%- if p.is_archived %} <span class="text-body-secondary">({{ _("в архиве") }})</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {{ _("Если это другой человек с тем же именем — «Это другой человек, добавить».") }}
+  </div>
+  {% endif %}
+  {% with person = draft if draft is defined else person %}
   {% include "persons/_fields.html" %}
+  {% endwith %}
+  {% if next_url is defined and next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
   <div class="d-flex justify-content-end gap-2 mt-3">
+    {% if same_name is defined and same_name %}
+    <button class="btn btn-warning" name="allow_duplicate" value="1">{{ _("Это другой человек, добавить") }}</button>
+    {% endif %}
     {% if delete_info is defined and delete_info %}
     <button type="button" class="btn btn-danger me-auto" data-bs-toggle="modal" data-bs-target="#deletePersonModal">{{ _("Удалить") }}</button>
     {% endif %}

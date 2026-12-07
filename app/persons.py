@@ -14,6 +14,7 @@ from . import person_revisions
 from .i18n import translate as _
 from .auth import admin_required, login_required, roles_required, is_safe_next_url, login_taken, grant_required
 from .login_generation import generate_password, generate_unique_login
+from .person_names import same_name_persons
 from .permissions import is_admin, is_board, is_chairman, is_privileged, sync_user_role
 from .models import garage_number_key, garage_sort_key
 from .models import (
@@ -189,25 +190,48 @@ def _save_from_form(person, f):
     person.comment = f.get("comment") or None
 
 
+def _draft_from_form(f) -> Person:
+    """Несохранённый Person с введёнными в форму данными — чтобы показать
+    форму заново, ничего не потеряв. В сессию не добавляется."""
+    draft = Person(full_name="")
+    try:
+        _save_from_form(draft, f)
+    except ValueError:  # кривая дата — остальное всё равно вернём
+        draft.full_name = f.get("full_name", "")
+    draft.phones = [Phone(number=p.strip()) for p in f.get("phones", "").split(",") if p.strip()]
+    return draft
+
+
 @bp.route("/new", methods=["GET", "POST"])
 @roles_required(RoleEnum.BOARD)
 def create():
     if request.method == "POST":
-        # Получаем имя из формы (предполагается, что поле называется full_name)
-        form_name = request.form.get("full_name", "").strip()
+        form_name = " ".join(request.form.get("full_name", "").split())
 
-        # 1. Проверяем, есть ли уже такой человек
-        existing_person = database.db_session.query(Person).filter(
-            Person.full_name.ilike(form_name)
-        ).first()
-
-        if existing_person:
-            flash(f"Человек с именем «{form_name}» уже существует в базе.", "danger")
-            # Возвращаем пользователя обратно на форму
-            return render_template("persons/form.html", person=None)
+        # Такой человек уже есть (без учёта регистра и «ё»/«е»)? В тетрадях
+        # люди часто записаны одной фамилией, так что это может быть и
+        # другой человек: предупреждаем, показываем найденных, и заводим,
+        # только если подтвердили «Это другой человек». Введённое не теряется.
+        same = same_name_persons(form_name)
+        if same and not request.form.get("allow_duplicate"):
+            same_garages: dict[int, list[str]] = {}
+            rows = (
+                database.db_session.query(GarageOwnership.person_id, Garage.number)
+                .join(Garage, Garage.id == GarageOwnership.garage_id)
+                .filter(GarageOwnership.person_id.in_([p.id for p in same]))
+            )
+            for person_id, number in rows:
+                same_garages.setdefault(person_id, []).append(number)
+            for numbers in same_garages.values():
+                numbers.sort(key=garage_number_key)
+            return render_template(
+                "persons/form.html", person=None, draft=_draft_from_form(request.form),
+                same_name=same, same_garages=same_garages, next_url=request.form.get("next") or "",
+            )
 
         person = Person(full_name="")
         _save_from_form(person, request.form)
+        person.full_name = form_name
         database.db_session.add(person)
 
         try:

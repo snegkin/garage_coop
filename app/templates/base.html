@@ -4367,5 +4367,24 @@ document.addEventListener("click", function (e) {
 <script src="{{ url_for('static', filename='offline/store.js') }}"></script>
 <script>if (window.coopOffline) window.coopOffline.wipe();</script>
 {% endif %}
+<script>
+// Установленное приложение: переход по разделам (нижняя панель, меню,
+// логотип) заменяет текущую страницу в истории, а не добавляет — иначе
+// системное «Назад» листает все открытые разделы, прежде чем выйти.
+// Ссылки внутри страниц (список → карточка) работают как обычно.
+(function () {
+  var mm = window.matchMedia && window.matchMedia("(display-mode: standalone)");
+  if (!((mm && mm.matches) || window.navigator.standalone === true)) return;
+  document.addEventListener("click", function (evt) {
+    if (evt.defaultPrevented || evt.button !== 0 || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey) return;
+    var a = evt.target.closest && evt.target.closest(".bottom-nav a[href], #nav a[href], a.navbar-brand[href]");
+    if (!a || a.target || a.hasAttribute("download") || a.hasAttribute("data-bs-toggle")) return;
+    var url = new URL(a.href, location.href);
+    if (url.origin !== location.origin || url.href.split("#")[0] === location.href.split("#")[0]) return;
+    evt.preventDefault();
+    location.replace(url.href);
+  });
+})();
+</script>
 </body>
 </html>

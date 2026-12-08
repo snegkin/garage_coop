@@ -1502,8 +1502,10 @@
   }
 
   // ------------------------------------------------------------- маршруты
+  var shownHash = null;
   function route() {
     var h = location.hash.replace(/^#/, "");
+    shownHash = h;
     var tab = "search";
     if (h === "debtors") tab = "debtors";
     else if (h === "control") tab = "control";
@@ -1534,7 +1536,70 @@
     else renderSearch();
     if (card || /^w\//.test(h)) window.scrollTo(0, 0);
   }
-  window.addEventListener("hashchange", route);
+  // «Назад» — вверх по уровням, а не по всем посещённым экранам: поиск (0) →
+  // вкладка/очередь (1) → карточка (2) → форма (3). В истории держим только
+  // цепочку с возрастающими уровнями (она же в history.state.ol): переход на
+  // тот же или верхний уровень не копит записи — откатываемся history.go до
+  // ближайшего уровня выше и ставим новую запись туда. С поиска «Назад»
+  // выходит из приложения. Ссылки остаются обычными #хэшами — браузер
+  // добавляет запись, а nav() её поправляет.
+  function levelOf(h) {
+    if (!h) return 0;
+    if (/^f\//.test(h)) return 3;
+    if (/^(debtors|map|wiki|control|queue)$/.test(h)) return 1;
+    return 2;
+  }
+  function hashNow() { return location.hash.replace(/^#/, ""); }
+  function hereUrl(h) { return location.pathname + location.search + "#" + h; }  // корень — «#», как у ссылки «Поиск»
+  var chain = history.state && history.state.ol;
+  var pending = null;
+  if (!chain) {
+    var h0 = hashNow(), l0 = levelOf(h0);
+    // Открыли сразу на карточке — под неё кладём поиск, «Назад» ведёт туда.
+    if (l0 > 0) {
+      history.replaceState({ ol: [0] }, "", hereUrl(""));
+      history.pushState({ ol: [0, l0] }, "", hereUrl(h0));
+      chain = [0, l0];
+    } else {
+      history.replaceState({ ol: [0] }, "", hereUrl(h0));
+      chain = [0];
+    }
+  }
+  function nav() {
+    var st = history.state;
+    if (pending) {
+      if (!st || !st.ol) return;  // ещё событие той записи, от которой откатываемся
+      var p = pending;
+      pending = null;
+      history[p.replace ? "replaceState" : "pushState"]({ ol: p.chain }, "", hereUrl(p.hash));
+      chain = p.chain;
+      route();
+      return;
+    }
+    if (st && st.ol) { chain = st.ol; route(); return; }  // «Назад»/«Вперёд»
+    // Новая запись от ссылки или location.hash = ...
+    var h = hashNow(), lv = levelOf(h);
+    if (h === shownHash) {  // та же ссылка ещё раз — запись не нужна
+      history.replaceState({ ol: chain }, "", hereUrl(h));
+      route();
+      return;
+    }
+    var keep = 0;
+    while (keep < chain.length && chain[keep] < lv) keep++;
+    if (keep === chain.length) {
+      chain = chain.concat(lv);
+      history.replaceState({ ol: chain }, "", hereUrl(h));
+      route();
+      return;
+    }
+    // keep === 0 — уровень не выше первого в цепочке: встаём на первую запись и заменяем её.
+    pending = keep ? { hash: h, chain: chain.slice(0, keep).concat(lv), replace: false }
+                   : { hash: h, chain: [lv], replace: true };
+    history.go(-(chain.length - (keep || 1) + 1));
+  }
+  window.addEventListener("popstate", nav);
+  // Браузер, не давший popstate на смену хэша, — подхватываем здесь.
+  window.addEventListener("hashchange", function () { if (!history.state || !history.state.ol) nav(); });
 
   function renderEmpty() {
     tabs.classList.add("d-none");

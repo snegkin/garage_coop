@@ -1566,23 +1566,38 @@
 
   // Итог обмена через Диск: обновились данные — перерисовать, записи — очередь.
   function afterDisk(report) {
-    var shown = report.result === "updated" ? start("") : rec ? loadQueue().then(route) : Promise.resolve();
+    var shown = report.result === "updated" ? start("")
+      // данные не изменились, но проверены — время у кнопки обновить
+      : report.result === "unchanged" ? coopOffline.load().then(function (r) { if (r) rec = r; renderStamp(); return loadQueue(); }).then(route)
+      : rec ? loadQueue().then(route) : Promise.resolve();
     return shown.then(function () { syncToast(report, false); });
   }
 
-  // Пока страница открыта: ждём ответ с Диска — проверяем каждые 20 с;
-  // остались неотправленные записи — раз в минуту пробуем сайт, потом Диск.
-  var tick = 0, polling = false;
-  setInterval(function () {
+  // Пока страница открыта и на экране: ждём ответ с Диска — проверяем
+  // каждые 20 с; остались неотправленные записи — раз в минуту пробуем
+  // сайт, потом Диск; иначе раз в AUTO_MS и при возврате на страницу (из
+  // другого приложения, разблокировали телефон) — обычная проверка
+  // свежести (coopOffline.sync сама не чаще раза в 10 минут).
+  var AUTO_MS = 10 * 60 * 1000;
+  var tick = 0, polling = false, lastAuto = Date.now();
+  function background(resumed) {
     if (polling || navigator.onLine === false || document.visibilityState !== "visible" || !rec) return;
+    if (document.querySelector("#olForm")) return;  // не мешать вводу
     tick += 1;
     polling = true;
     coopOffline.diskWaiting().then(function (waiting) {
       var unsent = queue.some(function (e) { return e.state === "local" && !e.disk_sent_at; });
       if (waiting) return coopOffline.diskSync().then(afterDisk);
       if (unsent && tick % 3 === 0) return coopOffline.sync().then(afterDisk);
+      if (resumed || Date.now() - lastAuto >= AUTO_MS) {
+        lastAuto = Date.now();
+        return coopOffline.sync().then(afterDisk);
+      }
     }).catch(function () {}).then(function () { polling = false; });
-  }, 20000);
+  }
+  setInterval(function () { background(false); }, 20000);
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") background(true); });
+  window.addEventListener("online", function () { background(true); });
 
   start("").then(function () {
     // Открыли с сетью — тихо проверим свежесть (не чаще раза в 10 минут).

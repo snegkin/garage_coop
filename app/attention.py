@@ -92,7 +92,7 @@ def counts(user) -> dict[str, int]:
 
         # записи, сделанные без сети и ждущие решения (app/offline_sync.py)
         from .offline_sync import open_count
-        result["field"] = open_count()
+        result["field"] = open_count() if enabled("offline") else 0
 
         # Непрочитанные во «Входящих» почты правления — кэш, который
         # обновляют scripts/poll_mailbox.py и mailbox (см.

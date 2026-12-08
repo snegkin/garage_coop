@@ -109,6 +109,19 @@ self.addEventListener('notificationclick', function (event) {
 # подменяться оффлайн-страницей).
 # Версия кеша — хеш содержимого: поменялась страница или скрипт — меняется
 # и текст worker'а, браузер ставит его заново и перекачивает кеш.
+# Режим белых списков отключён («Разделы сайта»): worker остаётся только
+# ради push-уведомлений, а кеши режима с телефонов убирает.
+_OFFLINE_OFF_SERVICE_WORKER_JS = """
+self.addEventListener('install', function () { self.skipWaiting(); });
+self.addEventListener('activate', function (event) {
+  event.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (k) {
+      return k.indexOf('coop-offline-') === 0 || k === 'coop-media';
+    }).map(function (k) { return caches.delete(k); }));
+  }).then(function () { return self.clients.claim(); }));
+});
+"""
+
 _OFFLINE_SERVICE_WORKER_JS = """
 var OFFLINE_CACHE = 'coop-offline-%(version)s';
 var OFFLINE_URL = %(offline_url)s;
@@ -273,7 +286,9 @@ def service_worker():
     # worker, шлёт Sec-Fetch-Dest: serviceworker, его это не касается.
     if request.headers.get("Sec-Fetch-Dest") == "document":
         return redirect(url_for("main.index"))
-    resp = Response(_SERVICE_WORKER_JS + _offline_service_worker_js(), mimetype="application/javascript")
+    from .features import enabled as feature_on
+    offline_js = _offline_service_worker_js() if feature_on("offline") else _OFFLINE_OFF_SERVICE_WORKER_JS
+    resp = Response(_SERVICE_WORKER_JS + offline_js, mimetype="application/javascript")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
 

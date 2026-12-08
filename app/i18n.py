@@ -4868,6 +4868,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Это другой человек, добавить": "Different person, add",
         "Список адресов сохранён: {n}. На телефоне он появится, когда страница проверки откроется с интернетом.": "Address list saved: {n}. The phone gets it when the check page is opened online.",
         "Дополнительные адреса для проверки": "Extra addresses to check",
+        "Данные на телефонах правления и записи без сети — для территории, где мобильный интернет только по белым спискам или его нет. Не нужен, если на территории сайт открывается нормально.": "Data on board members' phones and entries without network — for grounds where mobile internet works only by whitelists or not at all. Not needed if the site opens normally on the grounds.",
         "Обмен режима белых списков через Яндекс Диск": "Whitelist mode exchange via Yandex Disk",
         "Когда сайт с телефона не открывается, записи и свежие данные идут через Яндекс Диск (подключение — «Администрирование» → «Связь на территории»).": "When the site does not open on the phone, entries and fresh data go via Yandex Disk (connect it in “Administration” → “Connectivity on the grounds”).",
         "Обмен режима белых списков через MAX": "Whitelist mode exchange via MAX",

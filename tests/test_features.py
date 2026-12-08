@@ -62,7 +62,7 @@ def test_admin_toggles_sections(client, db):
     assert 'name="on_forum"' in page
     on = {f"on_{code}": "1" for code in ("bulletin", "wiki", "voting", "elections", "meetings", "applications",
                                           "debtors", "garage_map", "control_meters", "meter_photos",
-                                          "surveillance", "electricity_monitor", "offline_disk")}
+                                          "surveillance", "electricity_monitor", "offline", "offline_disk")}
     client.post("/admin/features/", data=on)
     db.refresh(coop)
     assert coop.disabled_features == "forum"
@@ -80,3 +80,32 @@ def test_settings_page_admin_only(client, db):
     assert client.get("/admin/features/").status_code == 302
     client.post("/admin/features/", data={})
     assert db.query(Cooperative).first().disabled_features is None
+
+
+def test_whitelist_mode_off(client, db, app):
+    """«Режим белых списков» отключён: страницы режима — 404, в меню и
+    шапке его нет, worker без оффлайн-кеша (только push, кеши стирает),
+    телефон стирает слепок; вложенные обмены (Диск, MAX) не действуют."""
+    from app import features
+    _coop(db, disabled="offline")
+    _board(client, db, is_admin=True)
+    for url in ("/offline/", "/offline/snapshot.json", "/offline/entries", "/offline/connection-check",
+                "/offline/connection-check/logs"):
+        assert client.get(url).status_code == 404, url
+    page = client.get("/").get_data(as_text=True)
+    assert "offlineBanner" not in page and "/offline/" not in page.split("offline/store.js")[0].split("<body")[1]
+    assert "coopOffline.wipe()" in page
+    sw = client.get("/service-worker.js").get_data(as_text=True)
+    assert "OFFLINE_CACHE" not in sw and "caches.delete" in sw and "OFFLINE_URL" not in sw
+    with app.test_request_context("/"):
+        assert not features.enabled("offline_disk")
+    assert "Связь на территории" not in client.get("/menu/admin").get_data(as_text=True)
+    settings = client.get("/admin/features/").get_data(as_text=True)
+    assert 'name="on_offline"' in settings and "ms-4" in settings
+
+
+def test_whitelist_mode_on_by_default(client, db):
+    _coop(db)
+    _board(client, db, is_admin=True)
+    assert client.get("/offline/").status_code == 200
+    assert "OFFLINE_URL" in client.get("/service-worker.js").get_data(as_text=True)

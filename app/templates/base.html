@@ -99,7 +99,7 @@
       <img src="{{ app_icon_url('favicon-32x32.png') }}" alt="" style="width:24px;height:24px;vertical-align:middle;margin-right:8px">
       {{ coop_name }}
     </a>
-    {% if current_user and is_board() %}
+    {% if current_user and is_board() and feature_on("offline") %}
     {# Связь с сайтом пропала (скрипт внизу страницы) — тихая иконка рядом с
        названием, ведёт на данные без сети. #}
     <a id="offlineBanner" class="btn btn-sm btn-warning d-none me-auto" href="{{ url_for('offline.app_shell') }}"
@@ -206,7 +206,7 @@
             <li><a class="dropdown-item d-flex align-items-center {{ 'active' if nav_section.code == current_nav_section }}" href="{{ url_for('nav_sections.view', code=nav_section.code) }}"><span class="dropdown-icon"><i class="bi bi-{{ nav_section.icon }}" aria-hidden="true"></i></span><span class="me-auto">{{ _(nav_section.title) }}</span>{% if nav_section.code == "communications" and section_visible("mailbox") %}<span class="badge bg-primary rounded-pill ms-3 {{ 'd-none' if not mailbox_unread_count }}" data-mailbox-unread>{{ mailbox_unread_count }}</span>{% endif %}</a></li>
             {% endfor %}
             {# админу — там же проверка связи #}
-            {% if is_board() or is_admin() %}
+            {% if (is_board() or is_admin()) and feature_on("offline") %}
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item {{ 'active' if request.endpoint == 'offline.app_shell' }}" href="{{ url_for('offline.app_shell') }}"><span class="dropdown-icon"><i class="bi bi-cloud-slash" aria-hidden="true"></i></span>{{ _("Оффлайн режим (Белые списки)") }}</a></li>
             {% endif %}
@@ -4328,7 +4328,7 @@ document.addEventListener("click", function (e) {
 })();
 </script>
 {% endif %}
-{% if current_user and is_board() %}
+{% if current_user and is_board() and feature_on("offline") %}
 {# Оффлайн-режим правления (app/offline.py): service worker кеширует
    оффлайн-страницу, слепок базы обновляется в фоне не чаще раза в 10 минут. #}
 <script src="{{ url_for('static', filename='offline/store.js') }}"></script>
@@ -4361,7 +4361,9 @@ document.addEventListener("click", function (e) {
   setInterval(check, 60000);
 })();
 </script>
-{% elif offline_wipe %}
+{% elif offline_wipe or (current_user and is_board()) %}
+{# Выход из системы или режим белых списков отключён («Разделы сайта») —
+   слепок и картинки с телефона стереть (неотправленные записи остаются). #}
 <script src="{{ url_for('static', filename='offline/store.js') }}"></script>
 <script>if (window.coopOffline) window.coopOffline.wipe();</script>
 {% endif %}

@@ -41,6 +41,10 @@ FEATURES: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
     "surveillance": ("Видеонаблюдение", "Камеры и регистраторы.", ("surveillance",), ()),
     "electricity_monitor": ("Мониторинг электропитания", "Напряжение и мощность по фазам (eWeLink).",
                             ("electricity_monitor",), ()),
+    "offline": ("Режим белых списков",
+                "Данные на телефонах правления и записи без сети — для территории, где мобильный интернет "
+                "только по белым спискам или его нет. Не нужен, если на территории сайт открывается нормально.",
+                ("offline", "offline_sync", "yadisk_probe", "yadisk_probe_legacy"), ()),
     "offline_disk": ("Обмен режима белых списков через Яндекс Диск",
                      "Когда сайт с телефона не открывается, записи и свежие данные идут через Яндекс Диск "
                      "(подключение — «Администрирование» → «Связь на территории»).", ("disk_exchange",), ()),
@@ -51,6 +55,8 @@ FEATURES: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
 # Выключены, пока админ не включит (запасное, обычно не нужное). В
 # disabled_features включённый такой раздел хранится как «+код».
 DEFAULT_OFF = {"offline_max"}
+# Вложенные: работают, только пока включён родитель (на странице — отступом).
+PARENT = {"offline_disk": "offline", "offline_max": "offline"}
 
 _BLUEPRINT_FEATURE = {bp: code for code, (_l, _h, bps, _e) in FEATURES.items() for bp in bps}
 _ENDPOINT_FEATURE = {ep: code for code, (_l, _h, _b, eps) in FEATURES.items() for ep in eps}
@@ -79,7 +85,8 @@ def disabled() -> set[str]:
 
 
 def enabled(code: str) -> bool:
-    return code not in disabled()
+    off = disabled()
+    return code not in off and (code not in PARENT or PARENT[code] not in off)
 
 
 def feature_of(endpoint: str | None) -> str | None:
@@ -104,7 +111,7 @@ bp = Blueprint("features", __name__, url_prefix="/admin/features")
 @admin_required
 def page():
     off = disabled()
-    items = [(code, label, hint, code not in off) for code, (label, hint, _b, _e) in FEATURES.items()]
+    items = [(code, label, hint, code not in off, PARENT.get(code)) for code, (label, hint, _b, _e) in FEATURES.items()]
     return render_template("features/page.html", items=items)
 
 

@@ -537,8 +537,8 @@ def test_section_funding_pro_rata_and_kinds(app, db, client):
     with app.test_request_context():
         budget = _budget(2026)
         fund = budget["funding"]
-        # Земельный налог — транзит, в средства сметы не входит.
-        assert (fund["charged"], fund["paid"]) == (Decimal("8000"), Decimal("4000"))
+        # Земельный налог — средства сметы (в смете есть статья на налоги).
+        assert (fund["charged"], fund["paid"]) == (Decimal("9000"), Decimal("4000"))
         wiring = next(s for s in budget["sections"] if s["name"] == "Замена общей проводки")
         assert wiring["is_target"] and not wiring["kind_saved"]
         assert wiring["collected"] == Decimal("1000.00")  # 25 % сметы

@@ -3,7 +3,8 @@
 регистраторы этого производителя настраиваются по TCP-порту 34567.
 
 Используется схемой территории (app/garage_map.py) для чтения и смены
-сетевых настроек камер, времени, пароля и перезагрузки. Формат сверен с
+сетевых настроек камер, времени, пароля и перезагрузки, и выгрузкой видео из
+архива регистратора (app/dvr_video.py): поиск записей и скачивание отрезка. Формат сверен с
 открытой библиотекой python-dvr (OpenIPC): пакет = 20-байтный заголовок
 struct "BB2xII2xHI" (0xFF, версия, сессия, номер пакета, код сообщения,
 длина) + JSON + b"\\x0a\\x00"; пароль передаётся «sofia-хешем» MD5.
@@ -16,6 +17,7 @@ import ipaddress
 import json
 import socket
 import struct
+import time
 
 DEFAULT_PORT = 34567
 OK_CODES = (100, 515)
@@ -23,11 +25,19 @@ HEADER = struct.Struct("<BB2xII2xHI")
 
 MSG_LOGIN = 1000
 MSG_LOGOUT = 1001
+MSG_KEEPALIVE = 1006
 MSG_SYSINFO = 1020
 MSG_CONFIG_SET = 1040
 MSG_CONFIG_GET = 1042
 MSG_OP = 1450  # OPMachine, OPTimeSetting
 MSG_PASSWORD = 1488
+MSG_PLAYBACK = 1420        # OPPlayBack: DownloadStart/DownloadStop — по управляющему соединению
+MSG_PLAYBACK_CLAIM = 1424  # второе соединение «присоединяется» к сессии как канал данных
+MSG_PLAYBACK_DATA = 1426   # пакеты данных; пустой — конец выгрузки
+MSG_FILE_QUERY = 1440      # OPFileQuery — список записей канала за интервал
+FILE_QUERY_PAGE = 64       # больше за раз прошивка не отдаёт
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+KEEPALIVE_SECONDS = 10
 
 ERRORS = {
     101: "неизвестная ошибка", 102: "не поддерживается", 103: "неверный запрос", 104: "пользователь уже вошёл",
@@ -192,3 +202,100 @@ class DvripClient:
         })
         self._check(reply, "смена пароля")
         self.password = new_password
+
+    def keepalive(self):
+        self._check(self._send(MSG_KEEPALIVE, {"Name": "KeepAlive", "SessionID": self._sid()}), "проверка связи")
+
+    # --- архив (проверено на NBD88X09S-KL Восхода 12.12.2026)
+    def query_files(self, channel: int, begin: dt.datetime, end: dt.datetime) -> list[dict]:
+        """Записи канала (с 0: «Камера 1» регистратора — канал 0) за интервал:
+        [{"begin", "end", "name", "size_kb"}]. Записи по ~часу на канал;
+        прошивка отдаёт не больше 64 за раз — дальше с конца последней."""
+        files: list[dict] = []
+        start = begin
+        while start < end:
+            reply = self._send(MSG_FILE_QUERY, {"Name": "OPFileQuery", "SessionID": self._sid(), "OPFileQuery": {
+                "BeginTime": start.strftime(TIME_FORMAT), "EndTime": end.strftime(TIME_FORMAT),
+                "Channel": channel, "DriverTypeMask": "0x0000FFFF", "Event": "*", "Type": "h264",
+                "StreamType": "0x00000000",
+            }})
+            if reply.get("Ret") == 119:  # записей нет
+                break
+            self._check(reply, "поиск записей")
+            page = reply.get("OPFileQuery") or []
+            for item in page:
+                files.append({
+                    "begin": dt.datetime.strptime(item["BeginTime"], TIME_FORMAT),
+                    "end": dt.datetime.strptime(item["EndTime"], TIME_FORMAT),
+                    "name": item["FileName"], "size_kb": int(str(item.get("FileLength", "0")), 16),
+                })
+            if len(page) < FILE_QUERY_PAGE:
+                break
+            last_end = files[-1]["end"]
+            if last_end <= start:
+                break
+            start = last_end
+        return files
+
+    def download(self, channel: int, begin: dt.datetime, end: dt.datetime, out, *,
+                 file_name: str | None = None, deadline: float | None = None, progress=None) -> int:
+        """Пишет в out (бинарный файл) поток архива за интервал и возвращает
+        число байт. Без file_name — по времени (ByTime): прошивка отдаёт блоки
+        диска с запасом и не с начала кадра — лишнее отрезает
+        dvr_video.extract. С file_name — файл записи целиком (ByName).
+        Формат — собственный Xiongmai (см. dvr_video). deadline — time.monotonic(),
+        после которого выгрузка прерывается (DvripError); progress(байт) — по ходу.
+
+        Пока идут данные, по управляющему соединению раз в KEEPALIVE_SECONDS
+        уходит KeepAlive: без него регистратор Восхода через ~40 с (два
+        интервала AliveInterval=20 из ответа на вход) закрывает сессию вместе
+        с каналом данных — выгрузка обрывалась на середине (12.12.2026)."""
+        if file_name:
+            params = {"PlayMode": "ByName", "FileName": file_name}
+        else:
+            params = {"PlayMode": "ByTime", "FileName": "", "Channel": channel}
+        params.update({"StreamType": 0, "Value": 0, "TransMode": "TCP", "IntelligentPlayBack": False})
+        request = {"Action": "", "Parameter": params,
+                   "StartTime": begin.strftime(TIME_FORMAT), "EndTime": end.strftime(TIME_FORMAT)}
+
+        data = DvripClient(self.host, self.port, self.username, self.password, self.timeout)
+        try:
+            data.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+            data.sock.settimeout(self.timeout)
+        except OSError as exc:
+            raise DvripError(f"нет связи с {self.host}:{self.port}: {exc}") from exc
+        data.session = self.session
+        try:
+            self._check(data._send(MSG_PLAYBACK_CLAIM, {
+                "Name": "OPPlayBack", "SessionID": self._sid(), "OPPlayBack": dict(request, Action="Claim"),
+            }), "выгрузка записи")
+            self._check(self._send(MSG_PLAYBACK, {
+                "Name": "OPPlayBack", "SessionID": self._sid(), "OPPlayBack": dict(request, Action="DownloadStart"),
+            }), "выгрузка записи")
+            total = 0
+            next_keepalive = time.monotonic() + KEEPALIVE_SECONDS
+            while True:
+                now = time.monotonic()
+                if deadline is not None and now > deadline:
+                    raise DvripError("выгрузка записи не уложилась во время")
+                if now >= next_keepalive:
+                    self.keepalive()
+                    next_keepalive = now + KEEPALIVE_SECONDS
+                try:
+                    _h, _v, _s, _seq, msg_id, length = HEADER.unpack(data._recv_exact(HEADER.size))
+                    body = data._recv_exact(length) if length else b""
+                except (OSError, struct.error) as exc:
+                    raise DvripError(f"обрыв выгрузки записи: {exc}") from exc
+                if msg_id != MSG_PLAYBACK_DATA:
+                    continue
+                if not body:
+                    return total
+                out.write(body)
+                total += len(body)
+                if progress:
+                    progress(total)
+        finally:
+            try:
+                data.sock.close()
+            except OSError:
+                pass

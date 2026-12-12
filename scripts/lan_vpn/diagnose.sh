@@ -1,0 +1,119 @@
+#!/bin/bash
+# Диагностика связи сайта с сетью кооператива: почему не идут кадры камер
+# и показания датчиков мощности (POWCT).
+#
+# Запускать на своём компьютере (нужен ssh-ключ к серверу и к роутеру):
+#   scripts/lan_vpn/diagnose.sh
+# Переменные (необязательные):
+#   SERVER=root@85.198.64.56   сервер сайта (по умолчанию — ansible_host из deployment/ansible/inventory.ini)
+#   ROUTER=root@10.77.0.2      роутер кооператива; заходим через сервер (ssh -J), из домашней сети
+#                              председателя можно ROUTER=root@192.168.1.9 DIRECT=1
+#   COOP_DIR=/home/coop/garage_coop   каталог кооператива на сервере (instance/coop.db, logs)
+#
+# Только читает: ничего не перезапускает и не меняет.
+set -u
+cd "$(dirname "$0")/../.."
+
+if [ -z "${SERVER:-}" ]; then
+    h=$(sed -n 's/.*ansible_host=\([^ ]*\).*/\1/p' deployment/ansible/inventory.ini 2>/dev/null | head -1)
+    SERVER="root@${h:-85.198.64.56}"
+fi
+ROUTER="${ROUTER:-root@10.77.0.2}"
+COOP_DIR="${COOP_DIR:-/home/coop/garage_coop}"
+SSH_OPTS=(-o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new)
+QUIET='post-quantum|store now|openssh.com/pq|server may need'
+
+hr() { printf '\n== %s ==\n' "$1"; }
+VERDICT=()
+
+# ---------- сервер ----------
+hr "Сервер $SERVER"
+SRV=$(ssh "${SSH_OPTS[@]}" "$SERVER" COOP_DIR="$COOP_DIR" bash -s 2>&1 <<'EOF' | grep -vE "$QUIET"
+db="file:$COOP_DIR/instance/coop.db?mode=ro"
+now=$(date +%s)
+hs=$(wg show wg-coop latest-handshakes 2>/dev/null | awk 'NR==1{print $2}')
+if [ -z "$hs" ]; then echo "WG=нет интерфейса wg-coop"
+elif [ "$hs" = 0 ]; then echo "WG=рукопожатий не было"
+else echo "WG=$((now-hs))"; fi
+wg show wg-coop endpoints 2>/dev/null | awk '{print "ENDPOINT="$2}'
+ping -c2 -W2 10.77.0.2 >/dev/null 2>&1 && echo "TUNNEL=ok" || echo "TUNNEL=fail"
+echo "---- последние живые показания фаз (местное время)"
+sqlite3 "$db" "select d.label, datetime(max(r.ts),'localtime'), cast((julianday('now')-julianday(max(r.ts)))*1440 as int)
+  from power_phase_reading r join power_phase_device d on d.id=r.device_id where r.is_online=1 and d.is_active=1 group by d.id order by d.sort_order, d.id;" 2>&1 |
+  awk -F'|' '{printf "  %-10s %s  (%s мин назад)\n",$1,$2,$3; if ($3>15) print "PHASE_STALE=1"}'
+echo "---- опрос eWeLink"
+tail -n 2 "$COOP_DIR/instance/logs/poll_ewelink.log" 2>/dev/null | sed 's/^/  /'
+echo "---- камеры: последний кадр / ошибка"
+sqlite3 "$db" "select label, datetime(last_snapshot_at,'localtime'), cast((julianday('now')-julianday(last_snapshot_at))*1440 as int), coalesce(substr(last_error,1,90),'')
+  from dvr_camera order by sort_order, id;" 2>&1 |
+  awk -F'|' '{printf "  %-10s %s  (%s мин назад) %s\n",$1,$2,$3,$4; if ($3>30) print "CAM_STALE=1"}'
+EOF
+)
+echo "$SRV" | grep -vE '^(WG|ENDPOINT|TUNNEL|PHASE_STALE|CAM_STALE)='
+wg=$(echo "$SRV" | sed -n 's/^WG=//p'); tun=$(echo "$SRV" | sed -n 's/^TUNNEL=//p')
+echo "  WireGuard: рукопожатие ${wg:-?} с назад, адрес роутера $(echo "$SRV" | sed -n 's/^ENDPOINT=//p')"
+echo "  ping 10.77.0.2: ${tun:-?}"
+if [ -z "$SRV" ]; then
+    VERDICT+=("Сервер $SERVER не отвечает по ssh — сначала разобраться с ним.")
+elif [ "$tun" != ok ]; then
+    if [[ "$wg" =~ ^[0-9]+$ ]] && [ "$wg" -lt 180 ]; then
+        VERDICT+=("Туннель есть, но 10.77.0.2 не пингуется — смотреть wg/файрвол на роутере.")
+    else
+        VERDICT+=("Нет VPN до роутера кооператива (рукопожатие: ${wg:-нет}). Кооператив без интернета: радиомост Link0↔Link1, роутер председателя или питание Link1.")
+    fi
+fi
+
+# ---------- роутер ----------
+if [ -n "${DIRECT:-}" ]; then JUMP=(); else JUMP=(-J "$SERVER"); fi
+hr "Роутер $ROUTER"
+RT=$(ssh "${SSH_OPTS[@]}" "${JUMP[@]}" "$ROUTER" sh -s 2>&1 <<'EOF' | grep -vE "$QUIET"
+up=$(cut -d. -f1 /proc/uptime); echo "UPTIME=$up"
+echo "  работает $((up/3600)) ч $((up%3600/60)) мин; сейчас $(date '+%F %T')"
+for p in $(ls /sys/class/net/br-lan/brif 2>/dev/null); do
+    case "$p" in phy*|wlan*) continue;; esac
+    c=$(cat /sys/class/net/$p/carrier 2>/dev/null || echo 0)
+    downs=$(logread | grep -c "$p: link down")
+    last=$(logread | grep "$p: link " | tail -1 | cut -c5-19)
+    echo "PORT=$p carrier=$c"
+    echo "  порт $p: $( [ "$c" = 1 ] && echo 'кабель есть' || echo 'НЕТ КАБЕЛЯ/линка'); падений в журнале: $downs; последнее событие: ${last:-нет}"
+done
+for w in $(ls /sys/class/net | grep -E 'sta|wan'); do
+    ip -4 -br a show "$w" 2>/dev/null | awk '{print "  аплинк "$1": "$2" "$3}'
+done
+echo "---- устройства (статические адреса DHCP)"
+i=0
+while uci -q get dhcp.@host[$i] >/dev/null; do
+    name=$(uci -q get dhcp.@host[$i].name); mac=$(uci -q get dhcp.@host[$i].mac | tr A-F a-f)
+    ip=$(uci -q get dhcp.@host[$i].ip)
+    [ -z "$ip" ] && ip=$(awk -v m="$mac" 'tolower($2)==m{print $3}' /tmp/dhcp.leases | head -1)
+    [ -z "$ip" ] && ip=$(ip neigh | awk -v m="$mac" 'tolower($5)==m{print $1}' | head -1)
+    if [ -z "$ip" ]; then st="нет адреса"; res=DOWN
+    elif ping -c1 -W1 "$ip" >/dev/null 2>&1 || ping -c1 -W2 "$ip" >/dev/null 2>&1; then st="ok"; res=UP
+    else st="не отвечает ($(ip neigh show "$ip" | awk '{print $NF}'))"; res=DOWN; fi
+    printf "  %-18s %-15s %s\n" "${name:-?}" "${ip:--}" "$st"
+    echo "HOST=$res"
+    i=$((i+1))
+done
+EOF
+)
+echo "$RT" | grep -vE '^(UPTIME|PORT|HOST)='
+if [ -z "$(echo "$RT" | grep '^UPTIME=')" ]; then
+    VERDICT+=("Не зайти на роутер $ROUTER (из дома: ROUTER=root@192.168.1.9 DIRECT=1).")
+else
+    up=$(echo "$RT" | sed -n 's/^UPTIME=//p')
+    [ "$up" -lt 21600 ] && VERDICT+=("Роутер перезагружался $((up/60)) мин назад — вероятно, пропадало питание.")
+    nup=$(echo "$RT" | grep -c '^HOST=UP'); ndown=$(echo "$RT" | grep -c '^HOST=DOWN')
+    if echo "$RT" | grep -q '^PORT=.* carrier=0'; then
+        VERDICT+=("На роутере нет линка по кабелю к коммутатору: коммутатор без питания/завис, или кабель от PoE-инжектора до коммутатора. Устройств на связи: $nup из $((nup+ndown)).")
+    elif [ "$ndown" -gt 0 ] && [ "$nup" -eq 0 ]; then
+        VERDICT+=("Кабель есть, но не отвечает ни одно устройство — коммутатор завис (переключить питание).")
+    elif [ "$ndown" -gt 0 ]; then
+        VERDICT+=("Не отвечают отдельные устройства ($ndown из $((nup+ndown))) — см. список выше; POWCT ходят через Wi-Fi хотспота 2.150.")
+    fi
+fi
+if echo "$SRV" | grep -q '^PHASE_STALE=1\|^CAM_STALE=1' && [ ${#VERDICT[@]} -eq 0 ]; then
+    VERDICT+=("Сеть в порядке, но данные устарели — смотреть логи опроса на сервере (облако eWeLink, ffmpeg).")
+fi
+
+hr "Вывод"
+if [ ${#VERDICT[@]} -eq 0 ]; then echo "  Всё на связи, данные свежие."; else printf '  - %s\n' "${VERDICT[@]}"; fi

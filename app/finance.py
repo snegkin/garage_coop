@@ -152,6 +152,29 @@ def _account_stats(rows: list[tuple[MemberAccount, Decimal]]) -> dict:
     }
 
 
+def account_stats_now() -> dict:
+    """_account_stats по всем действующим счетам на сегодня — для
+    «Статистики взносов» и годового отчёта председателя."""
+    accs = (
+        database.db_session.query(MemberAccount)
+        .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
+                 selectinload(MemberAccount.fee_type), selectinload(MemberAccount.charges),
+                 selectinload(MemberAccount.payments))
+        .filter(MemberAccount.is_archived.is_(False))
+        .all()
+    )
+    return _account_stats([(a, _balance(a)) for a in accs])
+
+
+def collection_rate_at_due(progress: dict | None) -> float | None:
+    """Процент собранного к крайнему сроку оплаты по уставу — последняя
+    точка кривой _collection_progress не позже срока; None, если срок не
+    задан или ещё не наступил."""
+    if not progress or not progress["due_date_iso"] or progress["due_date_iso"] > dt.date.today().isoformat():
+        return None
+    return next((p["rate"] for p in reversed(progress["points"]) if p["date"] <= progress["due_date_iso"]), 0.0)
+
+
 def _collection_years() -> list[int]:
     """Годы, за которые есть хоть одно начисление по активным счетам
     членов (без пени) — список для выбора года на графике собираемости,
@@ -328,15 +351,6 @@ def member_account_stats():
     счетов на сегодня + график собираемости за выбранный год с разбивкой
     по видам взноса под ним.
     """
-    accs = (
-        database.db_session.query(MemberAccount)
-        .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
-                 selectinload(MemberAccount.fee_type), selectinload(MemberAccount.charges),
-                 selectinload(MemberAccount.payments))
-        .filter(MemberAccount.is_archived.is_(False))
-        .all()
-    )
-    rows = [(a, _balance(a)) for a in accs]
     coop = database.db_session.query(Cooperative).first()
 
     # Год для графика собираемости — из query-параметра (переключатель на
@@ -349,7 +363,7 @@ def member_account_stats():
 
     return render_template(
         "finance/member_account_stats.html",
-        account_stats=_account_stats(rows),
+        account_stats=account_stats_now(),
         collection_years=collection_years, collection_year=collection_year,
         collection_progress=_collection_progress(coop, collection_year),
     )
@@ -379,15 +393,7 @@ def member_account_stats_print():
     что на странице (debt/over — балансы, unpaid/partial — долги за год),
     кнопка «Печать» на странице передаёт их текущее состояние.
     """
-    accs = (
-        database.db_session.query(MemberAccount)
-        .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
-                 selectinload(MemberAccount.fee_type), selectinload(MemberAccount.charges),
-                 selectinload(MemberAccount.payments))
-        .filter(MemberAccount.is_archived.is_(False))
-        .all()
-    )
-    stats = _account_stats([(a, _balance(a)) for a in accs])
+    stats = account_stats_now()
     coop = database.db_session.query(Cooperative).first()
     collection_years = _collection_years()
     year = request.args.get("year", type=int)
@@ -395,11 +401,7 @@ def member_account_stats_print():
         year = collection_years[-1] if collection_years else dt.date.today().year
     progress = _collection_progress(coop, year)
 
-    # Собрано к крайнему сроку — последняя точка кривой не позже срока.
-    rate_at_due = None
-    if progress and progress["due_date_iso"] and progress["due_date_iso"] <= dt.date.today().isoformat():
-        rate_at_due = next(
-            (p["rate"] for p in reversed(progress["points"]) if p["date"] <= progress["due_date_iso"]), 0.0)
+    rate_at_due = collection_rate_at_due(progress)
 
     shown = {key: request.args.get(key, "1") == "1" for key in ("debt", "over", "unpaid", "partial")}
     debt_accounts = _group_by_owner([

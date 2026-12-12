@@ -37,6 +37,7 @@
   <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
     <div class="small text-muted">{{ _("Всего по смете") }}</div>
     <div class="fs-5 fw-semibold">{{ fmt2(total) }} ₽</div>
+    {% if land %}<div class="small text-muted">{{ _("в т.ч. земельный налог {amount} ₽ — начисляется отдельно", amount=fmt2(land)) }}</div>{% endif %}
   </div></div></div>
   <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
     <div class="small text-muted">{{ _("Членские разделы") }}</div>
@@ -47,7 +48,7 @@
     <div class="small text-muted">{{ _("Целевые разделы") }}</div>
     <div class="fs-5 fw-semibold">{{ fmt2(target) }} ₽</div>
     {% if target and per_garage_target is not none %}<div class="small text-muted">{{ _("≈ {amount} ₽ с гаража (счетов: {count})", amount=fmt2(per_garage_target), count=target_accounts) }}</div>
-    {% elif target and membership_accounts %}<div class="small text-muted">{{ _("целевых счетов нет; вместе с членским — ≈ {amount} ₽ с гаража", amount=fmt2((total / membership_accounts)|round(2))) }}</div>{% endif %}
+    {% elif target and membership_accounts %}<div class="small text-muted">{{ _("целевых счетов нет; вместе с членским — ≈ {amount} ₽ с гаража", amount=fmt2(((membership + target) / membership_accounts)|round(2))) }}</div>{% endif %}
   </div></div></div>
   <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
     <div class="small text-muted">{{ _("На счетах кооператива") }}</div>

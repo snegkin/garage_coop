@@ -26,7 +26,8 @@ from .auth import roles_required
 from .i18n import translate as _
 from .models import BankAccount, BudgetItem, BudgetSection, Expense, FeeType, MemberAccount, Person, RoleEnum
 from .year_report import (
-    _plan_fact, _redirect_back, bp, cap, guess_section_target, is_target_fee, owed_people, parse_money,
+    _plan_fact, _redirect_back, bp, cap, guess_section_target, is_land_tax_section, is_target_fee, owed_people,
+    parse_money,
 )
 
 REIMBURSE_SECTION = "Возмещение затрат людям"
@@ -120,15 +121,19 @@ def plan_view():
     budget_years = {y for (y,) in database.db_session.query(BudgetItem.year).distinct()}
     years = sorted(budget_years | {today.year, today.year + 1, year})
     sections = year_sections(year)
-    membership = sum((s["amount"] for s in sections if not s["is_target"]), Decimal("0"))
-    target = sum((s["amount"] for s in sections if s["is_target"]), Decimal("0"))
+    # Земельный налог — в смете, но начисляется своим взносом: на гараж
+    # членского взноса не делится.
+    land = sum((s["amount"] for s in sections if is_land_tax_section(s["name"])), Decimal("0"))
+    membership = sum((s["amount"] for s in sections
+                      if not s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
+    target = sum((s["amount"] for s in sections if s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
     membership_accounts, target_accounts = _accounts_count(False), _accounts_count(True)
     balance_dates = [d for (d,) in database.db_session.query(BankAccount.balance_updated_at)
                      .filter(BankAccount.is_archived.is_(False)) if d]
     return render_template(
         "year_report/plan.html",
         year=year, years=years, sections=sections,
-        total=membership + target, membership=membership, target=target,
+        total=membership + target + land, membership=membership, target=target, land=land,
         membership_accounts=membership_accounts, target_accounts=target_accounts,
         per_garage_membership=(membership / membership_accounts).quantize(Decimal("0.01")) if membership_accounts else None,
         per_garage_target=(target / target_accounts).quantize(Decimal("0.01")) if target_accounts else None,

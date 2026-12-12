@@ -1060,6 +1060,17 @@ _TARGET_SECTION_RE = re.compile(
 TRANSIT_FEE_CODES = {"electricity", "telecom_disputes"}
 
 
+# Раздел сметы под земельный налог (в таблицах сметы налог считается
+# отдельным листом): он в смете, но членам начисляется отдельным взносом по
+# кадастровой стоимости (accounting.compute_land_tax) — делить его на
+# гаражи вместе с членскими разделами нельзя.
+_LAND_TAX_SECTION_RE = re.compile(r"земельн", re.IGNORECASE)
+
+
+def is_land_tax_section(name: str) -> bool:
+    return bool(_LAND_TAX_SECTION_RE.search(name or ""))
+
+
 def guess_section_target(name: str) -> bool:
     """Целевой ли раздел сметы — подсказка по названию («Замена общей
     проводки», «Установка опор» — целевые; «Содержание кооператива»,
@@ -2278,12 +2289,16 @@ def budget_totals_by_kind() -> dict[int, dict[str, float]]:
     """Суммы смет по годам: членские разделы, целевые и вся смета — для
     подсказки «сумма из сметы» в массовом начислении (finance.mass_charge).
     Тип раздела — как на странице «Финансы за год»: сохранённый или
-    подобранный по названию."""
+    подобранный по названию. Раздел земельного налога — отдельно (land), в
+    членские и во «всю смету» не входит: налог начисляется своим взносом."""
     saved = {(r.year, r.name): r.is_target for r in database.db_session.query(BudgetSection)}
     totals: dict[int, dict[str, float]] = {}
     for item in database.db_session.query(BudgetItem):
+        row = totals.setdefault(item.year, {"membership": 0.0, "target": 0.0, "total": 0.0, "land": 0.0})
+        if is_land_tax_section(item.section):
+            row["land"] += float(item.amount)
+            continue
         is_target = saved.get((item.year, item.section), guess_section_target(item.section))
-        row = totals.setdefault(item.year, {"membership": 0.0, "target": 0.0, "total": 0.0})
         row["target" if is_target else "membership"] += float(item.amount)
         row["total"] += float(item.amount)
     return totals

@@ -604,9 +604,10 @@ def test_mass_charge_offers_budget_totals(app, db, client):
     ])
     db.commit()
     with app.test_request_context():
-        assert budget_totals_by_kind()[2027] == {"membership": 30000.0, "target": 10000.0, "total": 40000.0}
+        assert budget_totals_by_kind()[2027] == {"membership": 30000.0, "target": 10000.0, "total": 40000.0,
+                                                 "land": 0.0}
     body = client.get("/finance/mass-charge").get_data(as_text=True)
-    assert 'id="budgetHint"' in body and '"2027": {"membership": 30000.0' in body
+    assert 'id="budgetHint"' in body and '"membership": 30000.0' in body and '"land": 0.0' in body
 
 
 # --- Отмена разнесения --------------------------------------------------------

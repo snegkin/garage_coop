@@ -6,6 +6,13 @@
 app/models.py). Создать/изменить отчёт может только председатель — сам
 отчёт, как и список собраний, виден любому вошедшему пользователю
 (прозрачность для членов кооператива).
+
+Отчёт за год N собирается из живых данных сайта (report_data): итоги
+года — из «Финансов за год» (year_report), собираемость и задолженность —
+из «Статистики взносов» (только суммы, без списков людей), проект сметы на
+N+1 — из «Планирования сметы» (budget_plan) рядом с планом и фактом года
+N, расчёт взносов на N+1 — из сметы. Печатная версия (print_report) —
+один документ на бланке кооператива для правления и общего собрания.
 """
 import datetime as dt
 from decimal import Decimal
@@ -76,6 +83,76 @@ def _apply_fee_rates(report: AnnualReport, form) -> None:
         rate.fixed_amount = fixed_amount
 
 
+def report_data(report: AnnualReport) -> dict:
+    """Данные отчёта за год N из «Финансов за год», «Статистики взносов» и
+    сметы N+1. Импорты внутри — модули отчётов тяжёлые и сами тянут
+    многое из приложения."""
+    from .accounting import compute_land_tax
+    from .budget_plan import _accounts_count, year_sections
+    from .finance import _collection_progress, account_stats_now, collection_rate_at_due
+    from .models import Cooperative
+    from .year_report import (
+        _budget, _electricity_breakdown, _income, _plan_fact, _spending, _with_funding, is_land_tax_section,
+    )
+
+    year, next_year = report.year, report.year + 1
+    coop = database.db_session.query(Cooperative).first()
+    budget = _budget(year)
+    plan_fact = _with_funding(_plan_fact(year), budget)
+    progress = _collection_progress(coop, year)
+
+    # Проект сметы N+1 — по разделам, рядом план и факт того же раздела в N.
+    this_year = {s["name"]: s for s in plan_fact["sections"]}
+    sections = []
+    for sec in year_sections(next_year):
+        prev = this_year.get(sec["name"])
+        sections.append({
+            "name": sec["name"], "is_target": sec["is_target"], "is_land_tax": is_land_tax_section(sec["name"]),
+            "amount": sec["amount"], "items": sec["items"],
+            "prev_plan": prev["plan"] if prev else None, "prev_fact": prev["fact"] if prev else None,
+        })
+    land = sum((s["amount"] for s in sections if s["is_land_tax"]), Decimal("0"))
+    membership = sum((s["amount"] for s in sections if not s["is_target"] and not s["is_land_tax"]), Decimal("0"))
+    target = sum((s["amount"] for s in sections if s["is_target"] and not s["is_land_tax"]), Decimal("0"))
+    membership_accounts, target_accounts = _accounts_count(False), _accounts_count(True)
+
+    def _per_garage(amount: Decimal, accounts: int) -> Decimal | None:
+        return (amount / accounts).quantize(Decimal("0.01")) if amount and accounts else None
+
+    # Минимум с гаража — по ненулевым суммам: гаражи с нулевым
+    # коэффициентом налог не платят, «от 0 ₽» только путало бы.
+    land_amounts = {k: v for k, v in (compute_land_tax(next_year) or {}).items() if v > 0}
+    fees = {
+        "membership": {"budget": membership, "accounts": membership_accounts,
+                       "per_garage": _per_garage(membership if target_accounts else membership + target,
+                                                 membership_accounts)},
+        "target": {"budget": target, "accounts": target_accounts,
+                   "per_garage": _per_garage(target, target_accounts) if target_accounts else None},
+        "land_tax": {"budget": land,
+                     "computed": sum(land_amounts.values(), Decimal("0")).quantize(Decimal("0.01"))
+                     if land_amounts else None,
+                     "min": min(land_amounts.values()).quantize(Decimal("0.01")) if land_amounts else None,
+                     "max": max(land_amounts.values()).quantize(Decimal("0.01")) if land_amounts else None},
+    }
+    return {
+        "year": year, "next_year": next_year, "coop": coop,
+        "income": _income(year), "spending": _spending(year), "budget": budget, "plan_fact": plan_fact,
+        "electricity": _electricity_breakdown(year),
+        "progress": progress, "rate_at_due": collection_rate_at_due(progress),
+        "debts": account_stats_now(),
+        "next_budget": {"sections": sections, "total": membership + target + land,
+                        "membership": membership, "target": target, "land": land},
+        "fees": fees,
+        "approved": {rate.fee_type.code: rate for rate in report.fee_rates},
+    }
+
+
+def proposed_fee_amounts(data: dict) -> dict[str, Decimal]:
+    """Код вида взноса → сумма с гаража по проекту сметы (для подсказки в
+    форме ставок)."""
+    return {code: f["per_garage"] for code, f in data["fees"].items() if f.get("per_garage")}
+
+
 @bp.route("/")
 @login_required
 def list_reports():
@@ -89,7 +166,36 @@ def view(report_id):
     report = database.db_session.get(AnnualReport, report_id)
     if report is None:
         abort(404)
-    return render_template("annual_reports/view.html", report=report)
+    return render_template("annual_reports/view.html", report=report, data=report_data(report))
+
+
+PRINT_PARTS = ("income", "spending", "plan", "electricity", "collection", "next_budget", "next_items", "fees")
+PRINT_PARTS_DEFAULT = {"income", "spending", "plan", "collection", "next_budget", "next_items", "fees"}
+
+
+@bp.route("/<int:report_id>/print")
+@login_required
+def print_report(report_id):
+    """Печатная версия годового отчёта — для правления и общего собрания:
+    итоги года, собираемость и задолженность (суммы, без списков людей),
+    проект сметы на следующий год и взносы. Разделы включаются галочками.
+    Отчёт виден всем членам, поэтому построчных расшифровок трат здесь
+    нет — они в печатной версии «Финансов за год» у председателя."""
+    from .models import Person
+    report = database.db_session.get(AnnualReport, report_id)
+    if report is None:
+        abort(404)
+    if any(part in request.args for part in PRINT_PARTS):
+        parts = {part for part in PRINT_PARTS if request.args.get(part) == "1"}
+    else:
+        parts = set(PRINT_PARTS_DEFAULT)
+    data = report_data(report)
+    return render_template(
+        "annual_reports/print.html", report=report, parts=parts, source="all",
+        today=dt.date.today(), d=data,
+        chairman=database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first(),
+        **data,
+    )
 
 
 @bp.route("/new/<int:meeting_id>", methods=["GET", "POST"])
@@ -132,7 +238,7 @@ def create(meeting_id):
 
     return render_template(
         "annual_reports/form.html", report=None, meeting=meeting,
-        fee_types=_rated_fee_types(), rates_by_fee_type={},
+        fee_types=_rated_fee_types(), rates_by_fee_type={}, proposed={},
     )
 
 
@@ -173,7 +279,9 @@ def edit(report_id):
         return redirect(url_for("annual_reports.view", report_id=report.id))
 
     rates_by_fee_type = {rate.fee_type_id: rate for rate in report.fee_rates}
+    data = report_data(report)
     return render_template(
         "annual_reports/form.html", report=report, meeting=report.meeting,
         fee_types=_rated_fee_types(), rates_by_fee_type=rates_by_fee_type,
+        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
     )

@@ -179,3 +179,59 @@ def test_dashboard_links_to_last_report(db, client):
 
     body = client.get("/dashboard").get_data(as_text=True)
     assert f"/annual-reports/{report.id}" in body
+
+
+def _report_with_next_budget(db, client):
+    """Отчёт за 2026 год и смета на 2027-й: содержание, целевой ремонт и
+    отдельная позиция земельного налога."""
+    from decimal import Decimal
+    from app.models import BudgetItem, BudgetSection
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    meeting = _make_meeting(db)
+    db.add_all([
+        BudgetSection(year=2027, name="Содержание", is_target=False),
+        BudgetSection(year=2027, name="Ремонт дороги", is_target=True),
+        BudgetSection(year=2027, name="Земельный налог", is_target=False),
+        BudgetItem(year=2027, section="Содержание", name="Покос", amount=Decimal("3000"), position=1),
+        BudgetItem(year=2027, section="Ремонт дороги", name="Щебень", amount=Decimal("8000"), position=2),
+        BudgetItem(year=2027, section="Земельный налог", name="Земельный налог", amount=Decimal("5000"),
+                   position=3),
+    ])
+    db.commit()
+    login(client, "chair1", "pass12345")
+    client.post(f"/annual-reports/new/{meeting.id}", data={"year": "2026"})
+    return db.query(AnnualReport).one()
+
+
+def test_report_data_splits_next_budget(app, db, client):
+    from app.annual_reports import report_data
+    report = _report_with_next_budget(db, client)
+    with app.test_request_context():
+        data = report_data(report)
+    nb = data["next_budget"]
+    assert data["next_year"] == 2027
+    assert [s["name"] for s in nb["sections"]] == ["Содержание", "Ремонт дороги", "Земельный налог"]
+    assert (float(nb["membership"]), float(nb["target"]), float(nb["land"]), float(nb["total"])) == \
+        (3000.0, 8000.0, 5000.0, 16000.0)
+
+
+def test_report_view_and_print_show_next_budget(db, client):
+    report = _report_with_next_budget(db, client)
+    page = client.get(f"/annual-reports/{report.id}")
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert "Смета на 2027 год" in html and "Ремонт дороги" in html
+
+    printed = client.get(f"/annual-reports/{report.id}/print")
+    assert printed.status_code == 200
+    text = printed.get_data(as_text=True)
+    assert "Отчёт председателя за 2026 год" in text and "Щебень" in text
+    # Без сметы 2026 года факт в «Итого» — прочерк, а не 0,00.
+    assert "—" in text
+
+
+def test_budget_totals_keep_land_tax_apart(db, client):
+    from app.year_report import budget_totals_by_kind
+    _report_with_next_budget(db, client)
+    row = budget_totals_by_kind()[2027]
+    assert row == {"membership": 3000.0, "target": 8000.0, "total": 11000.0, "land": 5000.0}

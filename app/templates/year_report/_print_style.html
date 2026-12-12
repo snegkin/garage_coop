@@ -1,0 +1,21 @@
+{# Стиль печатных отчётов о финансах: общий бланк (legal_docs/_print_style)
+   и таблицы с пояснениями — «Финансы за год» и годовой отчёт председателя. #}
+{% include "legal_docs/_print_style.html" %}
+<style>
+  .legal-print h2.print-section { font-size: 13px; font-weight: bold; margin: 7mm 0 2mm; }
+  .legal-print .print-note { font-size: 11px; margin: 0 0 3mm; text-align: justify; }
+  .legal-print .print-table tr { page-break-inside: avoid; }
+  /* Chrome повторяет tfoot внизу каждой страницы — «Итого» выглядело бы
+     итогом по странице; печатаем его один раз, в конце таблицы. */
+  .legal-print .print-table tfoot { display: table-row-group; }
+  .legal-print .print-table th { white-space: nowrap; }
+  .legal-print h2.print-section, .legal-print h3.print-subsection { page-break-after: avoid; break-after: avoid; }
+  .legal-print .print-signatures { page-break-inside: avoid; break-inside: avoid; }
+  .legal-print .print-table tr.sub td { font-size: 10px; padding-left: 6mm; }
+  .legal-print .print-table tr.sub td.num { padding-left: 2mm; }
+  .legal-print .print-table tr.group td { font-weight: bold; }
+  .legal-print .print-summary { width: 100%; border-collapse: collapse; margin: 0 0 4mm; font-size: 11px; }
+  .legal-print .print-summary td { padding: 1mm 2mm; border-bottom: 1px solid #ccc; vertical-align: top; }
+  .legal-print .print-summary td.num { text-align: right; white-space: nowrap; font-weight: bold; }
+  .legal-print .print-summary .hint { display: block; font-size: 10px; color: #333; }
+</style>

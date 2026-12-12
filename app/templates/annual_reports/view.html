@@ -1,29 +1,33 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Годовой отчёт за {year} год", year=report.year) }}{% endblock %}
 {% block content %}
+{# Годовой отчёт за год N собирается из данных сайта (annual_reports.report_data):
+   итоги года — «Финансы за год», задолженность — «Статистика взносов»
+   (суммы, без людей: отчёт видят все члены), проект сметы на N+1 —
+   «Планирование сметы». Руками — только файлы, ставки и комментарий. #}
+{% set d = data %}
+{% set inc = d.income %}
+{% set balance = inc.total.received - d.spending.total %}
 <a href="{{ url_for('annual_reports.list_reports') }}" class="d-inline-block mb-3" data-back-link data-back-label="&larr; {{ _('Назад') }}">&larr; {{ _("Ко всем отчётам") }}</a>
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="mb-0">{{ _("Годовой отчёт за {year} год", year=report.year) }}</h3>
-  {% if is_chairman() %}
-  <a class="btn btn-outline-secondary btn-sm btn-icon-square" href="{{ url_for('annual_reports.edit', report_id=report.id) }}" title="{{ _('Изменить') }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
-  {% endif %}
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('annual_reports.print_report', report_id=report.id) }}"
+       title="{{ _('Печатная версия отчёта для правления и общего собрания') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
+    {% if is_chairman() %}
+    <a class="btn btn-outline-secondary btn-sm btn-icon-square" href="{{ url_for('annual_reports.edit', report_id=report.id) }}" title="{{ _('Изменить') }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+    {% endif %}
+  </div>
 </div>
 
 <div class="card bg-body mb-3">
   <div class="card-body">
     <p><strong>{{ _("Собрание") }}:</strong> <a href="{{ url_for('meetings.list_meetings') }}">{{ fmt_date(report.meeting.date) }}</a></p>
     <p>
-      <strong>{{ _("Смета на следующий год") }}:</strong>
-      {% if report.budget_total is not none %}
-      {{ fmt2(report.budget_total) }} ₽
-      {% if report.budget_approved %}<span class="badge bg-success">{{ _("утверждена") }}</span>{% else %}<span class="badge bg-warning text-dark">{{ _("не утверждена") }}</span>{% endif %}
-      {% else %}—{% endif %}
-    </p>
-    <p>
       <strong>{{ _("Отчёт о расходах") }}:</strong>
       {% if report.spending_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.spending_report_document_id) }}">{{ report.spending_report_document.file_name or _("скачать") }}</a>{% else %}—{% endif %}
     </p>
-    <p>
+    <p class="{{ 'mb-0' if not report.comment }}">
       <strong>{{ _("Финансовая отчётность") }}:</strong>
       {% if report.accounting_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.accounting_report_document_id) }}">{{ report.accounting_report_document.file_name or _("скачать") }}</a>{% else %}—{% endif %}
     </p>
@@ -31,25 +35,93 @@
   </div>
 </div>
 
-{% if report.fee_rates %}
-<h5 class="mb-2">{{ _("Ставки взносов на следующий год") }}</h5>
-<table class="table table-sm bg-body">
-  <thead>
-    <tr>
-      <th>{{ _("Вид взноса") }}</th>
-      <th>{{ _("Ставка, ₽/м²") }}</th>
-      <th>{{ _("Фиксированная сумма, ₽") }}</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for rate in report.fee_rates %}
-    <tr>
-      <td>{{ rate.fee_type.name }}</td>
-      <td>{{ fmt2(rate.rate_per_sqm) if rate.rate_per_sqm is not none else "—" }}</td>
-      <td>{{ fmt2(rate.fixed_amount) if rate.fixed_amount is not none else "—" }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %}
+{# --- Итоги года N --- #}
+<div class="card bg-body mb-3">
+  <div class="card-body">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+      <h5 class="card-title mb-0">{{ _("Итоги {year} года", year=d.year) }}</h5>
+      {% if is_chairman() %}<a class="small" href="{{ url_for('year_report.view', year=d.year) }}">{{ _("Подробно — «Финансы за год»") }}</a>{% endif %}
+    </div>
+    <div class="row g-2">
+      <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100">
+        <div class="small text-muted">{{ _("Начислено за год") }}</div>
+        <div class="fw-semibold">{{ fmt2(inc.total.charged) }} ₽</div>
+        <div class="small text-muted">{{ _("план поступлений") }}</div>
+      </div></div>
+      <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100">
+        <div class="small text-muted">{{ _("Получено") }}</div>
+        <div class="fw-semibold">{{ fmt2(inc.total.received) }} ₽</div>
+        <div class="small text-muted">{% if inc.total.rate is not none %}{{ _("{rate}% начисленного за год собрано", rate=inc.total.rate) }}{% endif %}</div>
+      </div></div>
+      <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100">
+        <div class="small text-muted">{{ _("Потрачено") }}</div>
+        <div class="fw-semibold">{{ fmt2(d.spending.total) }} ₽</div>
+        <div class="small text-muted">{% if d.plan_fact.meter.rate is not none %}{{ _("{rate}% сметы освоено", rate=d.plan_fact.meter.rate) }}{% endif %}</div>
+      </div></div>
+      <div class="col-6 col-lg-3"><div class="border rounded p-2 h-100">
+        <div class="small text-muted">{{ _("Получено минус потрачено") }}</div>
+        <div class="fw-semibold {{ 'text-danger' if balance < 0 else 'text-success' }}">{{ fmt2(balance) }} ₽</div>
+        <div class="small text-muted">{{ _("за год, без остатка прошлых лет") }}</div>
+      </div></div>
+    </div>
+    <p class="small text-muted mt-2 mb-0">
+      {% if d.rate_at_due is not none and d.progress %}{{ _("К крайнему сроку оплаты по уставу ({date}) было собрано {rate}%.", date=d.progress.due_date, rate=d.rate_at_due) }}{% endif %}
+      {{ _("Задолженность на сегодня: {count} счетов на {amount} ₽, переплаты — {over} ₽.", count=d.debts.total_debt_accounts, amount=fmt2(-d.debts.total_debt), over=fmt2(d.debts.total_overpay)) }}
+    </p>
+  </div>
+</div>
+
+{# --- Проект сметы на N+1 --- #}
+{% set nb = d.next_budget %}
+<div class="card bg-body mb-3">
+  <div class="card-body">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+      <h5 class="card-title mb-0">{{ _("Смета на {year} год", year=d.next_year) }}</h5>
+      {% if is_chairman() %}<a class="small" href="{{ url_for('year_report.plan_view', year=d.next_year) }}">{{ _("Составить — «Планирование сметы»") if not nb.sections else _("Изменить — «Планирование сметы»") }}</a>{% endif %}
+    </div>
+    {% if nb.sections %}
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <thead><tr>
+          <th>{{ _("Раздел сметы") }}</th>
+          <th class="text-end">{{ _("План {year}", year=d.year) }}</th><th class="text-end">{{ _("Факт {year}", year=d.year) }}</th>
+          <th class="text-end">{{ _("План {year}", year=d.next_year) }}</th>
+        </tr></thead>
+        <tbody>
+          {% for s in nb.sections %}
+          <tr>
+            <td>{{ s.name }}{% if s.is_target %} <span class="badge text-bg-warning fw-normal">{{ _("целевой") }}</span>{% endif %}</td>
+            <td class="text-end text-muted">{{ fmt2(s.prev_plan) if s.prev_plan is not none else "—" }}</td>
+            <td class="text-end text-muted">{{ fmt2(s.prev_fact) if s.prev_fact is not none else "—" }}</td>
+            <td class="text-end">{{ fmt2(s.amount) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="fw-bold border-top">
+          <td>{{ _("Итого") }}</td>
+          <td class="text-end text-muted">{{ fmt2(d.plan_fact.plan) if d.plan_fact.plan else "—" }}</td>
+          <td class="text-end text-muted">{{ fmt2(d.plan_fact.fact) if d.plan_fact.sections else "—" }}</td>
+          <td class="text-end">{{ fmt2(nb.total) }}</td>
+        </tr></tfoot>
+      </table>
+    </div>
+    {% if report.budget_total is not none %}
+    <p class="small mt-2 mb-0">{{ _("Сумма сметы в отчёте: {amount} ₽", amount=fmt2(report.budget_total)) }}
+      {% if report.budget_approved %}<span class="badge bg-success">{{ _("утверждена") }}</span>{% else %}<span class="badge bg-warning text-dark">{{ _("не утверждена") }}</span>{% endif %}
+      {% if report.budget_total != nb.total %}<span class="text-warning-emphasis">· {{ _("проект сметы с тех пор менялся") }}</span>{% endif %}</p>
+    {% endif %}
+    {% else %}
+    <p class="text-muted mb-0">{{ _("Смета на {year} год ещё не составлена.", year=d.next_year) }}</p>
+    {% endif %}
+  </div>
+</div>
+
+{# --- Взносы на N+1 --- #}
+{% set approved = d.approved %}
+<div class="card bg-body mb-3">
+  <div class="card-body">
+    <h5 class="card-title">{{ _("Взносы на {year} год", year=d.next_year) }}</h5>
+    {% include "annual_reports/_fees_table.html" %}
+  </div>
+</div>
 {% endblock %}

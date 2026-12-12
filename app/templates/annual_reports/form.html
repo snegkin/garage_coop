@@ -13,6 +13,10 @@
     <div class="col-md-4">
       <label class="form-label">{{ _("Смета на следующий год, ₽") }}</label>
       <input class="form-control" inputmode="decimal" name="budget_total" value="{{ fmt2(report.budget_total) if report and report.budget_total is not none else '' }}" placeholder="{{ _('не указана') }}">
+      {% if next_budget_total %}
+      <div class="form-text">{{ _("По проекту сметы: {amount} ₽", amount=fmt2(next_budget_total)) }}
+        <button type="button" class="btn btn-link btn-sm p-0 align-baseline js-fill" data-target="budget_total" data-value="{{ fmt2(next_budget_total) }}">{{ _("подставить") }}</button></div>
+      {% endif %}
     </div>
     <div class="col-md-5 d-flex align-items-end">
       <div class="form-check">
@@ -56,7 +60,9 @@
         <tr>
           <td>{{ ft.name }}</td>
           <td><input class="form-control form-control-sm" inputmode="decimal" name="rate_per_sqm_{{ ft.id }}" value="{{ fmt2(rate.rate_per_sqm) if rate and rate.rate_per_sqm is not none else '' }}"></td>
-          <td><input class="form-control form-control-sm" inputmode="decimal" name="fixed_amount_{{ ft.id }}" value="{{ fmt2(rate.fixed_amount) if rate and rate.fixed_amount is not none else '' }}"></td>
+          <td><input class="form-control form-control-sm" inputmode="decimal" name="fixed_amount_{{ ft.id }}" value="{{ fmt2(rate.fixed_amount) if rate and rate.fixed_amount is not none else '' }}">
+            {% if proposed.get(ft.code) %}<div class="form-text">{{ _("по смете ≈ {amount} ₽", amount=fmt2(proposed[ft.code])) }}
+              <button type="button" class="btn btn-link btn-sm p-0 align-baseline js-fill" data-target="fixed_amount_{{ ft.id }}" data-value="{{ fmt2(proposed[ft.code]) }}">{{ _("подставить") }}</button></div>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -74,4 +80,13 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('annual_reports.view', report_id=report.id) if report else url_for('annual_reports.list_reports') }}">{{ _("Отмена") }}</a>
   </div>
 </form>
+<script>
+// «Подставить» — сумма из проекта сметы в соседнее поле.
+document.addEventListener("click", function (e) {
+  var btn = e.target.closest(".js-fill");
+  if (!btn) return;
+  var input = btn.closest("form").querySelector("[name='" + btn.dataset.target + "']");
+  if (input) { input.value = btn.dataset.value; input.focus(); }
+});
+</script>
 {% endblock %}

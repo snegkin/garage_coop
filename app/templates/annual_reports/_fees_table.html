@@ -1,0 +1,36 @@
+{# Взносы на год N+1: расчёт из проекта сметы и утверждённые ставки
+   (FeeRate отчёта). Ожидает d (annual_reports.report_data), approved
+   (код вида взноса → FeeRate) и, для печати, fees_print=True. #}
+{% set f = d.fees %}
+{% macro approved_cell(code) %}{% set r = approved.get(code) %}{% if r %}{% if r.fixed_amount is not none %}{{ fmt2(r.fixed_amount) }} ₽{% endif %}{% if r.rate_per_sqm is not none %}{% if r.fixed_amount is not none %}; {% endif %}{{ fmt2(r.rate_per_sqm) }} ₽/м²{% endif %}{% else %}—{% endif %}{% endmacro %}
+<table class="{{ 'print-table' if fees_print else 'table table-sm mb-0' }}">
+  <thead><tr>
+    <th>{{ _("Вид взноса") }}</th>
+    <th class="{{ 'num' if fees_print else 'text-end' }}">{{ _("По смете, ₽") }}</th>
+    <th>{{ _("Расчёт с гаража") }}</th>
+    <th>{{ _("Утверждено") }}</th>
+  </tr></thead>
+  <tbody>
+    <tr>
+      <td>{{ _("Членский взнос") }}</td>
+      <td class="{{ 'num' if fees_print else 'text-end' }}">{{ fmt2(f.membership.budget) if f.membership.budget else "—" }}</td>
+      <td>{% if f.membership.per_garage %}{{ _("≈ {amount} ₽ (счетов: {count})", amount=fmt2(f.membership.per_garage), count=f.membership.accounts) }}{% if not f.target.accounts and f.target.budget %}, {{ _("вместе с целевыми разделами") }}{% endif %}{% else %}—{% endif %}</td>
+      <td>{{ approved_cell("membership") }}</td>
+    </tr>
+    {% if f.target.budget or approved.get("target") %}
+    <tr>
+      <td>{{ _("Целевой взнос") }}</td>
+      <td class="{{ 'num' if fees_print else 'text-end' }}">{{ fmt2(f.target.budget) if f.target.budget else "—" }}</td>
+      <td>{% if f.target.per_garage %}{{ _("≈ {amount} ₽ (счетов: {count})", amount=fmt2(f.target.per_garage), count=f.target.accounts) }}{% elif f.target.budget %}{{ _("целевых счетов нет — входит в членский") }}{% else %}—{% endif %}</td>
+      <td>{{ approved_cell("target") }}</td>
+    </tr>
+    {% endif %}
+    <tr>
+      <td>{{ _("Земельный налог") }}</td>
+      <td class="{{ 'num' if fees_print else 'text-end' }}">{{ fmt2(f.land_tax.budget) if f.land_tax.budget else "—" }}</td>
+      <td>{% if f.land_tax.computed is not none %}{{ _("по кадастровой стоимости: всего {total} ₽, с гаража от {min} до {max} ₽", total=fmt2(f.land_tax.computed), min=fmt2(f.land_tax.min), max=fmt2(f.land_tax.max)) }}{% else %}{{ _("нет данных для расчёта (площадь и кадастровая стоимость в карточке кооператива)") }}{% endif %}</td>
+      <td>{{ approved_cell("land_tax") }}</td>
+    </tr>
+  </tbody>
+</table>
+<p class="{{ 'print-note' if fees_print else 'small text-muted mb-0 mt-2' }}">{{ _("Расчёт с гаража — сумма членских разделов сметы, делённая на число членских счетов; целевой взнос — так же по целевым разделам. Фактическое начисление учитывает коэффициент гаража и долю владения. Земельный налог начисляется отдельно, по кадастровой стоимости и ставке налога. «Утверждено» — ставки, внесённые в отчёт после решения собрания.") }}</p>

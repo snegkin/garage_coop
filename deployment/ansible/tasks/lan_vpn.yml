@@ -59,3 +59,43 @@
       - "Ключ сервера: {{ lan_vpn_pubkey.stdout | default('(появится после прогона без --check)') }}"
       - "На роутере OpenWrt: sh openwrt.sh {{ lan_vpn_pubkey.stdout | default('КЛЮЧ') }} {{ coop_domain or ansible_host | default(inventory_hostname) }}"
       - "Ключ роутера, его адрес в туннеле и подсеть — в lan_vpn_peers (vars.yml), затем --tags vpn,app"
+
+# Журналы роутеров: logd OpenWrt шлёт их по туннелю (openwrt.sh ставит
+# log_ip), на роутере журнал только в памяти и пропадает при перезагрузке.
+# /var/log/coop-routers/<адрес в туннеле>.log — видно, что было перед сбросом:
+# оборвался молча — питание, сообщения ядра — сбой, «reboot» — команда.
+- name: Журналы роутеров — rsyslog
+  ansible.builtin.template:
+    src: rsyslog-coop-routers.conf.j2
+    dest: /etc/rsyslog.d/30-coop-routers.conf
+    mode: "0644"
+  register: lan_vpn_rsyslog
+
+# validate: с временным файлом не работает (AppArmor пускает rsyslogd только
+# в /etc/rsyslog*), поэтому проверяется весь конфиг до перезапуска: при ошибке
+# прогон встанет, а rsyslog продолжит работать со старым.
+- name: Журналы роутеров — проверка конфига rsyslog
+  ansible.builtin.command: rsyslogd -N1
+  changed_when: false
+  when: lan_vpn_rsyslog is changed
+
+- name: Журналы роутеров — ротация
+  ansible.builtin.template:
+    src: logrotate-coop-routers.j2
+    dest: /etc/logrotate.d/coop-routers
+    mode: "0644"
+
+- name: Файрвол — журналы роутеров только из туннеля
+  community.general.ufw:
+    rule: allow
+    interface: wg-coop
+    direction: in
+    port: "514"
+    proto: udp
+    comment: syslog роутеров wg-coop
+
+- name: rsyslog перечитал настройки
+  ansible.builtin.systemd_service:
+    name: rsyslog
+    state: restarted
+  when: lan_vpn_rsyslog is changed

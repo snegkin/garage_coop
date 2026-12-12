@@ -49,6 +49,14 @@ echo "---- камеры: последний кадр / ошибка"
 sqlite3 "$db" "select label, datetime(last_snapshot_at,'localtime'), cast((julianday('now')-julianday(last_snapshot_at))*1440 as int), coalesce(substr(last_error,1,90),'')
   from dvr_camera order by sort_order, id;" 2>&1 |
   awk -F'|' '{printf "  %-10s %s  (%s мин назад) %s\n",$1,$2,$3,$4; if ($3>30) print "CAM_STALE=1"}'
+# Журналы роутеров (tasks/lan_vpn.yml): что было перед последней загрузкой.
+for f in /var/log/coop-routers/*.log; do
+    [ -f "$f" ] || continue
+    n=$(grep -n 'kernel: \[ *0\.000000\] Linux version' "$f" | tail -1 | cut -d: -f1)
+    if [ -z "$n" ]; then echo "---- журнал $(basename "$f" .log): загрузок не записано"; continue; fi
+    echo "---- журнал $(basename "$f" .log): последние записи перед загрузкой"
+    head -n $((n-1)) "$f" | grep -v 'kernel: \[' | tail -n 8 | cut -c1-160 | sed 's/^/  /'
+done
 EOF
 )
 echo "$SRV" | grep -vE '^(WG|ENDPOINT|TUNNEL|PHASE_STALE|CAM_STALE)='
@@ -88,7 +96,7 @@ while uci -q get dhcp.@host[$i] >/dev/null; do
     name=$(uci -q get dhcp.@host[$i].name); mac=$(uci -q get dhcp.@host[$i].mac | tr A-F a-f)
     ip=$(uci -q get dhcp.@host[$i].ip)
     [ -z "$ip" ] && ip=$(awk -v m="$mac" 'tolower($2)==m{print $3}' /tmp/dhcp.leases | head -1)
-    [ -z "$ip" ] && ip=$(ip neigh | awk -v m="$mac" 'tolower($5)==m{print $1}' | head -1)
+    [ -z "$ip" ] && ip=$(ip -4 neigh | awk -v m="$mac" 'tolower($5)==m{print $1}' | head -1)
     if [ -z "$ip" ]; then st="нет адреса"; res=DOWN
     elif ping -c1 -W1 "$ip" >/dev/null 2>&1 || ping -c1 -W2 "$ip" >/dev/null 2>&1; then st="ok"; res=UP
     else st="не отвечает ($(ip neigh show "$ip" | awk '{print $NF}'))"; res=DOWN; fi

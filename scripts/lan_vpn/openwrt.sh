@@ -7,6 +7,7 @@
 # Ничего существующего не меняет: добавляет интерфейс wgcoop, зону coop_site с
 # доступом в lan и подмену адреса (устройства видят запросы сервера как от
 # роутера — так ответ дойдёт даже у камер со странным шлюзом).
+# Журнал роутера отправляет на сервер (адрес .1 в туннеле, UDP 514).
 # Копии настроек: /etc/config/{network,firewall}.bak-<дата>.
 set -eu
 SERVER_KEY="${1:?ключ сервера}"; SERVER_IP="${2:?IP сервера}"; ADDR="${3:-10.77.0.2}"; PORT=51820
@@ -54,4 +55,15 @@ if ! uci -q get network.wgcoop >/dev/null; then
 fi
 ifup wgcoop
 /etc/init.d/firewall reload
+
+# Журнал роутера — на сервер по туннелю (здесь он только в памяти и
+# пропадает при перезагрузке): /var/log/coop-routers/<адрес>.log на сервере.
+SERVER_TUN="${ADDR%.*}.1"
+if [ "$(uci -q get system.@system[0].log_ip)" != "$SERVER_TUN" ]; then
+    uci set system.@system[0].log_ip="$SERVER_TUN"
+    uci set system.@system[0].log_port=514
+    uci set system.@system[0].log_proto=udp
+    uci commit system
+    /etc/init.d/log restart
+fi
 echo "Ключ роутера: $(uci get network.wgcoop.private_key | wg pubkey)"

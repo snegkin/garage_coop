@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% import "legal_docs/_macros.html" as legal %}
+{% block title %}{{ _("Статистика взносов") }} — {{ _("печать") }}{% endblock %}
+{% block content %}
+{# Печатная версия finance/member_account_stats.html: те же цифры
+   документом с пояснениями (finance.member_account_stats_print). Панель
+   над листом — что включить в списки счетов и за какой год собираемость. #}
+{% macro filter_box(key, label) %}
+<div class="form-check form-check-inline mb-0">
+  <input class="form-check-input" type="checkbox" id="pf-{{ key }}" name="{{ key }}" value="1" {{ "checked" if shown[key] }} onchange="this.form.submit()">
+  <input type="hidden" name="{{ key }}" value="0">
+  <label class="form-check-label" for="pf-{{ key }}">{{ label }}</label>
+</div>
+{% endmacro %}
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3 no-print">
+  <h3 class="mb-0">{{ _("Статистика взносов") }} — {{ _("печать") }}</h3>
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    {{ legal.facsimile_toggle() }}
+    <button class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</button>
+    <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('finance.member_account_stats', collection_year=year) }}">{{ _("Назад") }}</a>
+  </div>
+  <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
+    <span class="text-muted">{{ _("Списки счетов:") }}</span>
+    {{ filter_box("debt", _("с долгом")) }}
+    {{ filter_box("over", _("с переплатой")) }}
+    {% if collection_years %}
+    <span class="text-muted ms-2">{{ _("Собираемость за") }}</span>
+    <select class="form-select form-select-sm" style="width:auto" name="year" onchange="this.form.submit()" aria-label="{{ _('Год') }}">
+      {% for y in collection_years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}
+    </select>
+    {{ filter_box("unpaid", _("не оплачено")) }}
+    {{ filter_box("partial", _("оплачено частично")) }}
+    {% endif %}
+  </form>
+</div>
+
+{% include "legal_docs/_print_style.html" %}
+<style>
+  .legal-print h2.print-section { font-size: 13px; font-weight: bold; margin: 7mm 0 2mm; }
+  .legal-print h3.print-subsection { font-size: 12px; font-weight: bold; margin: 4mm 0 2mm; }
+  .legal-print .print-note { font-size: 11px; margin: 0 0 3mm; text-align: justify; }
+  .legal-print .print-table td.nowrap { white-space: nowrap; }
+  .legal-print .print-table tr { page-break-inside: avoid; }
+  /* Chrome повторяет tfoot внизу каждой страницы — «Итого» выглядело бы
+     итогом по странице; печатаем его один раз, в конце таблицы. */
+  .legal-print .print-table tfoot { display: table-row-group; }
+  .legal-print .print-table th { white-space: nowrap; }
+  .legal-print h2.print-section, .legal-print h3.print-subsection { page-break-after: avoid; break-after: avoid; }
+  .legal-print .print-signatures { page-break-inside: avoid; break-inside: avoid; }
+</style>
+<div class="legal-print">
+  {% include "legal_docs/_letterhead.html" %}
+  <p class="print-title mt-4">{{ _("Статистика взносов") }}</p>
+  <p class="print-meta">{{ _("по состоянию на") }} {{ fmt_date(today) }}</p>
+
+  {% if stats.by_type %}
+  <h2 class="print-section">1. {{ _("Балансы лицевых счетов") }}</h2>
+  <p class="print-note">{{ _("Баланс счёта — все оплаты минус все начисления за всё время, включая пеню. Отрицательный баланс — долг члена кооператива, положительный — переплата, которая пойдёт в счёт следующих начислений. Архивные счета (закрытые при смене собственника гаража) не учитываются.") }}</p>
+  <table class="print-table">
+    <thead><tr>
+      <th>{{ _("Вид взноса") }}</th><th class="num">{{ _("Счетов") }}</th><th class="num">{{ _("С долгом") }}</th><th class="num">{{ _("Долг, ₽") }}</th>
+      <th class="num">{{ _("С переплатой") }}</th><th class="num">{{ _("Переплата, ₽") }}</th><th class="num">{{ _("Итоговый баланс, ₽") }}</th>
+    </tr></thead>
+    <tbody>
+      {% for s in stats.by_type %}
+      <tr>
+        <td>{{ s.name }}</td><td class="num">{{ s.count }}</td><td class="num">{{ s.debt_count }}</td><td class="num">{{ fmt2(-s.total_debt) }}</td>
+        <td class="num">{{ s.overpay_count }}</td><td class="num">{{ fmt2(s.total_overpay) }}</td><td class="num">{{ fmt2(s.total_balance) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr>
+      <td>{{ _("Итого") }}</td><td class="num">{{ stats.total_count }}</td><td class="num">{{ stats.total_debt_accounts }}</td><td class="num">{{ fmt2(-stats.total_debt) }}</td>
+      <td class="num">{{ stats.total_overpay_accounts }}</td><td class="num">{{ fmt2(stats.total_overpay) }}</td><td class="num">{{ fmt2(stats.total_balance) }}</td>
+    </tr></tfoot>
+  </table>
+  <p class="print-note">{{ _("Итого: {debt_count} счетов с долгом на {debt} ₽ и {over_count} с переплатой на {over} ₽. Итоговый баланс {balance} ₽ — долги за вычетом переплат.", debt_count=stats.total_debt_accounts, debt=fmt2(-stats.total_debt), over_count=stats.total_overpay_accounts, over=fmt2(stats.total_overpay), balance=fmt2(stats.total_balance)) }}</p>
+
+  {% for title, accounts, sign in [(_("Счета с долгом"), debt_accounts, -1), (_("Счета с переплатой"), over_accounts, 1)] %}
+  {% if accounts %}
+  <h3 class="print-subsection">{{ title }} ({{ accounts|length }})</h3>
+  <table class="print-table">
+    <thead><tr><th>№</th><th>{{ _("Гараж") }}</th><th>{{ _("Владелец счёта") }}</th><th>{{ _("Л/С") }}</th><th>{{ _("Вид взноса") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
+    <tbody>
+      {% for a in accounts %}
+      <tr>
+        <td class="num">{{ loop.index }}</td><td class="nowrap">{{ a.garage or "—" }}</td><td>{{ a.person }}</td>
+        <td class="nowrap">{{ a.number }}</td><td>{{ a.fee_type }}</td><td class="num">{{ fmt2(a.balance * sign) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="5">{{ _("Итого") }}</td><td class="num">{{ fmt2(accounts|sum(attribute="balance") * sign) }}</td></tr></tfoot>
+  </table>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
+
+  {% if progress %}
+  {% set t = progress.total %}
+  <h2 class="print-section">{{ "2. " if stats.by_type }}{{ _("Собираемость взносов за {year} год", year=year) }}</h2>
+  <p class="print-note">{{ _("Начислено — начисления за {year} год по действующим счетам, без пени. Собрано — платежи, сделанные в {year} году и погасившие начисления этого года; погашение долгов прошлых лет и платежи следующего года сюда не входят. Долг — неоплаченный остаток начисленного за год на конец года (для текущего года — на дату документа).", year=year) }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Вид взноса") }}</th><th class="num">{{ _("Начислено, ₽") }}</th><th class="num">{{ _("Собрано, ₽") }}</th><th class="num">{{ _("Долг, ₽") }}</th><th class="num">%</th></tr></thead>
+    <tbody>
+      {% for r in progress.by_type %}
+      <tr><td>{{ r.name }}</td><td class="num">{{ fmt2(r.charged) }}</td><td class="num">{{ fmt2(r.collected) }}</td><td class="num">{{ fmt2(r.debt) }}</td><td class="num">{{ r.rate }}</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(t.charged) }}</td><td class="num">{{ fmt2(t.collected) }}</td><td class="num">{{ fmt2(t.debt) }}</td><td class="num">{{ t.rate }}</td></tr></tfoot>
+  </table>
+  <p class="print-note">
+    {{ _("Из начисленного за {year} год собрано {rate}%, не оплачено {debt} ₽.", year=year, rate=t.rate, debt=fmt2(t.debt)) }}
+    {% if progress.due_date %}
+      {% if rate_at_due is not none %}{{ _("К крайнему сроку оплаты по уставу ({date}) было собрано {rate}%.", date=progress.due_date, rate=rate_at_due) }}
+      {% else %}{{ _("Крайний срок оплаты по уставу — {date}, он ещё не наступил.", date=progress.due_date) }}{% endif %}
+    {% endif %}
+  </p>
+
+  {% if year_debtors %}
+  <h3 class="print-subsection">{{ _("Счета с долгом за {year} год", year=year) }} ({{ year_debtors|length }})</h3>
+  <table class="print-table">
+    <thead><tr><th>№</th><th>{{ _("Гараж") }}</th><th>{{ _("Владелец счёта") }}</th><th>{{ _("Л/С") }}</th><th>{{ _("Вид взноса") }}</th>
+      <th class="num">{{ _("Начислено, ₽") }}</th><th class="num">{{ _("Собрано, ₽") }}</th><th class="num">{{ _("Долг, ₽") }}</th></tr></thead>
+    <tbody>
+      {% for a in year_debtors %}
+      <tr>
+        <td class="num">{{ loop.index }}</td><td class="nowrap">{{ a.garage or "—" }}</td><td>{{ a.person }}</td><td class="nowrap">{{ a.number }}</td>
+        <td>{{ a.fee_type }}{% if a.status == "partial" %} ({{ _("частично") }}){% endif %}</td>
+        <td class="num">{{ fmt2(a.charged) }}</td><td class="num">{{ fmt2(a.collected) }}</td><td class="num">{{ fmt2(a.debt) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="7">{{ _("Итого") }}</td><td class="num">{{ fmt2(year_debtors|sum(attribute="debt")) }}</td></tr></tfoot>
+  </table>
+  {% endif %}
+  {% endif %}
+
+  {% if not stats.by_type and not progress %}
+  <p>{{ _("Счетов пока нет.") }}</p>
+  {% endif %}
+
+  {{ legal.signature_block(chairman, today) }}
+</div>
+{% endblock %}

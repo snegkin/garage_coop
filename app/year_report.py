@@ -43,7 +43,7 @@ from .accounting import (
 from .auth import roles_required
 from .i18n import translate as _
 from .models import (
-    BankAccount, BankStatementLine, BudgetItem, BudgetSection, Charge, ChargeAllocation, Counterparty,
+    BankAccount, BankStatementLine, BudgetItem, BudgetSection, Charge, ChargeAllocation, Cooperative, Counterparty,
     CounterpartyPayment, CsvImportProfile, ElectricityMeter, ExpenseAllocation, ElectricityTariffKind, Expense, ExpenseCategory, ExpenseKind,
     FeeType, Garage, MasterMeterReading, MemberAccount, Payment, PaymentRegistryEntry, Person, RoleEnum,
 )
@@ -1290,6 +1290,42 @@ def view():
         previous_budget_year=(year - 1) if not budget["sections"] and database.db_session.query(BudgetItem)
             .filter(BudgetItem.year == year - 1).first() is not None else None,
         spending_format=csv_format_context("spending"),
+    )
+
+
+PRINT_PARTS = ("income", "spending", "spending_details", "plan", "plan_details", "electricity")
+PRINT_PARTS_DEFAULT = {"income", "spending", "plan", "electricity"}
+
+
+@bp.route("/print")
+@roles_required(RoleEnum.CHAIRMAN)
+def print_view():
+    """Печатная версия «Финансов за год» — отчёт для общего собрания /
+    ревизионной комиссии: итоги года, поступления, траты, исполнение сметы,
+    состав оплаты за электроэнергию, с пояснениями к каждому разделу.
+    Без рабочих блоков страницы (разбор выписки, импорт, долги к выплате).
+    Разделы и расшифровки включаются галочками над листом (параметры
+    запроса; по умолчанию — разделы без построчных расшифровок)."""
+    years = _available_years()
+    year = request.args.get("year", type=int)
+    if year not in years:
+        year = dt.date.today().year
+    if any(part in request.args for part in PRINT_PARTS):
+        parts = {part for part in PRINT_PARTS if request.args.get(part) == "1"}
+    else:
+        parts = set(PRINT_PARTS_DEFAULT)
+    income = _income(year)
+    spending = _spending(year)
+    budget = _budget(year)
+    return render_template(
+        "year_report/print.html",
+        year=year, years=years, parts=parts, source=current_source(),
+        income=income, spending=spending, budget=budget,
+        plan_fact=_with_funding(_plan_fact(year), budget),
+        electricity=_electricity_breakdown(year),
+        coop=database.db_session.query(Cooperative).first(),
+        chairman=database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first(),
+        today=dt.date.today(),
     )
 
 

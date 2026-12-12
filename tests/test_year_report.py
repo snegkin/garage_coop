@@ -1169,3 +1169,45 @@ def test_income_rate_counts_only_this_years_charges(db, app):
         Decimal("1000"), Decimal("900"), Decimal("600"), Decimal("300"))
     assert row["rate"] == 60.0
     assert income["total"]["rate"] == 60.0 and income["total"]["past_years"] == Decimal("300")
+
+
+def test_print_version_sections_and_access(app, db, client):
+    """Печатная версия: итоги и разделы с пояснениями, расшифровки трат —
+    только по галочке; рабочих блоков страницы (импорт, выписка) нет."""
+    from app.models import Charge, FeeType, MemberAccount, Payment
+    from tests.conftest import make_garage, make_person
+    _chairman(db, client)
+    membership = FeeType(code="membership", name="Членский взнос")
+    db.add(membership)
+    person, garage = make_person(db), make_garage(db)
+    acc = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type=membership, account_number="10030")
+    db.add(acc)
+    db.flush()
+    db.add_all([Charge(account_id=acc.id, year=2026, amount=Decimal("1000")),
+                Payment(account_id=acc.id, date=dt.date(2026, 3, 1), amount=Decimal("1000"))])
+    cp = Counterparty(name="Подрядчик")
+    db.add(cp)
+    db.flush()
+    db.add(Expense(counterparty_id=cp.id, date=dt.date(2026, 4, 1), amount=Decimal("300"),
+                   category="Хоз. работы", description="Покос травы"))
+    db.commit()
+
+    body = client.get("/year-report/?year=2026").get_data(as_text=True)
+    assert "/year-report/print?year=2026" in body
+
+    body = client.get("/year-report/print?year=2026").get_data(as_text=True)
+    assert "Отчёт о финансах за 2026 год" in body
+    assert "Итоги года" in body and "Поступления по видам взноса" in body and "На что потрачено" in body
+    assert "Покос травы" not in body  # расшифровка по умолчанию выключена
+    assert "Импорт отчёта по тратам" not in body
+
+    body = client.get("/year-report/print?year=2026&spending=1&spending_details=1").get_data(as_text=True)
+    assert "Покос травы" in body
+    assert "Поступления по видам взноса</h2>" not in body  # раздел снят галочкой
+
+
+def test_print_version_requires_chairman(db, client):
+    make_user(db, "board9", "pass12345", role=RoleEnum.BOARD)
+    db.commit()
+    login(client, "board9", "pass12345")
+    assert client.get("/year-report/print").status_code in (302, 403)

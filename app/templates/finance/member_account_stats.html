@@ -22,7 +22,11 @@
 </style>
 
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h3>{{ _("Статистика взносов") }}</h3>
+  <h3 class="mb-0">{{ _("Статистика взносов") }}</h3>
+  {% if account_stats.by_type or collection_years %}
+  <a class="btn btn-outline-secondary" id="statsPrintLink" href="{{ url_for('finance.member_account_stats_print', year=collection_year) }}"
+     title="{{ _('Печатная версия с пояснениями: списки счетов — по отмеченным галочкам, собираемость — за выбранный год') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
+  {% endif %}
 </div>
 
 {% if not account_stats.by_type and not collection_years %}
@@ -202,6 +206,22 @@ window.statTables = (function () {
   return { init: init, apply: apply };
 })();
 statTables.init(document.getElementById("accountStats"));
+
+// «Печать» — печатная версия с теми же галочками и годом, что сейчас на странице.
+(function () {
+  var link = document.getElementById("statsPrintLink");
+  if (!link) return;
+  link.addEventListener("click", function () {
+    var url = new URL(link.href, location.href);
+    var yearSelect = document.getElementById("collectionYearSelect");
+    if (yearSelect) url.searchParams.set("year", yearSelect.value);
+    [["accFilterDebt", "debt"], ["accFilterOver", "over"], ["yearFilterUnpaid", "unpaid"], ["yearFilterPartial", "partial"]].forEach(function (pair) {
+      var cb = document.getElementById(pair[0]);
+      if (cb) url.searchParams.set(pair[1], cb.checked ? "1" : "0");
+    });
+    link.href = url.toString();
+  });
+})();
 </script>
 
 {% if collection_years %}

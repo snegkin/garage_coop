@@ -151,6 +151,8 @@
   <h3 class="mb-0">{{ _("Финансы за {year} год", year=year) }}</h3>
   <form method="get" class="d-flex align-items-center gap-2">
     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('year_report.categories_view', year=year) }}">{{ _("Статьи и цвета") }}</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('year_report.print_view', year=year, source=source) }}"
+       title="{{ _('Печатная версия отчёта с пояснениями: итоги, поступления, траты, смета, электроэнергия') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
     <label class="form-label mb-0 small text-muted" for="yearSelect">{{ _("Год") }}</label>
     <select class="form-select form-select-sm" style="width:auto" id="yearSelect" name="year" onchange="this.form.submit()">
       {% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}

@@ -354,6 +354,62 @@ def member_account_stats():
     )
 
 
+@bp.route("/member-accounts/stats/print")
+@roles_required(RoleEnum.BOARD)
+def member_account_stats_print():
+    """
+    Печатная версия «Статистики взносов» — тот же расчёт, что и на
+    странице, оформленный документом с пояснениями (бланк кооператива,
+    чёрно-белые таблицы). Что включить в списки счетов — те же чекбоксы,
+    что на странице (debt/over — балансы, unpaid/partial — долги за год),
+    кнопка «Печать» на странице передаёт их текущее состояние.
+    """
+    accs = (
+        database.db_session.query(MemberAccount)
+        .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
+                 selectinload(MemberAccount.fee_type), selectinload(MemberAccount.charges),
+                 selectinload(MemberAccount.payments))
+        .filter(MemberAccount.is_archived.is_(False))
+        .all()
+    )
+    stats = _account_stats([(a, _balance(a)) for a in accs])
+    coop = database.db_session.query(Cooperative).first()
+    collection_years = _collection_years()
+    year = request.args.get("year", type=int)
+    if year not in collection_years:
+        year = collection_years[-1] if collection_years else dt.date.today().year
+    progress = _collection_progress(coop, year)
+
+    # Собрано к крайнему сроку — последняя точка кривой не позже срока.
+    rate_at_due = None
+    if progress and progress["due_date_iso"] and progress["due_date_iso"] <= dt.date.today().isoformat():
+        rate_at_due = next(
+            (p["rate"] for p in reversed(progress["points"]) if p["date"] <= progress["due_date_iso"]), 0.0)
+
+    shown = {key: request.args.get(key, "1") == "1" for key in ("debt", "over", "unpaid", "partial")}
+    debt_accounts = [
+        dict(a, fee_type=s["name"]) for s in stats["by_type"] for a in s["accounts"] if a["balance"] < 0
+    ]
+    over_accounts = [
+        dict(a, fee_type=s["name"]) for s in stats["by_type"] for a in s["accounts"] if a["balance"] > 0
+    ]
+    debt_accounts.sort(key=lambda a: a["balance"])
+    over_accounts.sort(key=lambda a: -a["balance"])
+    year_debtors = sorted(
+        (dict(a, fee_type=r["name"]) for r in (progress["by_type"] if progress else [])
+         for a in r["accounts"] if shown[a["status"]]),
+        key=lambda a: -a["debt"],
+    )
+    return render_template(
+        "finance/member_account_stats_print.html",
+        stats=stats, coop=coop, today=dt.date.today(),
+        collection_years=collection_years, year=year, progress=progress, rate_at_due=rate_at_due,
+        shown=shown, debt_accounts=debt_accounts if shown["debt"] else [],
+        over_accounts=over_accounts if shown["over"] else [], year_debtors=year_debtors,
+        chairman=database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first(),
+    )
+
+
 @bp.route("/member-accounts/collection-progress")
 @roles_required(RoleEnum.BOARD)
 def collection_progress_data():

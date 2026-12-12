@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% import "legal_docs/_macros.html" as legal %}
+{% block title %}{{ _("Финансы за {year} год", year=year) }} — {{ _("печать") }}{% endblock %}
+{% block content %}
+{# Печатная версия year_report/view.html (year_report.print_view): отчёт
+   документом с пояснениями к каждому разделу. Панель над листом — год,
+   источник операций и какие разделы/расшифровки включить. #}
+{% macro part_box(key, label) %}
+<div class="form-check form-check-inline mb-0">
+  <input class="form-check-input" type="checkbox" id="pp-{{ key }}" name="{{ key }}" value="1" {{ "checked" if key in parts }} onchange="this.form.submit()">
+  <input type="hidden" name="{{ key }}" value="0">
+  <label class="form-check-label" for="pp-{{ key }}">{{ label }}</label>
+</div>
+{% endmacro %}
+{% macro expense_line(e) %}{{ fmt_date(e.date) }} · {{ e.counterparty.name }}{% if e.description %} — {{ e.description }}{% endif %}{% endmacro %}
+
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3 no-print">
+  <h3 class="mb-0">{{ _("Финансы за {year} год", year=year) }} — {{ _("печать") }}</h3>
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    {{ legal.facsimile_toggle() }}
+    <button class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</button>
+    <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('year_report.view', year=year, source=source) }}">{{ _("Назад") }}</a>
+  </div>
+  <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
+    <select class="form-select form-select-sm" style="width:auto" name="year" onchange="this.form.submit()" aria-label="{{ _('Год') }}">
+      {% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}
+    </select>
+    <select class="form-select form-select-sm" style="width:auto" name="source" onchange="this.form.submit()" aria-label="{{ _('Какие операции считать') }}">
+      <option value="all" {{ "selected" if source == "all" }}>{{ _("Все операции") }}</option>
+      <option value="bank" {{ "selected" if source == "bank" }}>{{ _("Только р/с") }}</option>
+    </select>
+    {{ part_box("income", _("поступления")) }}
+    {{ part_box("spending", _("траты")) }}
+    {{ part_box("spending_details", _("расшифровка трат")) }}
+    {{ part_box("plan", _("смета и факт")) }}
+    {{ part_box("plan_details", _("позиции сметы")) }}
+    {% if electricity %}{{ part_box("electricity", _("электроэнергия")) }}{% endif %}
+  </form>
+</div>
+
+{% include "legal_docs/_print_style.html" %}
+<style>
+  .legal-print h2.print-section { font-size: 13px; font-weight: bold; margin: 7mm 0 2mm; }
+  .legal-print .print-note { font-size: 11px; margin: 0 0 3mm; text-align: justify; }
+  .legal-print .print-table tr { page-break-inside: avoid; }
+  /* Chrome повторяет tfoot внизу каждой страницы — «Итого» выглядело бы
+     итогом по странице; печатаем его один раз, в конце таблицы. */
+  .legal-print .print-table tfoot { display: table-row-group; }
+  .legal-print .print-table th { white-space: nowrap; }
+  .legal-print h2.print-section, .legal-print h3.print-subsection { page-break-after: avoid; break-after: avoid; }
+  .legal-print .print-signatures { page-break-inside: avoid; break-inside: avoid; }
+  .legal-print .print-table tr.sub td { font-size: 10px; padding-left: 6mm; }
+  .legal-print .print-table tr.sub td.num { padding-left: 2mm; }
+  .legal-print .print-table tr.group td { font-weight: bold; }
+  .legal-print .print-summary { width: 100%; border-collapse: collapse; margin: 0 0 4mm; font-size: 11px; }
+  .legal-print .print-summary td { padding: 1mm 2mm; border-bottom: 1px solid #ccc; vertical-align: top; }
+  .legal-print .print-summary td.num { text-align: right; white-space: nowrap; font-weight: bold; }
+  .legal-print .print-summary .hint { display: block; font-size: 10px; color: #333; }
+</style>
+
+{% set n = namespace(i=0) %}
+{% set balance = income.total.received - spending.total %}
+<div class="legal-print">
+  {% include "legal_docs/_letterhead.html" %}
+  <p class="print-title mt-4">{{ _("Отчёт о финансах за {year} год", year=year) }}</p>
+  <p class="print-meta">{{ _("по состоянию на") }} {{ fmt_date(today) }}{% if source == "bank" %} · {{ _("только операции по расчётному счёту") }}{% endif %}</p>
+
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Итоги года") }}</h2>
+  <table class="print-summary">
+    <tr><td>{{ _("Начислено за год") }}<span class="hint">{{ _("Всё, что кооператив начислил членам за {year} год: взносы, налог, электроэнергия, пеня. Это план поступлений.", year=year) }}</span></td>
+        <td class="num">{{ fmt2(income.total.charged) }} ₽</td></tr>
+    <tr><td>{{ _("Получено") }}<span class="hint">{{ _("Деньги, фактически поступившие в {year} году.", year=year) }}
+          {% if income.total.past_years %}{{ _("В том числе в счёт долгов прошлых лет — {amount} ₽.", amount=fmt2(income.total.past_years)) }}{% endif %}
+          {% if source == "all" and income.cash_received %}{{ _("Наличными (не через банк) — {amount} ₽.", amount=fmt2(income.cash_received)) }}{% endif %}</span></td>
+        <td class="num">{{ fmt2(income.total.received) }} ₽</td></tr>
+    {% if income.total.rate is not none %}
+    <tr><td>{{ _("Собираемость") }}<span class="hint">{{ _("Доля начисленного за {year} год, оплаченная в этом же году ({amount} ₽). Погашение старых долгов и авансы в неё не входят.", year=year, amount=fmt2(income.total.for_year)) }}</span></td>
+        <td class="num">{{ income.total.rate }}%</td></tr>
+    {% endif %}
+    {% if budget.total %}
+    <tr><td>{{ _("По смете") }}<span class="hint">{{ _("Утверждённый план расходов на год.") }}</span></td>
+        <td class="num">{{ fmt2(budget.total) }} ₽</td></tr>
+    {% endif %}
+    <tr><td>{{ _("Потрачено") }}<span class="hint">{{ _("Расходы с датой в {year} году (у электроэнергии — месяц потребления).", year=year) }}
+          {% if plan_fact.land.total %}{{ _("Из них вне сметы по своей природе ({names}) — {amount} ₽.", names=plan_fact.outside_label, amount=fmt2(plan_fact.land.total)) }}{% endif %}
+          {% if source == "all" and spending.not_via_bank %}{{ _("Оплачено не через банк — {amount} ₽.", amount=fmt2(spending.not_via_bank)) }}{% endif %}
+          {% if spending.unpaid %}{{ _("Ещё не оплачено: {amount} ₽.", amount=fmt2(spending.unpaid)) }}{% endif %}</span></td>
+        <td class="num">{{ fmt2(spending.total) }} ₽</td></tr>
+    <tr><td>{{ _("Получено минус потрачено") }}<span class="hint">{{ _("Результат года без остатка прошлых лет: плюс — денег поступило больше, чем потрачено, минус — расходы покрывались из остатка.") }}</span></td>
+        <td class="num">{{ fmt2(balance) }} ₽</td></tr>
+  </table>
+  {% if source == "bank" %}
+  <p class="print-note">{{ _("Показано только движение по расчётному счёту (как видит налоговая): поступления, пришедшие через банк (выписка, реестр платежей), и траты, оплаченные со счёта. Не учтены наличные: поступления {received} ₽ и траты {spent} ₽.", received=fmt2(income.cash_received), spent=fmt2(spending.not_via_bank)) }}</p>
+  {% endif %}
+
+  {% if "income" in parts and income.rows %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Поступления по видам взноса") }}</h2>
+  <p class="print-note">{{ _("Начислено — начисления за {year} год. Получено — все платежи, поступившие в {year} году, в том числе долги прошлых лет и авансы. За этот год — часть полученного, погасившая начисления этого года; процент — её доля от начисленного.", year=year) }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Вид") }}</th><th class="num">{{ _("Начислено, ₽") }}</th><th class="num">{{ _("Получено, ₽") }}</th><th class="num">{{ _("За этот год, ₽") }}</th><th class="num">%</th></tr></thead>
+    <tbody>
+      {% for r in income.rows %}
+      <tr><td>{{ r.name }}</td><td class="num">{{ fmt2(r.charged) }}</td><td class="num">{{ fmt2(r.received) }}</td><td class="num">{{ fmt2(r.for_year) }}</td><td class="num">{{ r.rate if r.rate is not none else "—" }}</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(income.total.charged) }}</td><td class="num">{{ fmt2(income.total.received) }}</td><td class="num">{{ fmt2(income.total.for_year) }}</td><td class="num">{{ income.total.rate if income.total.rate is not none else "—" }}</td></tr></tfoot>
+  </table>
+  <p class="print-note">{{ _("Без зачётов между счетами и списаний пени.") }}</p>
+  {% endif %}
+
+  {% if "spending" in parts and spending.groups %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("На что потрачено") }}</h2>
+  <p class="print-note">{{ _("Расходы у контрагентов с датой в этом году (у электроэнергии — месяц потребления).") }} {{ _("Процент — доля статьи во всех расходах года.") }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Статья") }}</th><th class="num">{{ _("Сумма, ₽") }}</th><th class="num">%</th></tr></thead>
+    <tbody>
+      {% for g in spending.groups %}
+      <tr class="{{ 'group' if 'spending_details' in parts }}"><td>{{ g.name }}</td><td class="num">{{ fmt2(g.amount) }}</td><td class="num">{{ g.share if g.share is not none else "—" }}</td></tr>
+      {% if "spending_details" in parts %}
+      {% for e in g.expenses %}
+      <tr class="sub"><td>{{ expense_line(e) }}</td><td class="num">{{ fmt2(e.amount) }}</td><td></td></tr>
+      {% endfor %}
+      {% endif %}
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(spending.total) }}</td><td></td></tr></tfoot>
+  </table>
+  {% endif %}
+
+  {% if "plan" in parts and plan_fact.sections %}
+  {% set show_funding = budget.sections and budget.funding.charged %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Исполнение сметы") }}</h2>
+  <p class="print-note">{{ _("План — утверждённая смета на {year} год. Потрачено — расходы, отнесённые к разделу; процент — доля плана, которая освоена.", year=year) }}
+    {% if show_funding %}{{ _("Собрано — доля средств сметы (членских и целевых взносов за год, без земельного налога, электроэнергии и пени), приходящаяся на раздел пропорционально плану; остаток — собрано минус потрачено: плюс переходит на следующий год, минус — дефицит раздела.") }}{% endif %}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Раздел сметы") }}</th><th class="num">{{ _("План, ₽") }}</th><th class="num">{{ _("Потрачено, ₽") }}</th><th class="num">%</th>
+      {% if show_funding %}<th class="num">{{ _("Собрано, ₽") }}</th><th class="num">{{ _("Остаток, ₽") }}</th>{% endif %}</tr></thead>
+    <tbody>
+      {% for sec in plan_fact.sections %}
+      <tr class="{{ 'group' if 'plan_details' in parts }}">
+        <td>{{ sec.name }}{% if sec.is_target %} ({{ _("целевой") }}){% endif %}</td>
+        <td class="num">{{ fmt2(sec.plan) }}</td><td class="num">{{ fmt2(sec.fact) }}</td><td class="num">{{ sec.meter.rate if sec.meter.rate is not none else "—" }}</td>
+        {% if show_funding %}<td class="num">{{ fmt2(sec.collected) }}</td><td class="num">{{ fmt2(sec.balance) }}</td>{% endif %}
+      </tr>
+      {% if "plan_details" in parts %}
+      {% for row in sec["items"] %}
+      <tr class="sub">
+        <td>{{ row.item.name }}{% if not row.item.amount and not row.item.person_id %} ({{ _("не было в смете") }}){% endif %}</td>
+        <td class="num">{{ fmt2(row.plan) }}</td><td class="num">{{ fmt2(row.fact) if row.expenses else "—" }}</td>
+        <td class="num">{{ row.meter.rate if row.expenses and row.meter.rate is not none else "" }}</td>
+        {% if show_funding %}<td></td><td></td>{% endif %}
+      </tr>
+      {% endfor %}
+      {% endif %}
+      {% endfor %}
+    </tbody>
+    <tfoot><tr>
+      <td>{{ _("Итого по смете") }}</td><td class="num">{{ fmt2(plan_fact.plan) }}</td><td class="num">{{ fmt2(plan_fact.fact) }}</td>
+      <td class="num">{{ plan_fact.meter.rate if plan_fact.meter.rate is not none else "—" }}</td>
+      {% if show_funding %}<td class="num">{{ fmt2(plan_fact.collected) }}</td><td class="num">{{ fmt2(plan_fact.balance) }}</td>{% endif %}
+    </tr></tfoot>
+  </table>
+  <p class="print-note">
+    {% if plan_fact.meter.rate is not none %}{{ _("Смета освоена на {rate}%.", rate=plan_fact.meter.rate) }}{% endif %}
+    {% if plan_fact.off_total %}{{ _("Вне сметы потрачено {amount} ₽ (расходов: {count}) — траты, которых не было в смете.", amount=fmt2(plan_fact.off_total), count=plan_fact.off_count) }}{% endif %}
+    {% if plan_fact.land.total %}{{ _("{names}: {amount} ₽ — отдельный взнос, в смету не входит.", names=plan_fact.outside_label, amount=fmt2(plan_fact.land.total)) }}{% endif %}
+  </p>
+  {% if "plan_details" in parts and plan_fact.off_groups %}
+  <table class="print-table">
+    <thead><tr><th>{{ _("Вне сметы") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
+    <tbody>
+      {% for g in plan_fact.off_groups %}
+      <tr class="group"><td>{{ g.name }}</td><td class="num">{{ fmt2(g.total) }}</td></tr>
+      {% for e in g.expenses %}<tr class="sub"><td>{{ expense_line(e) }}</td><td class="num">{{ fmt2(e.amount) }}</td></tr>{% endfor %}
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(plan_fact.off_total) }}</td></tr></tfoot>
+  </table>
+  {% endif %}
+  {% endif %}
+
+  {% if "electricity" in parts and electricity %}{% set el = electricity %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Электроэнергия: из чего состоит оплата {supplier}", supplier=el.supplier.name) }}</h2>
+  <p class="print-note">{{ _("Счета поставщика за год — {amount} ₽. Ниже — оценка, из чего складывается эта сумма.", amount=fmt2(el.total)) }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Составляющая") }}</th><th class="num">{{ _("Сумма, ₽") }}</th><th class="num">%</th></tr></thead>
+    <tbody>
+      <tr><td>{{ _("Потребление гаражей по счётчикам и прочее") }}<br><small>{{ _("остальное") }}</small></td><td class="num">{{ fmt2(el.rest) }}</td><td class="num">{{ el.shares.rest }}</td></tr>
+      <tr><td>{{ _("Собственное потребление счётчиков") }}<br><small>{{ _("гаражей со счётчиком: {garages} × {watts} Вт × {hours} ч (с 1 января по {until}) = {kwh} кВт·ч × {tariff} ₽ (текущий тариф поставщика)", garages=el.garages, watts=el.text.watts, hours=el.hours, until=fmt_date(el.until), kwh=el.text.kwh, tariff=el.text.tariff) }}{% if el.outside %}; {{ _("из них за территорией: {count} — им это начисляется, возмещает владелец", count=el.outside) }}{% endif %}</small></td>
+          <td class="num">{{ fmt2(el.meters) }}</td><td class="num">{{ el.shares.meters }}</td></tr>
+      <tr><td>{{ _("Наружное освещение") }}<br><small>{% if el.lighting_set %}{{ _("{set} = {watts} Вт × {hours} тёмных часов (закат—восход на широте {latitude}°, по {until}) = {kwh} кВт·ч × {tariff} ₽", set=el.lighting_set, watts=el.text.lighting_w, hours=el.text.dark_hours, latitude=el.text.latitude, until=fmt_date(el.until), kwh=el.text.lighting_kwh, tariff=el.text.tariff) }}{% else %}{{ _("состав светильников не задан") }}{% endif %}</small></td>
+          <td class="num">{{ fmt2(el.lighting) }}</td><td class="num">{{ el.shares.lighting }}</td></tr>
+      <tr><td>{{ _("Потери в линии") }}<br><small>{{ _("{percent} % сверх объёма, энергосбыт добавляет их в счёт: сумма × {percent} / (100 + {percent})", percent=el.text.percent) }}</small></td>
+          <td class="num">{{ fmt2(el.losses) }}</td><td class="num">{{ el.shares.losses }}</td></tr>
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(el.total) }}</td><td></td></tr></tfoot>
+  </table>
+  <p class="print-note">{{ _("Расчёт на дату просмотра по настройкам электроэнергии (процент потерь, Вт на счётчик, наружное освещение) и текущему тарифу — только для наглядности: это часть тех же счетов, отдельно нигде не учитывается.") }}</p>
+  {% endif %}
+
+  {{ legal.signature_block(chairman, today) }}
+</div>
+{% endblock %}

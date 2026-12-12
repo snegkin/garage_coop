@@ -141,3 +141,40 @@ def test_stats_expandable_accounts_with_debt_and_overpay(db, client):
     # долг идёт первым
     assert stats_html.index("Должник Раз") < stats_html.index("Переплатил Два")
     assert "30,00" in stats_html  # переплата
+
+
+def test_stats_print_version_lists_follow_filters(db, client):
+    membership = FeeType(code="membership", name="Членский взнос", type_code="1")
+    db.add(membership)
+    db.flush()
+    accounts = []
+    for i, name in enumerate(["Печать Должник", "Печать Переплата"]):
+        person = make_person(db, full_name=name)
+        garage = make_garage(db, number=str(601 + i))
+        make_ownership(db, garage, person)
+        acc = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=membership.id,
+                            account_number=f"1600{i}")
+        db.add(acc)
+        db.flush()
+        db.add(Charge(account_id=acc.id, year=2026, amount=Decimal("100.00")))
+        accounts.append(acc)
+    db.add(Payment(account_id=accounts[1].id, date=dt.date(2026, 1, 1), amount=Decimal("130.00")))
+    db.flush()
+    from app.accounting import reallocate_member_charges
+    for acc in accounts:
+        reallocate_member_charges(acc)
+    _board_user(db)
+    login(client, "board1", "pass1234")
+    db.commit()
+
+    page = client.get("/finance/member-accounts/stats").get_data(as_text=True)
+    assert 'id="statsPrintLink"' in page
+
+    html = client.get("/finance/member-accounts/stats/print").get_data(as_text=True)
+    assert "Балансы лицевых счетов" in html and "Собираемость взносов за 2026 год" in html
+    assert "Счета с долгом (1)" in html and "Счета с переплатой (1)" in html
+    assert "Счета с долгом за 2026 год (1)" in html
+
+    html = client.get("/finance/member-accounts/stats/print?debt=0&over=1&unpaid=0").get_data(as_text=True)
+    assert "Счета с долгом (" not in html and "Счета с переплатой (1)" in html
+    assert "Счета с долгом за 2026 год" not in html

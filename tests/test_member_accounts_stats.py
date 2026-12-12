@@ -172,9 +172,35 @@ def test_stats_print_version_lists_follow_filters(db, client):
 
     html = client.get("/finance/member-accounts/stats/print").get_data(as_text=True)
     assert "Балансы лицевых счетов" in html and "Собираемость взносов за 2026 год" in html
-    assert "Счета с долгом (1)" in html and "Счета с переплатой (1)" in html
-    assert "Счета с долгом за 2026 год (1)" in html
+    assert "Счета с долгом (1, владельцев: 1)" in html and "Счета с переплатой (1, владельцев: 1)" in html
+    assert "Счета с долгом за 2026 год (1, владельцев: 1)" in html
 
     html = client.get("/finance/member-accounts/stats/print?debt=0&over=1&unpaid=0").get_data(as_text=True)
-    assert "Счета с долгом (" not in html and "Счета с переплатой (1)" in html
+    assert "Счета с долгом (" not in html and "Счета с переплатой (1, владельцев: 1)" in html
     assert "Счета с долгом за 2026 год" not in html
+
+
+def test_stats_print_groups_accounts_by_owner(db, client):
+    """Печатный список: счета одного владельца — одной группой, владелец
+    указан один раз, под ним итог по всем его счетам."""
+    membership = FeeType(code="membership", name="Членский взнос", type_code="1")
+    land_tax = FeeType(code="land_tax", name="Земельный налог", type_code="2")
+    db.add_all([membership, land_tax])
+    db.flush()
+    person = make_person(db, full_name="Группа Владелец")
+    garage = make_garage(db, number="701")
+    make_ownership(db, garage, person)
+    for ft, number, amount in [(membership, "17001", "300.00"), (land_tax, "27001", "50.00")]:
+        acc = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=ft.id, account_number=number)
+        db.add(acc)
+        db.flush()
+        db.add(Charge(account_id=acc.id, year=2026, amount=Decimal(amount)))
+    _board_user(db)
+    login(client, "board1", "pass1234")
+    db.commit()
+
+    html = client.get("/finance/member-accounts/stats/print?over=0").get_data(as_text=True)
+    debts = html.split("Счета с долгом (2, владельцев: 1)")[1].split("</table>")[0]
+    assert debts.count("Группа Владелец") == 1
+    assert "всего 350,00 ₽" in debts
+    assert debts.index("17001") < debts.index("27001")  # внутри группы — по убыванию суммы

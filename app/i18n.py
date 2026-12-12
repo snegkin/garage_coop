@@ -4653,6 +4653,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Счета с долгом": "Accounts in debt",
         "Счета с долгом за {year} год": "Accounts in debt for {year}",
         "Счета с переплатой": "Overpaid accounts",
+        "владельцев": "owners",
+        "всего {amount} ₽": "total {amount} ₽",
         "{names}: {amount} ₽ — отдельный взнос, в смету не входит.": "{names}: {amount} ₽ — a separate fee, not part of the budget.",
         "Без зачётов между счетами и списаний пени.": "Excludes offsets between accounts and penalty write-offs.",
         "Вне сметы потрачено {amount} ₽ (расходов: {count}) — траты, которых не было в смете.": "Spent outside the budget: {amount} ₽ (expenses: {count}) — spending that was not in the budget.",

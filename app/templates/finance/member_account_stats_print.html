@@ -12,6 +12,12 @@
   <label class="form-check-label" for="pf-{{ key }}">{{ label }}</label>
 </div>
 {% endmacro %}
+{# Номер и владелец — один раз на группу его счетов; под ФИО итог по
+   владельцу, если счетов несколько. #}
+{% macro owner_cells(rows, number, g) %}
+<td class="num" rowspan="{{ rows }}">{{ number }}</td>
+<td rowspan="{{ rows }}">{{ g.person }}{% if rows > 1 %}<div class="owner-total">{{ _("всего {amount} ₽", amount=fmt2(g.total)) }}</div>{% endif %}</td>
+{% endmacro %}
 <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3 no-print">
   <h3 class="mb-0">{{ _("Статистика взносов") }} — {{ _("печать") }}</h3>
   <div class="d-flex gap-2 align-items-center flex-wrap">
@@ -40,6 +46,10 @@
   .legal-print h3.print-subsection { font-size: 12px; font-weight: bold; margin: 4mm 0 2mm; }
   .legal-print .print-note { font-size: 11px; margin: 0 0 3mm; text-align: justify; }
   .legal-print .print-table td.nowrap { white-space: nowrap; }
+  .legal-print .print-table tbody.owner { page-break-inside: avoid; break-inside: avoid; }
+  .legal-print .print-table tbody.owner + tbody.owner tr:first-child td { border-top-width: 2px; }
+  .legal-print .print-table td[rowspan] { vertical-align: top; }
+  .legal-print .owner-total { font-size: 10px; font-weight: bold; margin-top: 1mm; }
   .legal-print .print-table tr { page-break-inside: avoid; }
   /* Chrome повторяет tfoot внизу каждой страницы — «Итого» выглядело бы
      итогом по странице; печатаем его один раз, в конце таблицы. */
@@ -76,20 +86,22 @@
   </table>
   <p class="print-note">{{ _("Итого: {debt_count} счетов с долгом на {debt} ₽ и {over_count} с переплатой на {over} ₽. Итоговый баланс {balance} ₽ — долги за вычетом переплат.", debt_count=stats.total_debt_accounts, debt=fmt2(-stats.total_debt), over_count=stats.total_overpay_accounts, over=fmt2(stats.total_overpay), balance=fmt2(stats.total_balance)) }}</p>
 
-  {% for title, accounts, sign in [(_("Счета с долгом"), debt_accounts, -1), (_("Счета с переплатой"), over_accounts, 1)] %}
-  {% if accounts %}
-  <h3 class="print-subsection">{{ title }} ({{ accounts|length }})</h3>
+  {% for title, groups in [(_("Счета с долгом"), debt_accounts), (_("Счета с переплатой"), over_accounts)] %}
+  {% if groups %}
+  <h3 class="print-subsection">{{ title }} ({{ groups|map(attribute="accounts")|map("length")|sum }}, {{ _("владельцев") }}: {{ groups|length }})</h3>
   <table class="print-table">
-    <thead><tr><th>№</th><th>{{ _("Гараж") }}</th><th>{{ _("Владелец счёта") }}</th><th>{{ _("Л/С") }}</th><th>{{ _("Вид взноса") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
-    <tbody>
-      {% for a in accounts %}
+    <thead><tr><th>№</th><th>{{ _("Владелец счёта") }}</th><th>{{ _("Гараж") }}</th><th>{{ _("Л/С") }}</th><th>{{ _("Вид взноса") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
+    {% for g in groups %}{% set owner_no = loop.index %}
+    <tbody class="owner">
+      {% for a in g.accounts %}
       <tr>
-        <td class="num">{{ loop.index }}</td><td class="nowrap">{{ a.garage or "—" }}</td><td>{{ a.person }}</td>
-        <td class="nowrap">{{ a.number }}</td><td>{{ a.fee_type }}</td><td class="num">{{ fmt2(a.balance * sign) }}</td>
+        {% if loop.first %}{{ owner_cells(loop.length, owner_no, g) }}{% endif %}
+        <td class="nowrap">{{ a.garage or "—" }}</td><td class="nowrap">{{ a.number }}</td><td>{{ a.fee_type }}</td><td class="num">{{ fmt2(a.amount) }}</td>
       </tr>
       {% endfor %}
     </tbody>
-    <tfoot><tr><td colspan="5">{{ _("Итого") }}</td><td class="num">{{ fmt2(accounts|sum(attribute="balance") * sign) }}</td></tr></tfoot>
+    {% endfor %}
+    <tfoot><tr><td colspan="5">{{ _("Итого") }}</td><td class="num">{{ fmt2(groups|sum(attribute="total")) }}</td></tr></tfoot>
   </table>
   {% endif %}
   {% endfor %}
@@ -117,20 +129,23 @@
   </p>
 
   {% if year_debtors %}
-  <h3 class="print-subsection">{{ _("Счета с долгом за {year} год", year=year) }} ({{ year_debtors|length }})</h3>
+  <h3 class="print-subsection">{{ _("Счета с долгом за {year} год", year=year) }} ({{ year_debtors|map(attribute="accounts")|map("length")|sum }}, {{ _("владельцев") }}: {{ year_debtors|length }})</h3>
   <table class="print-table">
-    <thead><tr><th>№</th><th>{{ _("Гараж") }}</th><th>{{ _("Владелец счёта") }}</th><th>{{ _("Л/С") }}</th><th>{{ _("Вид взноса") }}</th>
+    <thead><tr><th>№</th><th>{{ _("Владелец счёта") }}</th><th>{{ _("Гараж") }}</th><th>{{ _("Л/С") }}</th><th>{{ _("Вид взноса") }}</th>
       <th class="num">{{ _("Начислено, ₽") }}</th><th class="num">{{ _("Собрано, ₽") }}</th><th class="num">{{ _("Долг, ₽") }}</th></tr></thead>
-    <tbody>
-      {% for a in year_debtors %}
+    {% for g in year_debtors %}{% set owner_no = loop.index %}
+    <tbody class="owner">
+      {% for a in g.accounts %}
       <tr>
-        <td class="num">{{ loop.index }}</td><td class="nowrap">{{ a.garage or "—" }}</td><td>{{ a.person }}</td><td class="nowrap">{{ a.number }}</td>
+        {% if loop.first %}{{ owner_cells(loop.length, owner_no, g) }}{% endif %}
+        <td class="nowrap">{{ a.garage or "—" }}</td><td class="nowrap">{{ a.number }}</td>
         <td>{{ a.fee_type }}{% if a.status == "partial" %} ({{ _("частично") }}){% endif %}</td>
         <td class="num">{{ fmt2(a.charged) }}</td><td class="num">{{ fmt2(a.collected) }}</td><td class="num">{{ fmt2(a.debt) }}</td>
       </tr>
       {% endfor %}
     </tbody>
-    <tfoot><tr><td colspan="7">{{ _("Итого") }}</td><td class="num">{{ fmt2(year_debtors|sum(attribute="debt")) }}</td></tr></tfoot>
+    {% endfor %}
+    <tfoot><tr><td colspan="7">{{ _("Итого") }}</td><td class="num">{{ fmt2(year_debtors|sum(attribute="total")) }}</td></tr></tfoot>
   </table>
   {% endif %}
   {% endif %}

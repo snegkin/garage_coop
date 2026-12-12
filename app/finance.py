@@ -103,6 +103,7 @@ def _account_label(account: MemberAccount) -> dict:
         "number": account.account_number,
         "garage": account.garage.number if account.garage else None,
         "person": account.person.full_name,
+        "person_id": account.person_id,
     }
 
 
@@ -354,6 +355,20 @@ def member_account_stats():
     )
 
 
+def _group_by_owner(accounts: list[dict], amount_key: str) -> list[dict]:
+    """Счета печатного списка — группами по владельцу: группы по убыванию
+    суммы, внутри — счета по убыванию суммы (amount_key — уже со знаком,
+    положительная величина долга/переплаты)."""
+    groups: dict[int, dict] = {}
+    for account in accounts:
+        group = groups.setdefault(account["person_id"], {"person": account["person"], "accounts": [], "total": 0})
+        group["accounts"].append(account)
+        group["total"] += account[amount_key]
+    for group in groups.values():
+        group["accounts"].sort(key=lambda a: -a[amount_key])
+    return sorted(groups.values(), key=lambda g: (-g["total"], g["person"]))
+
+
 @bp.route("/member-accounts/stats/print")
 @roles_required(RoleEnum.BOARD)
 def member_account_stats_print():
@@ -387,19 +402,18 @@ def member_account_stats_print():
             (p["rate"] for p in reversed(progress["points"]) if p["date"] <= progress["due_date_iso"]), 0.0)
 
     shown = {key: request.args.get(key, "1") == "1" for key in ("debt", "over", "unpaid", "partial")}
-    debt_accounts = [
-        dict(a, fee_type=s["name"]) for s in stats["by_type"] for a in s["accounts"] if a["balance"] < 0
-    ]
-    over_accounts = [
-        dict(a, fee_type=s["name"]) for s in stats["by_type"] for a in s["accounts"] if a["balance"] > 0
-    ]
-    debt_accounts.sort(key=lambda a: a["balance"])
-    over_accounts.sort(key=lambda a: -a["balance"])
-    year_debtors = sorted(
-        (dict(a, fee_type=r["name"]) for r in (progress["by_type"] if progress else [])
-         for a in r["accounts"] if shown[a["status"]]),
-        key=lambda a: -a["debt"],
-    )
+    debt_accounts = _group_by_owner([
+        dict(a, fee_type=s["name"], amount=-a["balance"])
+        for s in stats["by_type"] for a in s["accounts"] if a["balance"] < 0
+    ], "amount")
+    over_accounts = _group_by_owner([
+        dict(a, fee_type=s["name"], amount=a["balance"])
+        for s in stats["by_type"] for a in s["accounts"] if a["balance"] > 0
+    ], "amount")
+    year_debtors = _group_by_owner([
+        dict(a, fee_type=r["name"]) for r in (progress["by_type"] if progress else [])
+        for a in r["accounts"] if shown[a["status"]]
+    ], "debt")
     return render_template(
         "finance/member_account_stats_print.html",
         stats=stats, coop=coop, today=dt.date.today(),

@@ -10,8 +10,33 @@
 {% set balance = inc.total.received - d.spending.total %}
 <a href="{{ url_for('annual_reports.list_reports') }}" class="d-inline-block mb-3" data-back-link data-back-label="&larr; {{ _('Назад') }}">&larr; {{ _("Ко всем отчётам") }}</a>
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h3 class="mb-0">{{ _("Годовой отчёт за {year} год", year=report.year) }}</h3>
-  <div class="d-flex gap-2">
+  <h3 class="mb-0">{{ _("Годовой отчёт за {year} год", year=report.year) }} <span class="fs-6 align-middle">{% include "annual_reports/_status_badge.html" %}</span></h3>
+  <div class="d-flex gap-2 align-items-center">
+    {% if is_chairman() %}
+    {# Смена статуса: черновик → правлению → утверждён собранием (и на шаг назад). #}
+    {% macro status_button(to, label, cls, confirm_text=none) %}
+    <form method="post" action="{{ url_for('annual_reports.set_status', report_id=report.id) }}" data-ajax class="d-inline"
+          {% if confirm_text %}onsubmit="return confirm({{ confirm_text|tojson }})"{% endif %}>
+      <input type="hidden" name="status" value="{{ to }}">
+      <button class="btn btn-sm {{ cls }}">{{ label }}</button>
+    </form>
+    {% endmacro %}
+    {% if report.status == "draft" %}
+    {{ status_button("board", _("Передать правлению"), "btn-outline-primary",
+                     _("Отчёт станет виден всем членам кооператива. Передать правлению?")) }}
+    {% elif report.status == "board" %}
+    {{ status_button("draft", _("В черновик"), "btn-outline-secondary") }}
+    {% if report.meeting %}
+    {{ status_button("approved", _("Утвердить"), "btn-success",
+                     _("Смета и взносы на следующий год будут зафиксированы как утверждённые собранием {date}. Продолжить?", date=fmt_date(report.meeting.date))) }}
+    {% else %}
+    <span class="small text-muted" title="{{ _('Для утверждения укажите собрание в правке отчёта') }}">{{ _("утвердить — после указания собрания") }}</span>
+    {% endif %}
+    {% else %}
+    {{ status_button("board", _("Снять утверждение"), "btn-outline-secondary",
+                     _("Смета и взносы перестанут быть зафиксированными. Снять утверждение?")) }}
+    {% endif %}
+    {% endif %}
     <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('annual_reports.print_report', report_id=report.id) }}"
        title="{{ _('Печатная версия отчёта для правления и общего собрания') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
     {% if is_chairman() %}
@@ -22,7 +47,7 @@
 
 <div class="card bg-body mb-3">
   <div class="card-body">
-    <p><strong>{{ _("Собрание") }}:</strong> <a href="{{ url_for('meetings.list_meetings') }}">{{ fmt_date(report.meeting.date) }}</a></p>
+    <p><strong>{{ _("Собрание") }}:</strong> {% if report.meeting %}<a href="{{ url_for('meetings.list_meetings') }}">{{ fmt_date(report.meeting.date) }}</a>{% else %}{{ _("не указано") }}{% endif %}</p>
     <p>
       <strong>{{ _("Отчёт о расходах") }}:</strong>
       {% if report.spending_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.spending_report_document_id) }}">{{ report.spending_report_document.file_name or _("скачать") }}</a>{% else %}—{% endif %}
@@ -119,10 +144,11 @@
         </tr></tfoot>
       </table>
     </div>
-    {% if report.budget_total is not none %}
-    <p class="small mt-2 mb-0">{{ _("Сумма сметы в отчёте: {amount} ₽", amount=fmt2(report.budget_total)) }}
-      {% if report.budget_approved %}<span class="badge bg-success">{{ _("утверждена") }}</span>{% else %}<span class="badge bg-warning text-dark">{{ _("не утверждена") }}</span>{% endif %}
-      {% if report.budget_total != nb.total %}<span class="text-warning-emphasis">· {{ _("проект сметы с тех пор менялся") }}</span>{% endif %}</p>
+    {% if d.frozen %}
+    <p class="small mt-2 mb-0"><i class="bi bi-lock me-1" aria-hidden="true"></i>{{ _("Смета в том виде, как утверждена собранием {date}.", date=fmt_date(report.approved_on)) }}
+      {% if d.live_next_total != nb.total %}<span class="text-warning-emphasis">{{ _("В «Планировании сметы» её с тех пор меняли: сейчас {amount} ₽.", amount=fmt2(d.live_next_total)) }}</span>{% endif %}</p>
+    {% elif report.budget_total is not none and report.budget_total != nb.total %}
+    <p class="small mt-2 mb-0 text-warning-emphasis">{{ _("Сумма сметы в отчёте: {amount} ₽", amount=fmt2(report.budget_total)) }} · {{ _("проект сметы с тех пор менялся") }}</p>
     {% endif %}
     {% else %}
     <p class="text-muted mb-0">{{ _("Смета на {year} год ещё не составлена.", year=d.next_year) }}</p>

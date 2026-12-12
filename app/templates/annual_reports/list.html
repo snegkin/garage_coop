@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Годовые отчёты") }}{% endblock %}
 {% block content %}
-<h3 class="mb-3">{{ _("Годовые отчёты") }}</h3>
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="mb-0">{{ _("Годовые отчёты") }}</h3>
+  {% if is_chairman() %}<a class="btn btn-primary btn-sm" href="{{ url_for('annual_reports.create') }}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{{ _("Составить отчёт") }}</a>{% endif %}
+</div>
 
 {% if reports %}
 <table class="table bg-body">
@@ -10,6 +13,7 @@
       <th>{{ _("Год") }}</th>
       <th>{{ _("Собрание") }}</th>
       <th>{{ _("Смета") }}</th>
+      <th>{{ _("Статус") }}</th>
       <th></th>
     </tr>
   </thead>
@@ -17,19 +21,15 @@
     {% for report in reports %}
     <tr>
       <td>{{ report.year }}</td>
-      <td><a href="{{ url_for('meetings.list_meetings') }}">{{ fmt_date(report.meeting.date) }}</a></td>
-      <td>
-        {% if report.budget_total is not none %}
-        {{ fmt2(report.budget_total) }} ₽
-        {% if report.budget_approved %}<span class="badge bg-success">{{ _("утверждена") }}</span>{% else %}<span class="badge bg-warning text-dark">{{ _("не утверждена") }}</span>{% endif %}
-        {% else %}—{% endif %}
-      </td>
+      <td>{% if report.meeting %}<a href="{{ url_for('meetings.list_meetings') }}">{{ fmt_date(report.meeting.date) }}</a>{% else %}—{% endif %}</td>
+      <td>{% if report.budget_total is not none %}{{ fmt2(report.budget_total) }} ₽{% else %}—{% endif %}</td>
+      <td>{% include "annual_reports/_status_badge.html" %}</td>
       <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('annual_reports.view', report_id=report.id) }}">{{ _("Открыть") }}</a></td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p class="text-muted">{{ _("Годовых отчётов пока нет. Составить отчёт можно со страницы собрания, отмеченного как годовое отчётное.") }}</p>
+<p class="text-muted">{{ _("Годовых отчётов пока нет. Черновик можно начать кнопкой «Составить отчёт», собрание указать позже.") }}</p>
 {% endif %}
 {% endblock %}

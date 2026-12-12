@@ -1025,14 +1025,25 @@ class GeneralMeeting(Base):
 
 class AnnualReport(Base):
     """Годовой отчёт председателя: отчёт по расходам, смета и взносы на
-    следующий год — составляется на конкретном годовом отчётном собрании
-    (GeneralMeeting.is_annual_report_meeting), meeting_id уникален: одно
-    такое собрание — один отчёт (см. app/annual_reports.py: create())."""
+    следующий год. Готовится черновиком (собрание можно не указывать),
+    передаётся правлению, утверждается на годовом отчётном собрании
+    (GeneralMeeting.is_annual_report_meeting); meeting_id уникален: одно
+    такое собрание — один отчёт. При утверждении смета N+1 и расчёт
+    взносов замораживаются в snapshot (см. app/annual_reports.py)."""
     __tablename__ = "annual_report"
+
+    STATUS_DRAFT = "draft"        # видит только правление
+    STATUS_BOARD = "board"        # передан правлению, виден всем членам
+    STATUS_APPROVED = "approved"  # утверждён собранием, смета и ставки заморожены
 
     id: Mapped[int] = mapped_column(primary_key=True)
     year: Mapped[int] = mapped_column(Integer, index=True)
-    meeting_id: Mapped[int] = mapped_column(ForeignKey("general_meeting.id"), unique=True, index=True)
+    meeting_id: Mapped[int | None] = mapped_column(ForeignKey("general_meeting.id"), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="draft", server_default="draft")
+    approved_on: Mapped[dt.date | None] = mapped_column(Date)
+    # Смета N+1 и расчёт взносов на момент утверждения (JSON): дальнейшие
+    # правки «Планирования сметы» утверждённый отчёт не меняют.
+    snapshot: Mapped[str | None] = mapped_column(Text)
     spending_report_document_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), index=True)
     accounting_report_document_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), index=True)
     budget_approved: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -1043,7 +1054,7 @@ class AnnualReport(Base):
     summary_text: Mapped[str | None] = mapped_column(Text)
     development_text: Mapped[str | None] = mapped_column(Text)
 
-    meeting: Mapped["GeneralMeeting"] = relationship(back_populates="annual_report")
+    meeting: Mapped["GeneralMeeting | None"] = relationship(back_populates="annual_report")
     spending_report_document: Mapped["Document | None"] = relationship(foreign_keys=[spending_report_document_id])
     accounting_report_document: Mapped["Document | None"] = relationship(foreign_keys=[accounting_report_document_id])
     fee_rates: Mapped[list["FeeRate"]] = relationship(back_populates="annual_report", cascade="all, delete-orphan", order_by="FeeRate.id")

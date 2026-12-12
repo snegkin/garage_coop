@@ -40,8 +40,12 @@
 <div class="legal-print">
   {% include "legal_docs/_letterhead.html" %}
   <p class="print-title mt-4">{{ _("Отчёт председателя за {year} год", year=year) }}</p>
-  <p class="print-subtitle">{{ _("и проект сметы на {year} год", year=next_year) }}</p>
-  <p class="print-meta">{{ _("к общему собранию {date}", date=fmt_date(report.meeting.date)) }} · {{ _("по состоянию на") }} {{ fmt_date(today) }}</p>
+  <p class="print-subtitle">{{ _("и смета на {year} год", year=next_year) if frozen else _("и проект сметы на {year} год", year=next_year) }}</p>
+  <p class="print-meta">
+    {%- if report.status == "draft" %}{{ _("черновик") }} · {% endif -%}
+    {%- if frozen %}{{ _("утверждён общим собранием {date}", date=fmt_date(report.approved_on)) }} · {{ _("по состоянию на") }} {{ fmt_date(today) }}
+    {%- else %}{% if report.meeting %}{{ _("к общему собранию {date}", date=fmt_date(report.meeting.date)) }} · {% endif %}{{ _("по состоянию на") }} {{ fmt_date(today) }}{% endif -%}
+  </p>
 
   {% if "summary" in parts and report.summary_text %}
   {% set n.i = n.i + 1 %}
@@ -82,7 +86,7 @@
   {% if "next_budget" in parts %}
   {% set nb = next_budget %}
   {% set n.i = n.i + 1 %}
-  <h2 class="print-section">{{ n.i }}. {{ _("Проект сметы на {year} год", year=next_year) }}</h2>
+  <h2 class="print-section">{{ n.i }}. {{ _("Смета на {year} год", year=next_year) if frozen else _("Проект сметы на {year} год", year=next_year) }}</h2>
   {% if nb.sections %}
   <p class="print-note">{{ _("Разделы предлагаемой сметы; рядом — план и фактические расходы по тому же разделу в {year} году, чтобы было видно, откуда взяты суммы.", year=year) }}</p>
   <table class="print-table">

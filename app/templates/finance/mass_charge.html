@@ -53,12 +53,14 @@
            (членский/целевой) и заполняет поле суммы выбранного способа. #}
         <div class="col-12 d-none" id="budgetHint">
           <div class="border rounded p-2 bg-body-tertiary">
-            <div class="small mb-1">{{ _("Сумма из сметы на этот год:") }}</div>
+            <div class="small mb-1" id="budgetHintTitle">{{ _("Сумма из сметы на этот год:") }}</div>
             <div class="d-flex flex-wrap gap-2">
               <button type="button" class="btn btn-sm btn-outline-primary js-budget-fill" data-kind="membership" data-fee="membership"></button>
               <button type="button" class="btn btn-sm btn-outline-primary js-budget-fill" data-kind="target" data-fee="target"></button>
               <button type="button" class="btn btn-sm btn-outline-secondary js-budget-fill" data-kind="total" data-fee=""></button>
             </div>
+            <div class="small mt-2 mb-1 d-none" id="approvedHintTitle">{{ _("Утверждено собранием на этот год:") }}</div>
+            <div class="d-flex flex-wrap gap-2" id="approvedHint"></div>
             <div class="form-text" id="budgetHintNote">{{ _("Подставится в поле суммы выбранного способа расчёта (по коэффициенту — разделится на сумму коэффициентов выбранных гаражей). Остаток прошлого года и комиссию банка учтите сами, поправив сумму.") }}</div>
           </div>
         </div>
@@ -408,6 +410,73 @@ function updatePreview() {
 
   yearInput.addEventListener("input", refresh);
   refresh();
+
+  // Утверждённые собранием ставки (годовой отчёт): фиксированная сумма —
+  // сумма на гараж по коэффициенту; ставка за м² — общая сумма по площади
+  // выбранных гаражей.
+  var approved = {{ (approved_fees or {})|tojson }};
+  var approvedBox = document.getElementById("approvedHint");
+  var approvedTitle = document.getElementById("approvedHintTitle");
+  var feeNames = {};
+  Array.from(feeSelect.options).forEach(function (o) { feeNames[o.dataset.code] = o.textContent; });
+  var labelFixed = {{ _("{name}: {amount} ₽ с гаража")|tojson }};
+  var labelSqm = {{ _("{name}: {amount} ₽ за м²")|tojson }};
+
+  function pickedGarages(feeId) {
+    var picked = garageData.filter(function (g) {
+      var cb = document.getElementById("garageCheck" + g.id);
+      return cb && cb.checked;
+    });
+    if (!picked.length) picked = garageData;
+    return picked.filter(function (g) { return g.excluded.indexOf(feeId) === -1; });
+  }
+
+  function refreshApproved() {
+    var row = approved[yearInput.value] || {};
+    approvedBox.innerHTML = "";
+    Object.keys(row).forEach(function (code) {
+      if (!feeNames[code]) return;
+      var rate = row[code];
+      [["fixed", labelFixed], ["per_sqm", labelSqm]].forEach(function (pair) {
+        if (rate[pair[0]] == null) return;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-outline-success";
+        btn.textContent = pair[1].replace("{name}", feeNames[code]).replace("{amount}", money.format(rate[pair[0]]));
+        btn.addEventListener("click", function () { fillApproved(code, pair[0], rate[pair[0]]); });
+        approvedBox.appendChild(btn);
+      });
+    });
+    var any = approvedBox.children.length > 0;
+    // Сметы на год нет, а утверждённые ставки есть — показываем только их.
+    var hasBudget = !!hints[yearInput.value];
+    box.querySelectorAll(".js-budget-fill").forEach(function (b) { b.classList.toggle("d-none", !hasBudget); });
+    document.getElementById("budgetHintTitle").classList.toggle("d-none", !hasBudget);
+    approvedTitle.classList.toggle("d-none", !any);
+    if (any) box.classList.remove("d-none");
+  }
+
+  function fillApproved(code, kind, amount) {
+    var option = Array.from(feeSelect.options).find(function (o) { return o.dataset.code === code; });
+    if (option) { feeSelect.value = option.value; feeSelect.dispatchEvent(new Event("change")); }
+    var feeId = parseInt(feeSelect.value, 10);
+    var strategy = document.getElementById(kind === "fixed" ? "strategyCoefficient" : "strategyArea");
+    strategy.checked = true;
+    strategy.dispatchEvent(new Event("change", { bubbles: true }));
+    if (kind === "fixed") {
+      var baseField = document.querySelector("input[name='base_amount']");
+      baseField.value = amount.toFixed(2);
+      baseField.dispatchEvent(new Event("input"));
+    } else {
+      var area = pickedGarages(feeId).reduce(function (sum, g) { return sum + g.area; }, 0);
+      var totalField = document.querySelector("input[name='total_amount']");
+      totalField.value = (amount * area).toFixed(2);
+      totalField.dispatchEvent(new Event("input"));
+    }
+  }
+
+  yearInput.addEventListener("input", refreshApproved);
+  refreshApproved();
 })();
 </script>
 

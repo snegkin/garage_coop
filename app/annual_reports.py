@@ -21,6 +21,7 @@ N, расчёт взносов на N+1 — из сметы. Печатная в
 цифр отчёта (draft_texts) — её правят, а не пишут с нуля.
 """
 import datetime as dt
+import json
 from decimal import Decimal
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app
@@ -30,6 +31,7 @@ from . import database
 from . import audit
 from .i18n import fmt2, translate as _, parse_optional_decimal
 from .auth import login_required, roles_required
+from .permissions import is_board
 from .models import AnnualReport, FeeRate, FeeType, GeneralMeeting, Document, DocumentType, RoleEnum
 from .uploads import save_upload
 
@@ -140,7 +142,7 @@ def report_data(report: AnnualReport) -> dict:
                      "min": min(land_amounts.values()).quantize(Decimal("0.01")) if land_amounts else None,
                      "max": max(land_amounts.values()).quantize(Decimal("0.01")) if land_amounts else None},
     }
-    return {
+    data = {
         "year": year, "next_year": next_year, "coop": coop,
         "income": _income(year), "spending": _spending(year), "budget": budget, "plan_fact": plan_fact,
         "electricity": _electricity_breakdown(year),
@@ -150,7 +152,45 @@ def report_data(report: AnnualReport) -> dict:
                         "membership": membership, "target": target, "land": land},
         "fees": fees,
         "approved": {rate.fee_type.code: rate for rate in report.fee_rates},
+        "frozen": False, "live_next_total": None,
     }
+    if report.status == AnnualReport.STATUS_APPROVED and report.snapshot:
+        # Утверждённый отчёт: смета и взносы — как на собрании; живая сумма
+        # сметы — только чтобы заметить, что её с тех пор правили.
+        frozen = thaw_snapshot(report.snapshot)
+        data.update(next_budget=frozen["next_budget"], fees=frozen["fees"], frozen=True,
+                    live_next_total=data["next_budget"]["total"])
+    return data
+
+
+_SNAPSHOT_NUMBERS = {"amount", "prev_plan", "prev_fact", "total", "membership", "target", "land",
+                     "budget", "per_garage", "computed", "min", "max", "quantity", "price"}
+
+
+def freeze_snapshot(data: dict) -> str:
+    """Смета N+1 и расчёт взносов из report_data — в JSON для
+    AnnualReport.snapshot (позиции — словарями, суммы — строками)."""
+    nb = data["next_budget"]
+    sections = [{
+        **{k: sec[k] for k in ("name", "is_target", "is_land_tax", "amount", "note", "prev_plan", "prev_fact")},
+        "items": [{"name": i.name, "quantity": i.quantity, "price": i.price, "amount": i.amount}
+                  for i in sec["items"]],
+    } for sec in nb["sections"]]
+    payload = {"next_budget": {**{k: nb[k] for k in ("total", "membership", "target", "land")}, "sections": sections},
+               "fees": data["fees"]}
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
+def thaw_snapshot(raw: str) -> dict:
+    def restore(value, key=None):
+        if isinstance(value, dict):
+            return {k: restore(v, k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [restore(v) for v in value]
+        if key in _SNAPSHOT_NUMBERS and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            return Decimal(str(value))
+        return value
+    return restore(json.loads(raw))
 
 
 def draft_texts(data: dict) -> dict[str, str]:
@@ -208,19 +248,55 @@ def proposed_fee_amounts(data: dict) -> dict[str, Decimal]:
     return {code: f["per_garage"] for code, f in data["fees"].items() if f.get("per_garage")}
 
 
+
+
+# --- Доступ и статусы ---------------------------------------------------------
+
+def _visible(report: AnnualReport) -> bool:
+    """Черновик видит только правление; переданный правлению и утверждённый
+    отчёт — все члены (прозрачность)."""
+    return report.status != AnnualReport.STATUS_DRAFT or is_board()
+
+
+def _get_visible(report_id: int) -> AnnualReport:
+    report = database.db_session.get(AnnualReport, report_id)
+    if report is None or not _visible(report):
+        abort(404)
+    return report
+
+
+def _free_meetings(report: AnnualReport | None = None) -> list[GeneralMeeting]:
+    """Годовые отчётные собрания, к которым можно привязать отчёт: без
+    своего отчёта или уже привязанное к этому."""
+    meetings = (database.db_session.query(GeneralMeeting)
+                .filter(GeneralMeeting.is_annual_report_meeting.is_(True))
+                .order_by(GeneralMeeting.date.desc()).all())
+    return [m for m in meetings if m.annual_report is None or (report is not None and m.annual_report is report)]
+
+
+def _default_year(today: dt.date | None = None) -> int:
+    """Отчёт готовят в конце года или к весеннему собранию: до июля —
+    за прошлый год, с июля — за текущий."""
+    today = today or dt.date.today()
+    return today.year if today.month >= 7 else today.year - 1
+
+
+# --- Просмотр -----------------------------------------------------------------
+
 @bp.route("/")
 @login_required
 def list_reports():
-    reports = database.db_session.query(AnnualReport).order_by(AnnualReport.year.desc()).all()
+    query = database.db_session.query(AnnualReport)
+    if not is_board():
+        query = query.filter(AnnualReport.status != AnnualReport.STATUS_DRAFT)
+    reports = query.order_by(AnnualReport.year.desc()).all()
     return render_template("annual_reports/list.html", reports=reports)
 
 
 @bp.route("/<int:report_id>")
 @login_required
 def view(report_id):
-    report = database.db_session.get(AnnualReport, report_id)
-    if report is None:
-        abort(404)
+    report = _get_visible(report_id)
     return render_template("annual_reports/view.html", report=report, data=report_data(report))
 
 
@@ -239,9 +315,7 @@ def print_report(report_id):
     Отчёт виден всем членам, поэтому построчных расшифровок трат здесь
     нет — они в печатной версии «Финансов за год» у председателя."""
     from .models import Person
-    report = database.db_session.get(AnnualReport, report_id)
-    if report is None:
-        abort(404)
+    report = _get_visible(report_id)
     if any(part in request.args for part in PRINT_PARTS):
         parts = {part for part in PRINT_PARTS if request.args.get(part) == "1"}
     else:
@@ -255,55 +329,77 @@ def print_report(report_id):
     )
 
 
+# --- Создание и правка --------------------------------------------------------
+
+def _apply_form(report: AnnualReport, f) -> None:
+    """Поля формы отчёта. У утверждённого отчёта смета и ставки заморожены:
+    сумма сметы и ставки взносов из формы не меняются."""
+    report.comment = f.get("comment") or None
+    report.summary_text = (f.get("summary_text") or "").strip() or None
+    report.development_text = (f.get("development_text") or "").strip() or None
+    meeting_id = f.get("meeting_id", type=int)
+    report.meeting = next((m for m in _free_meetings(report) if m.id == meeting_id), None)
+    if report.status != AnnualReport.STATUS_APPROVED:
+        report.budget_total = parse_optional_decimal(f.get("budget_total"))
+        _apply_fee_rates(report, f)
+    for field, doc_title in (("spending_report_file", _("Отчёт о расходах за {year} год", year=report.year)),
+                             ("accounting_report_file", _("Финансовая отчётность за {year} год", year=report.year))):
+        doc_id = _save_report_document(request.files.get(field), DocumentType.REPORT, doc_title)
+        if doc_id is not None:
+            setattr(report, field.replace("_file", "_document_id"), doc_id)
+
+
+def _render_form(report: AnnualReport | None, meeting: GeneralMeeting | None, year: int):
+    # Отчёта ещё нет — цифры для подсказок по выбранному году (объект не в
+    # сессии: ничего не сохраняется).
+    data = report_data(report if report is not None else AnnualReport(year=year))
+    return render_template(
+        "annual_reports/form.html", report=report, meeting=meeting, year=year,
+        meetings=_free_meetings(report), fee_types=_rated_fee_types(),
+        rates_by_fee_type={rate.fee_type_id: rate for rate in report.fee_rates} if report else {},
+        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
+        drafts=draft_texts(data), frozen=bool(report and report.status == AnnualReport.STATUS_APPROVED),
+    )
+
+
+@bp.route("/new", methods=["GET", "POST"])
 @bp.route("/new/<int:meeting_id>", methods=["GET", "POST"])
 @roles_required(RoleEnum.CHAIRMAN)
-def create(meeting_id):
-    meeting = database.db_session.get(GeneralMeeting, meeting_id)
-    if meeting is None or not meeting.is_annual_report_meeting:
-        abort(404)
-    if meeting.annual_report is not None:
-        return redirect(url_for("annual_reports.edit", report_id=meeting.annual_report.id))
+def create(meeting_id=None):
+    """Новый отчёт — черновиком. Собрание можно указать сразу (со страницы
+    собраний) или позже, в правке. Отчёт за год один: если он уже есть,
+    открывается его правка (и привязывается собрание, если не было)."""
+    meeting = None
+    if meeting_id is not None:
+        meeting = database.db_session.get(GeneralMeeting, meeting_id)
+        if meeting is None or not meeting.is_annual_report_meeting:
+            abort(404)
+        if meeting.annual_report is not None:
+            return redirect(url_for("annual_reports.edit", report_id=meeting.annual_report.id))
+    year = request.values.get("year", type=int) or (meeting.date.year if meeting else _default_year())
+
+    existing = database.db_session.query(AnnualReport).filter_by(year=year).first()
+    if request.method == "POST" and existing is not None:
+        if meeting is not None and existing.meeting is None:
+            existing.meeting = meeting
+            database.db_session.commit()
+        flash(_("Отчёт за {year} год уже есть — открыт он.", year=year), "info")
+        return redirect(url_for("annual_reports.edit", report_id=existing.id))
 
     if request.method == "POST":
-        f = request.form
-        year = int(f.get("year") or meeting.date.year)
-        report = AnnualReport(
-            year=year,
-            meeting_id=meeting.id,
-            budget_total=parse_optional_decimal(f.get("budget_total")),
-            budget_approved=bool(f.get("budget_approved")),
-            comment=f.get("comment") or None,
-            summary_text=(f.get("summary_text") or "").strip() or None,
-            development_text=(f.get("development_text") or "").strip() or None,
-        )
-        report.spending_report_document_id = _save_report_document(
-            request.files.get("spending_report_file"), DocumentType.REPORT,
-            _("Отчёт о расходах за {year} год", year=year),
-        )
-        report.accounting_report_document_id = _save_report_document(
-            request.files.get("accounting_report_file"), DocumentType.REPORT,
-            _("Финансовая отчётность за {year} год", year=year),
-        )
+        report = AnnualReport(year=year, status=AnnualReport.STATUS_DRAFT)
         database.db_session.add(report)
+        _apply_form(report, request.form)
+        if meeting is not None and report.meeting is None:
+            report.meeting = meeting
         database.db_session.flush()
-        _apply_fee_rates(report, f)
-        audit.record(
-            "annual_report.create", entity_type="annual_report", entity_id=report.id,
-            summary=f"Составлен годовой отчёт за {year} год",
-        )
+        audit.record("annual_report.create", entity_type="annual_report", entity_id=report.id,
+                     summary=f"Начат годовой отчёт за {year} год")
         database.db_session.commit()
         flash(_("Годовой отчёт сохранён."), "success")
         return redirect(url_for("annual_reports.view", report_id=report.id))
 
-    # Отчёта ещё нет — цифры для подсказок по году собрания (не в сессии:
-    # ничего не сохраняется).
-    data = report_data(AnnualReport(year=meeting.date.year))
-    return render_template(
-        "annual_reports/form.html", report=None, meeting=meeting,
-        fee_types=_rated_fee_types(), rates_by_fee_type={},
-        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
-        drafts=draft_texts(data),
-    )
+    return _render_form(None, meeting, year)
 
 
 @bp.route("/<int:report_id>/edit", methods=["GET", "POST"])
@@ -312,43 +408,77 @@ def edit(report_id):
     report = database.db_session.get(AnnualReport, report_id)
     if report is None:
         abort(404)
-
     if request.method == "POST":
-        f = request.form
-        report.year = int(f.get("year") or report.year)
-        report.budget_total = parse_optional_decimal(f.get("budget_total"))
-        report.budget_approved = bool(f.get("budget_approved"))
-        report.comment = f.get("comment") or None
-        report.summary_text = (f.get("summary_text") or "").strip() or None
-        report.development_text = (f.get("development_text") or "").strip() or None
-
-        new_spending_id = _save_report_document(
-            request.files.get("spending_report_file"), DocumentType.REPORT,
-            _("Отчёт о расходах за {year} год", year=report.year),
-        )
-        if new_spending_id is not None:
-            report.spending_report_document_id = new_spending_id
-        new_accounting_id = _save_report_document(
-            request.files.get("accounting_report_file"), DocumentType.REPORT,
-            _("Финансовая отчётность за {year} год", year=report.year),
-        )
-        if new_accounting_id is not None:
-            report.accounting_report_document_id = new_accounting_id
-
-        _apply_fee_rates(report, f)
-        audit.record(
-            "annual_report.edit", entity_type="annual_report", entity_id=report.id,
-            summary=f"Изменён годовой отчёт за {report.year} год",
-        )
+        year = request.form.get("year", type=int) or report.year
+        if year != report.year and database.db_session.query(AnnualReport).filter(
+                AnnualReport.year == year, AnnualReport.id != report.id).first():
+            flash(_("Отчёт за {year} год уже есть.", year=year), "danger")
+            return redirect(url_for("annual_reports.edit", report_id=report.id))
+        if report.status != AnnualReport.STATUS_APPROVED:
+            report.year = year
+        _apply_form(report, request.form)
         database.db_session.commit()
         flash(_("Годовой отчёт сохранён."), "success")
         return redirect(url_for("annual_reports.view", report_id=report.id))
+    return _render_form(report, report.meeting, report.year)
 
-    rates_by_fee_type = {rate.fee_type_id: rate for rate in report.fee_rates}
-    data = report_data(report)
-    return render_template(
-        "annual_reports/form.html", report=report, meeting=report.meeting,
-        fee_types=_rated_fee_types(), rates_by_fee_type=rates_by_fee_type,
-        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
-        drafts=draft_texts(data),
-    )
+
+@bp.route("/<int:report_id>/status", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def set_status(report_id):
+    """Черновик → правлению → утверждён собранием (и обратно на шаг).
+    При утверждении смета N+1 и расчёт взносов замораживаются, снятие
+    утверждения снимок убирает."""
+    report = database.db_session.get(AnnualReport, report_id)
+    if report is None:
+        abort(404)
+    target = request.form.get("status")
+    allowed = {
+        AnnualReport.STATUS_DRAFT: {AnnualReport.STATUS_BOARD},
+        AnnualReport.STATUS_BOARD: {AnnualReport.STATUS_DRAFT, AnnualReport.STATUS_APPROVED},
+        AnnualReport.STATUS_APPROVED: {AnnualReport.STATUS_BOARD},
+    }
+    if target not in allowed.get(report.status, set()):
+        abort(400)
+    back = redirect(url_for("annual_reports.view", report_id=report.id))
+    if target == AnnualReport.STATUS_APPROVED:
+        if report.meeting is None:
+            flash(_("Укажите собрание, на котором утверждён отчёт, — в правке отчёта."), "danger")
+            return back
+        data = report_data(report)
+        report.snapshot = freeze_snapshot(data)
+        report.approved_on = report.meeting.date
+        report.budget_approved = True
+        if report.budget_total is None:
+            report.budget_total = data["next_budget"]["total"]
+        summary = (f"Годовой отчёт за {report.year} год утверждён собранием {report.meeting.date:%d.%m.%Y}, "
+                   f"смета на {report.year + 1} год — {audit.format_amount(data['next_budget']['total'])}")
+    elif report.status == AnnualReport.STATUS_APPROVED:
+        report.snapshot = None
+        report.approved_on = None
+        report.budget_approved = False
+        summary = f"С годового отчёта за {report.year} год снято утверждение"
+    elif target == AnnualReport.STATUS_BOARD:
+        summary = f"Годовой отчёт за {report.year} год передан правлению"
+    else:
+        summary = f"Годовой отчёт за {report.year} год возвращён в черновик"
+    report.status = target
+    audit.record("annual_report.status", entity_type="annual_report", entity_id=report.id, summary=summary)
+    database.db_session.commit()
+    return back
+
+
+def approved_fee_amounts() -> dict[int, dict[str, dict]]:
+    """Год начисления → код вида взноса → утверждённая ставка (fixed /
+    per_sqm) из утверждённых отчётов: отчёт за N утверждает взносы на N+1.
+    Для кнопок в массовом начислении (finance.mass_charge)."""
+    result: dict[int, dict[str, dict]] = {}
+    reports = database.db_session.query(AnnualReport).filter(
+        AnnualReport.status == AnnualReport.STATUS_APPROVED)
+    for report in reports:
+        for rate in report.fee_rates:
+            result.setdefault(report.year + 1, {})[rate.fee_type.code] = {
+                "fixed": float(rate.fixed_amount) if rate.fixed_amount is not None else None,
+                "per_sqm": float(rate.rate_per_sqm) if rate.rate_per_sqm is not None else None,
+            }
+    return result

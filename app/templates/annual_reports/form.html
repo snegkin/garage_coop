@@ -2,27 +2,33 @@
 {% block title %}{{ _("Изменить годовой отчёт") if report else _("Новый годовой отчёт") }}{% endblock %}
 {% block content %}
 <h3 class="mb-3">{{ _("Изменить годовой отчёт") if report else _("Новый годовой отчёт") }}</h3>
-<p class="text-muted">{{ _("Собрание от {date}", date=fmt_date(meeting.date)) }}</p>
+{% if frozen %}
+<div class="alert alert-light border small"><i class="bi bi-lock me-1" aria-hidden="true"></i>{{ _("Отчёт утверждён собранием: год, сумма сметы и ставки взносов зафиксированы. Чтобы их изменить, снимите утверждение на странице отчёта.") }}</div>
+{% endif %}
 
 <form method="post" enctype="multipart/form-data" class="bg-body p-4 rounded border">
   <div class="row g-3 mb-3">
     <div class="col-md-3">
       <label class="form-label">{{ _("Год") }}</label>
-      <input class="form-control" type="number" name="year" value="{{ report.year if report else meeting.date.year }}" required>
+      <input class="form-control" type="number" name="year" value="{{ report.year if report else year }}" required {{ "readonly" if frozen }}>
     </div>
     <div class="col-md-4">
       <label class="form-label">{{ _("Смета на следующий год, ₽") }}</label>
-      <input class="form-control" inputmode="decimal" name="budget_total" value="{{ fmt2(report.budget_total) if report and report.budget_total is not none else '' }}" placeholder="{{ _('не указана') }}">
-      {% if next_budget_total %}
+      <input class="form-control" inputmode="decimal" name="budget_total" value="{{ fmt2(report.budget_total) if report and report.budget_total is not none else '' }}" placeholder="{{ _('не указана') }}" {{ "readonly" if frozen }}>
+      {% if next_budget_total and not frozen %}
       <div class="form-text">{{ _("По проекту сметы: {amount} ₽", amount=fmt2(next_budget_total)) }}
         <button type="button" class="btn btn-link btn-sm p-0 align-baseline js-fill" data-target="budget_total" data-value="{{ fmt2(next_budget_total) }}">{{ _("подставить") }}</button></div>
       {% endif %}
     </div>
-    <div class="col-md-5 d-flex align-items-end">
-      <div class="form-check">
-        <input class="form-check-input" type="checkbox" name="budget_approved" id="budget_approved" {{ 'checked' if report and report.budget_approved }}>
-        <label class="form-check-label" for="budget_approved">{{ _("Смета утверждена собранием") }}</label>
-      </div>
+    <div class="col-md-5">
+      <label class="form-label" for="meeting_id">{{ _("Годовое отчётное собрание") }}</label>
+      {% set current = meeting.id if meeting else none %}
+      <select class="form-select" name="meeting_id" id="meeting_id" {{ "disabled" if frozen }}>
+        <option value="">{{ _("ещё не назначено") }}</option>
+        {% for m in meetings %}<option value="{{ m.id }}" {{ "selected" if m.id == current }}>{{ fmt_date(m.date) }}</option>{% endfor %}
+      </select>
+      {% if frozen and meeting %}<input type="hidden" name="meeting_id" value="{{ meeting.id }}">{% endif %}
+      <div class="form-text">{{ _("Нужно для утверждения. В списке — собрания, отмеченные как годовые отчётные.") }}</div>
     </div>
   </div>
 
@@ -75,9 +81,9 @@
         {% set rate = rates_by_fee_type.get(ft.id) %}
         <tr>
           <td>{{ ft.name }}</td>
-          <td><input class="form-control form-control-sm" inputmode="decimal" name="rate_per_sqm_{{ ft.id }}" value="{{ fmt2(rate.rate_per_sqm) if rate and rate.rate_per_sqm is not none else '' }}"></td>
-          <td><input class="form-control form-control-sm" inputmode="decimal" name="fixed_amount_{{ ft.id }}" value="{{ fmt2(rate.fixed_amount) if rate and rate.fixed_amount is not none else '' }}">
-            {% if proposed.get(ft.code) %}<div class="form-text">{{ _("по смете ≈ {amount} ₽", amount=fmt2(proposed[ft.code])) }}
+          <td><input class="form-control form-control-sm" inputmode="decimal" name="rate_per_sqm_{{ ft.id }}" value="{{ fmt2(rate.rate_per_sqm) if rate and rate.rate_per_sqm is not none else '' }}" {{ "readonly" if frozen }}></td>
+          <td><input class="form-control form-control-sm" inputmode="decimal" name="fixed_amount_{{ ft.id }}" value="{{ fmt2(rate.fixed_amount) if rate and rate.fixed_amount is not none else '' }}" {{ "readonly" if frozen }}>
+            {% if proposed.get(ft.code) and not frozen %}<div class="form-text">{{ _("по смете ≈ {amount} ₽", amount=fmt2(proposed[ft.code])) }}
               <button type="button" class="btn btn-link btn-sm p-0 align-baseline js-fill" data-target="fixed_amount_{{ ft.id }}" data-value="{{ fmt2(proposed[ft.code]) }}">{{ _("подставить") }}</button></div>{% endif %}</td>
         </tr>
         {% endfor %}

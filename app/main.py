@@ -504,7 +504,10 @@ def dashboard():
         "garages_count": database.db_session.query(Garage).count(),
         "persons_count": database.db_session.query(Person).count(),
         "last_meeting": database.db_session.query(GeneralMeeting).order_by(GeneralMeeting.date.desc()).first(),
-        "last_report": database.db_session.query(AnnualReport).order_by(AnnualReport.year.desc()).first(),
+        # Черновик отчёта видит только правление (annual_reports._visible).
+        "last_report": database.db_session.query(AnnualReport).filter(
+            AnnualReport.status != AnnualReport.STATUS_DRAFT if not is_board() else True
+        ).order_by(AnnualReport.year.desc()).first(),
         "coop_balance": cooperative_balance(),
         "collection_rates": collection_rates,
         **_debt_summary(),

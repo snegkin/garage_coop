@@ -63,7 +63,6 @@ def test_chairman_creates_report_with_documents_and_fee_rates(db, client):
     resp = client.post(f"/annual-reports/new/{meeting.id}", data={
         "year": "2026",
         "budget_total": "150000",
-        "budget_approved": "on",
         "comment": "Смета одобрена единогласно",
         "spending_report_file": (BytesIO(b"fake pdf"), "spending.pdf"),
         "accounting_report_file": (BytesIO(b"fake pdf"), "accounting.pdf"),
@@ -75,7 +74,8 @@ def test_chairman_creates_report_with_documents_and_fee_rates(db, client):
     assert report.meeting_id == meeting.id
     assert report.year == 2026
     assert str(report.budget_total) == "150000.00"
-    assert report.budget_approved is True
+    # Новый отчёт — черновик: утверждается отдельной кнопкой.
+    assert report.status == "draft" and report.budget_approved is False
 
     spending_doc = db.get(Document, report.spending_report_document_id)
     accounting_doc = db.get(Document, report.accounting_report_document_id)
@@ -141,6 +141,7 @@ def test_view_accessible_to_plain_member(db, client):
     login(client, "chair1", "pass12345")
     client.post(f"/annual-reports/new/{meeting.id}", data={"year": "2026", "comment": "Отчёт готов"})
     report = db.query(AnnualReport).one()
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "board"})
     client.get("/auth/logout")
 
     make_user(db, "member1", "pass12345", role=RoleEnum.MEMBER)
@@ -286,3 +287,94 @@ def test_new_report_form_offers_drafts(db, client):
     assert resp.status_code == 200
     assert "js-draft" in resp.get_data(as_text=True)
     assert db.query(AnnualReport).count() == 0
+
+
+def test_draft_without_meeting_hidden_from_members(db, client):
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    make_user(db, "member1", "pass12345", role=RoleEnum.MEMBER)
+    db.commit()
+    login(client, "chair1", "pass12345")
+    assert client.get("/annual-reports/new").status_code == 200
+    resp = client.post("/annual-reports/new", data={"year": "2026", "summary_text": "Черновик"})
+    assert resp.status_code == 302
+    report = db.query(AnnualReport).one()
+    assert (report.status, report.meeting_id) == ("draft", None)
+    assert client.get(f"/annual-reports/{report.id}").status_code == 200
+    # Второй отчёт за тот же год не заводится — открывается правка первого.
+    again = client.post("/annual-reports/new", data={"year": "2026"})
+    assert again.headers["Location"].endswith(f"/annual-reports/{report.id}/edit")
+    assert db.query(AnnualReport).count() == 1
+    client.get("/auth/logout")
+
+    login(client, "member1", "pass12345")
+    assert client.get(f"/annual-reports/{report.id}").status_code == 404
+    assert client.get(f"/annual-reports/{report.id}/print").status_code == 404
+    assert f"/annual-reports/{report.id}" not in client.get("/annual-reports/").get_data(as_text=True)
+
+
+def test_creating_from_meeting_attaches_existing_draft(db, client):
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    meeting = _make_meeting(db)
+    db.commit()
+    login(client, "chair1", "pass12345")
+    client.post("/annual-reports/new", data={"year": "2026"})
+    client.post(f"/annual-reports/new/{meeting.id}", data={"year": "2026"})
+    report = db.query(AnnualReport).one()
+    assert report.meeting_id == meeting.id
+
+
+def test_approval_freezes_budget_and_rates(db, client):
+    from decimal import Decimal
+    from app.models import BudgetItem
+    report = _report_with_next_budget(db, client)
+    fee_type = _make_fee_type(db)
+    db.commit()
+    client.post(f"/annual-reports/{report.id}/edit", data={
+        "year": "2026", "meeting_id": str(report.meeting_id), f"fixed_amount_{fee_type.id}": "1000"})
+
+    # Из черновика сразу утвердить нельзя — только через правление.
+    assert client.post(f"/annual-reports/{report.id}/status", data={"status": "approved"}).status_code == 400
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "board"})
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "approved"})
+    db.expire_all()
+    assert report.status == "approved" and report.budget_approved and report.snapshot
+    assert report.approved_on == report.meeting.date
+    assert report.budget_total == Decimal("16000.00")
+
+    # Смету правят после собрания — утверждённый отчёт показывает прежнюю.
+    db.query(BudgetItem).filter_by(year=2027, name="Щебень").one().amount = Decimal("9000")
+    db.commit()
+    page = client.get(f"/annual-reports/{report.id}").get_data(as_text=True)
+    assert "16000,00" in page and "сейчас 17000,00 ₽" in page
+    printed = client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
+    assert "Смета на 2027 год" in printed and "Проект сметы" not in printed
+    assert "8000,00" in printed
+
+    # Ставки и год в правке не меняются.
+    client.post(f"/annual-reports/{report.id}/edit", data={
+        "year": "2030", "meeting_id": str(report.meeting_id), f"fixed_amount_{fee_type.id}": "5",
+        "summary_text": "Текст можно править"})
+    db.expire_all()
+    assert report.year == 2026 and report.fee_rates[0].fixed_amount == Decimal("1000.00")
+    assert report.summary_text == "Текст можно править"
+
+    # Массовое начисление на 2027 год предлагает утверждённую ставку.
+    body = client.get("/finance/mass-charge").get_data(as_text=True)
+    assert '"2027": {"membership": {"fixed": 1000.0, "per_sqm": null}}' in body
+
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "board"})
+    db.expire_all()
+    assert report.status == "board" and report.snapshot is None and not report.budget_approved
+    assert "сейчас 17000" not in client.get(f"/annual-reports/{report.id}").get_data(as_text=True)
+
+
+def test_approval_requires_meeting(db, client):
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    db.commit()
+    login(client, "chair1", "pass12345")
+    client.post("/annual-reports/new", data={"year": "2026"})
+    report = db.query(AnnualReport).one()
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "board"})
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "approved"})
+    db.expire_all()
+    assert report.status == "board" and report.snapshot is None

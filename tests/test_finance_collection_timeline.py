@@ -308,10 +308,17 @@ def test_collection_progress_by_type_breakdown(db):
     db.commit()
 
     progress = _collection_progress(coop, 2025)
-    assert progress["by_type"] == [
+    summary = [{k: v for k, v in r.items() if k != "accounts"} for r in progress["by_type"]]
+    assert summary == [
         {"name": "Земельный налог", "charged": 200.0, "collected": 0.0, "debt": 200.0, "rate": 0.0},
         {"name": "Членский взнос", "charged": 1000.0, "collected": 600.0, "debt": 400.0, "rate": 60.0},
     ]
+    # Развёрнутые строки: счёт с долгом за год и статус — ничего не собрано / частично
+    land_acc, = progress["by_type"][0]["accounts"]
+    assert (land_acc["number"], land_acc["status"], land_acc["debt"]) == ("Cbt2", "unpaid", 200.0)
+    member_acc, = progress["by_type"][1]["accounts"]
+    assert (member_acc["status"], member_acc["debt"], member_acc["garage"]) == ("partial", 400.0, "88")
+    assert member_acc["person"] == "Разбивка По Видам"
     assert progress["total"] == {"name": "", "charged": 1200.0, "collected": 600.0, "debt": 600.0, "rate": 50.0}
     assert progress["points"][-1]["rate"] == progress["total"]["rate"]
 
@@ -333,7 +340,8 @@ def test_stats_moved_off_member_accounts_list(db, client):
 
     stats = client.get("/finance/member-accounts/stats").get_data(as_text=True)
     assert 'id="collectionBreakdown"' in stats
-    assert "100,00" in stats.split('id="collectionBreakdown"')[1]
+    # Строки разбивки рисует JS из того же JSON, что и график
+    assert '"charged": 100.0' in stats.split('id="collectionBreakdown"')[1]
 
 
 def test_stats_page_requires_board(db, client):
@@ -341,3 +349,19 @@ def test_stats_page_requires_board(db, client):
     db.commit()
     login(client, "member2", "pass12345")
     assert client.get("/finance/member-accounts/stats").status_code == 302
+
+
+def test_collection_progress_hides_fully_paid_accounts(db):
+    coop = _make_coop(db)
+    person = make_person(db, full_name="Оплатил Всё")
+    garage = make_garage(db, number="86")
+    make_ownership(db, garage, person)
+    account = _make_account(db, person, garage, "fp1")
+    db.add(Charge(account_id=account.id, year=2025, amount=Decimal("100.00")))
+    db.add(Payment(account_id=account.id, date=dt.date(2025, 2, 1), amount=Decimal("150.00")))
+    db.flush()
+    reallocate_member_charges(account)
+    db.commit()
+
+    progress = _collection_progress(coop, 2025)
+    assert progress["by_type"][0]["accounts"] == []

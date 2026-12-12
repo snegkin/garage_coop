@@ -106,3 +106,38 @@ def test_archived_accounts_excluded_from_stats(db, client):
     html = resp.get_data(as_text=True)
     # архивный счёт — единственный в базе, значит статистика не показывается вовсе
     assert "Статистика по видам счетов" not in html
+
+
+def test_stats_expandable_accounts_with_debt_and_overpay(db, client):
+    """Под строкой вида взноса — счета с долгом и переплатой (скрытые до
+    разворачивания), счёт с нулевым балансом не показывается."""
+    membership = FeeType(code="membership", name="Членский взнос", type_code="1")
+    db.add(membership)
+    db.flush()
+    accounts = []
+    for i, name in enumerate(["Должник Раз", "Переплатил Два", "Ноль Три"]):
+        person = make_person(db, full_name=name)
+        garage = make_garage(db, number=str(501 + i))
+        make_ownership(db, garage, person)
+        acc = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=membership.id,
+                            account_number=f"1500{i}")
+        db.add(acc)
+        db.flush()
+        db.add(Charge(account_id=acc.id, year=2026, amount=Decimal("100.00")))
+        accounts.append(acc)
+    db.add(Payment(account_id=accounts[1].id, date=dt.date(2026, 1, 1), amount=Decimal("130.00")))
+    db.add(Payment(account_id=accounts[2].id, date=dt.date(2026, 1, 1), amount=Decimal("100.00")))
+
+    _board_user(db)
+    login(client, "board1", "pass1234")
+    db.commit()
+
+    html = client.get("/finance/member-accounts/stats").get_data(as_text=True)
+    stats_html = html.split('id="accountStats"')[1].split("</table>")[0]
+    assert 'data-kind="debt" hidden' in stats_html
+    assert 'data-kind="over" hidden' in stats_html
+    assert "Должник Раз" in stats_html and "Переплатил Два" in stats_html
+    assert "Ноль Три" not in stats_html
+    # долг идёт первым
+    assert stats_html.index("Должник Раз") < stats_html.index("Переплатил Два")
+    assert "30,00" in stats_html  # переплата

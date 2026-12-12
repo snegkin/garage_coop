@@ -94,34 +94,59 @@ def create_fee_type():
 # Лицевые счета членов кооператива (земельный налог, взносы, пени — по гаражу и виду взноса)
 # ---------------------------------------------------------------------------
 
+def _account_label(account: MemberAccount) -> dict:
+    """Строка счёта в развёрнутых таблицах статистики: номер ЛС, гараж,
+    владелец (ссылку на карточку счёта строит шаблон по id — функция
+    вызывается и вне запроса)."""
+    return {
+        "id": account.id,
+        "number": account.account_number,
+        "garage": account.garage.number if account.garage else None,
+        "person": account.person.full_name,
+    }
+
+
 def _account_stats(rows: list[tuple[MemberAccount, Decimal]]) -> dict:
-    """Статистика по видам счетов для finance/member_accounts.html — считается
-    из уже посчитанных балансов (rows), без отдельных SQL-запросов: баланс
-    каждого счёта и так вычисляется для таблицы.
+    """Статистика по видам счетов для finance/member_account_stats.html — считается
+    из уже посчитанных балансов (rows), без отдельных SQL-запросов.
 
     Архивные счета (закрываются при смене собственника гаража, см. миграцию
     archive member accounts on ownership transfer) в статистику не входят —
-    тот же смысл "долга", что и на дашборде (main.py:_debt_summary)."""
+    тот же смысл "долга", что и на дашборде (main.py:_debt_summary).
+
+    accounts — счета с ненулевым балансом (долг или переплата) для
+    разворачиваемой строки вида взноса: сначала самые большие долги, потом
+    переплаты по убыванию; счета с нулевым балансом не показываются."""
     by_type: dict[int, dict] = {}
     for account, balance in rows:
         if account.is_archived:
             continue
         ft = account.fee_type
         stat = by_type.setdefault(ft.id, {
-            "name": ft.name, "count": 0, "debt_count": 0,
-            "total_debt": Decimal("0"), "total_balance": Decimal("0"),
+            "name": ft.name, "count": 0, "debt_count": 0, "overpay_count": 0,
+            "total_debt": Decimal("0"), "total_overpay": Decimal("0"), "total_balance": Decimal("0"),
+            "accounts": [],
         })
         stat["count"] += 1
         stat["total_balance"] += balance
         if balance < 0:
             stat["debt_count"] += 1
             stat["total_debt"] += balance
+        elif balance > 0:
+            stat["overpay_count"] += 1
+            stat["total_overpay"] += balance
+        if balance != 0:
+            stat["accounts"].append({**_account_label(account), "balance": balance})
+    for stat in by_type.values():
+        stat["accounts"].sort(key=lambda a: (a["balance"] > 0, -abs(a["balance"])))
     by_type_list = sorted(by_type.values(), key=lambda s: s["name"])
     return {
         "by_type": by_type_list,
         "total_count": sum(s["count"] for s in by_type_list),
         "total_debt_accounts": sum(s["debt_count"] for s in by_type_list),
+        "total_overpay_accounts": sum(s["overpay_count"] for s in by_type_list),
         "total_debt": sum((s["total_debt"] for s in by_type_list), Decimal("0")),
+        "total_overpay": sum((s["total_overpay"] for s in by_type_list), Decimal("0")),
         "total_balance": sum((s["total_balance"] for s in by_type_list), Decimal("0")),
     }
 
@@ -176,21 +201,36 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
     by_type — та же сумма, разбитая по видам взноса (таблица под графиком):
     начислено за год, собрано (теми же платежами в пределах года, что и
     кривая — итог таблицы совпадает с последней точкой графика), долг =
-    начислено − собрано и процент собранного.
+    начислено − собрано и процент собранного. accounts — счета этого вида
+    с долгом за год (status: unpaid — ничего не собрано, partial — часть)
+    для разворачиваемой строки; полностью оплаченные не показываются,
+    переплаты за год не бывает — разнесение не превышает начисление.
 
     None, если за этот год не было ни одного начисления — тогда графику
     нечего показывать. Даты в возвращаемых точках — уже ISO-строки (не
     date), чтобы результат можно было напрямую отдать в шаблон через
     |tojson.
     """
-    charged_by_type = (
-        database.db_session.query(FeeType.id, FeeType.name, func.sum(Charge.amount))
-        .join(MemberAccount, MemberAccount.fee_type_id == FeeType.id)
+    charged_by_account = (
+        database.db_session.query(MemberAccount.id, func.sum(Charge.amount))
+        .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
         .join(Charge, Charge.account_id == MemberAccount.id)
         .filter(MemberAccount.is_archived.is_(False), FeeType.is_penalty.is_(False), Charge.year == year)
-        .group_by(FeeType.id, FeeType.name)
+        .group_by(MemberAccount.id)
         .all()
     )
+    accounts = {
+        a.id: a for a in database.db_session.query(MemberAccount)
+        .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
+                 selectinload(MemberAccount.fee_type))
+        .filter(MemberAccount.id.in_([acc_id for acc_id, _amount in charged_by_account]))
+    } if charged_by_account else {}
+    charged_by_type_map: dict[int, tuple[str, Decimal]] = {}
+    for acc_id, amount in charged_by_account:
+        ft = accounts[acc_id].fee_type
+        name, total = charged_by_type_map.get(ft.id, (ft.name, Decimal("0")))
+        charged_by_type_map[ft.id] = (name, total + amount)
+    charged_by_type = [(ft_id, name, amount) for ft_id, (name, amount) in charged_by_type_map.items()]
     total_charged = sum((amount for _id, _name, amount in charged_by_type), Decimal("0"))
     if total_charged == 0:
         return None
@@ -198,7 +238,7 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
     year_start = dt.date(year, 1, 1)
     year_end = dt.date(year, 12, 31)
     allocations = (
-        database.db_session.query(ChargeAllocation.amount, Payment.date, FeeType.id)
+        database.db_session.query(ChargeAllocation.amount, Payment.date, FeeType.id, MemberAccount.id)
         .join(Charge, ChargeAllocation.charge_id == Charge.id)
         .join(MemberAccount, Charge.account_id == MemberAccount.id)
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
@@ -211,9 +251,11 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
     )
     paid_by_day: dict[dt.date, Decimal] = {}
     paid_by_type: dict[int, Decimal] = {}
-    for amount, payment_date, fee_type_id in allocations:
+    paid_by_account: dict[int, Decimal] = {}
+    for amount, payment_date, fee_type_id, account_id in allocations:
         paid_by_day[payment_date] = paid_by_day.get(payment_date, Decimal("0")) + amount
         paid_by_type[fee_type_id] = paid_by_type.get(fee_type_id, Decimal("0")) + amount
+        paid_by_account[account_id] = paid_by_account.get(account_id, Decimal("0")) + amount
 
     def _rate(amount: Decimal, total: Decimal = total_charged) -> float:
         return float((amount / total * 100).quantize(Decimal("0.1"))) if total else 0.0
@@ -224,8 +266,22 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
             "debt": float(charged - collected), "rate": _rate(collected, charged),
         }
 
+    debtors_by_type: dict[int, list[dict]] = {}
+    for acc_id, charged in charged_by_account:
+        collected = paid_by_account.get(acc_id, Decimal("0"))
+        if collected >= charged:
+            continue
+        account = accounts[acc_id]
+        row = _type_row("", charged, collected)
+        del row["name"]
+        row.update(_account_label(account), status="partial" if collected > 0 else "unpaid")
+        debtors_by_type.setdefault(account.fee_type_id, []).append(row)
+    for debtors in debtors_by_type.values():
+        debtors.sort(key=lambda r: -r["debt"])
+
     by_type = sorted(
-        (_type_row(name, charged, paid_by_type.get(ft_id, Decimal("0")))
+        ({**_type_row(name, charged, paid_by_type.get(ft_id, Decimal("0"))),
+          "accounts": debtors_by_type.get(ft_id, [])}
          for ft_id, name, charged in charged_by_type),
         key=lambda r: r["name"],
     )
@@ -273,6 +329,9 @@ def member_account_stats():
     """
     accs = (
         database.db_session.query(MemberAccount)
+        .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
+                 selectinload(MemberAccount.fee_type), selectinload(MemberAccount.charges),
+                 selectinload(MemberAccount.payments))
         .filter(MemberAccount.is_archived.is_(False))
         .all()
     )

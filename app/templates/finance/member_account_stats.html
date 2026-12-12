@@ -1,6 +1,26 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Статистика взносов") }}{% endblock %}
 {% block content %}
+{# Обе таблицы разворачиваются по строке вида взноса: под ней — лицевые
+   счета с ненулевым итогом (долг/переплата наверху, долг за год внизу).
+   Чекбоксы над таблицей — и легенда цветов, и фильтр развёрнутых строк.
+   Цвета — как на «Оплате взносов по гаражам» (текстом, с вариантом для
+   тёмной темы). #}
+<style>
+  .stat-group.has-accounts { cursor: pointer; }
+  .stat-group .stat-chevron { display: inline-block; width: 1em; transition: transform .15s; }
+  .stat-group.expanded .stat-chevron { transform: rotate(90deg); }
+  .stat-acc td:first-child { padding-left: 1.75rem; }
+  .stat-dot { display: inline-block; width: .6em; height: .6em; border-radius: 50%; margin-right: .35em; background: currentColor; }
+  .stat-debt, .stat-unpaid { color: var(--bs-danger); }
+  .stat-over { color: var(--bs-success); }
+  .stat-partial { color: #c25700; }
+  [data-bs-theme=dark] .stat-debt, [data-bs-theme=dark] .stat-unpaid { color: var(--bs-danger-text-emphasis); }
+  [data-bs-theme=dark] .stat-over { color: var(--bs-success-text-emphasis); }
+  [data-bs-theme=dark] .stat-partial { color: var(--bs-warning-text-emphasis); }
+  .stat-legend .form-check-label { cursor: pointer; }
+</style>
+
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3>{{ _("Статистика взносов") }}</h3>
 </div>
@@ -12,41 +32,70 @@
 {% if account_stats.by_type %}
 <div class="card mb-4">
   <div class="card-body">
-    <h5 class="card-title">{{ _("Статистика по видам счетов") }}</h5>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+      <h5 class="card-title mb-0">{{ _("Статистика по видам счетов") }}</h5>
+      <div class="stat-legend small" data-table="accountStats">
+        <div class="form-check form-check-inline">
+          <input class="form-check-input" type="checkbox" id="accFilterDebt" value="debt" checked>
+          <label class="form-check-label" for="accFilterDebt"><span class="stat-dot stat-debt"></span>{{ _("Долг") }}</label>
+        </div>
+        <div class="form-check form-check-inline me-0">
+          <input class="form-check-input" type="checkbox" id="accFilterOver" value="over" checked>
+          <label class="form-check-label" for="accFilterOver"><span class="stat-dot stat-over"></span>{{ _("Переплата") }}</label>
+        </div>
+      </div>
+    </div>
     <div class="table-responsive">
-      <table class="table table-sm mb-0">
+      <table class="table table-sm mb-0" id="accountStats">
         <thead>
           <tr>
             <th>{{ _("Вид взноса") }}</th>
             <th class="text-end">{{ _("Счетов") }}</th>
             <th class="text-end">{{ _("С долгом") }}</th>
             <th class="text-end">{{ _("Долг") }}</th>
+            <th class="text-end">{{ _("С переплатой") }}</th>
+            <th class="text-end">{{ _("Переплата") }}</th>
             <th class="text-end">{{ _("Итоговый баланс") }}</th>
           </tr>
         </thead>
         <tbody>
           {% for s in account_stats.by_type %}
-          <tr>
-            <td>{{ s.name }}</td>
+          {% set group = "acc" ~ loop.index %}
+          <tr class="stat-group{{ ' has-accounts' if s.accounts }}" data-group="{{ group }}">
+            <td><span class="stat-chevron">{% if s.accounts %}<i class="bi bi-chevron-right" aria-hidden="true"></i>{% endif %}</span>{{ s.name }}</td>
             <td class="text-end">{{ s.count }}</td>
             <td class="text-end">{{ s.debt_count }}</td>
             <td class="text-end {{ 'text-danger' if s.total_debt < 0 }}">{{ fmt2(-s.total_debt) }} ₽</td>
+            <td class="text-end">{{ s.overpay_count }}</td>
+            <td class="text-end {{ 'text-success' if s.total_overpay > 0 }}">{{ fmt2(s.total_overpay) }} ₽</td>
             <td class="text-end {{ 'text-danger' if s.total_balance < 0 else 'text-success' }}">{{ fmt2(s.total_balance) }} ₽</td>
           </tr>
+          {% for a in s.accounts %}
+          {% set kind = "debt" if a.balance < 0 else "over" %}
+          <tr class="stat-acc small" data-group="{{ group }}" data-kind="{{ kind }}" hidden>
+            <td colspan="6">
+              <span class="stat-dot stat-{{ kind }}"></span><a href="{{ url_for('finance.member_account_detail', account_id=a.id) }}">{% if a.garage %}№{{ a.garage }} · {% endif %}{{ a.person }}</a>
+              <span class="text-muted ms-1">{{ _("ЛС") }} {{ a.number }}</span>
+            </td>
+            <td class="text-end stat-{{ kind }}">{{ fmt2(a.balance) }} ₽</td>
+          </tr>
+          {% endfor %}
           {% endfor %}
         </tbody>
         <tfoot>
-          <tr class="fw-bold border-top">
+          <tr class="fw-bold border-top stat-total">
             <td>{{ _("Итого") }}</td>
             <td class="text-end">{{ account_stats.total_count }}</td>
             <td class="text-end">{{ account_stats.total_debt_accounts }}</td>
             <td class="text-end {{ 'text-danger' if account_stats.total_debt < 0 }}">{{ fmt2(-account_stats.total_debt) }} ₽</td>
+            <td class="text-end">{{ account_stats.total_overpay_accounts }}</td>
+            <td class="text-end {{ 'text-success' if account_stats.total_overpay > 0 }}">{{ fmt2(account_stats.total_overpay) }} ₽</td>
             <td class="text-end {{ 'text-danger' if account_stats.total_balance < 0 else 'text-success' }}">{{ fmt2(account_stats.total_balance) }} ₽</td>
           </tr>
         </tfoot>
       </table>
     </div>
-    <p class="text-muted small mb-0 mt-2">{{ _("Без учёта архивных счетов (закрытых при смене собственника гаража).") }}</p>
+    <p class="text-muted small mb-0 mt-2">{{ _("На сегодня, за все годы. Строка вида взноса раскрывает счета с долгом или переплатой, «Итого» — все сразу. Без учёта архивных счетов (закрытых при смене собственника гаража).") }}</p>
   </div>
 </div>
 {% endif %}
@@ -79,49 +128,83 @@
     </div>
     {# Разбивка той же суммы по видам взноса за выбранный год — итог
        совпадает с последней точкой графика (см. finance._collection_progress).
-       Первый раз рендерится сервером, при смене года tbody/tfoot
-       перерисовывает renderBreakdown() из того же JSON, что и график. #}
-    <div class="table-responsive mt-3" id="collectionBreakdownWrap"{{ " hidden" if not collection_progress }}>
-      <table class="table table-sm mb-0" id="collectionBreakdown">
-        <thead>
-          <tr>
-            <th>{{ _("Вид взноса") }}</th>
-            <th class="text-end">{{ _("Начислено") }}</th>
-            <th class="text-end">{{ _("Собрано") }}</th>
-            <th class="text-end">{{ _("Долг") }}</th>
-            <th class="text-end">%</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% if collection_progress %}
-          {% for r in collection_progress.by_type %}
-          <tr>
-            <td>{{ r.name }}</td>
-            <td class="text-end">{{ fmt2(r.charged) }} ₽</td>
-            <td class="text-end">{{ fmt2(r.collected) }} ₽</td>
-            <td class="text-end {{ 'text-danger' if r.debt > 0 }}">{{ fmt2(r.debt) }} ₽</td>
-            <td class="text-end">{{ r.rate }}</td>
-          </tr>
-          {% endfor %}
-          {% endif %}
-        </tbody>
-        <tfoot>
-          {% if collection_progress %}
-          {% set t = collection_progress.total %}
-          <tr class="fw-bold border-top">
-            <td>{{ _("Итого") }}</td>
-            <td class="text-end">{{ fmt2(t.charged) }} ₽</td>
-            <td class="text-end">{{ fmt2(t.collected) }} ₽</td>
-            <td class="text-end {{ 'text-danger' if t.debt > 0 }}">{{ fmt2(t.debt) }} ₽</td>
-            <td class="text-end">{{ t.rate }}</td>
-          </tr>
-          {% endif %}
-        </tfoot>
-      </table>
-      <p class="text-muted small mb-0 mt-2">{{ _("Без пени. Собрано — платежи, сделанные в этом году; долг — остаток начисленного за год на конец года (для текущего года — на сегодня).") }}</p>
+       Строки рисует renderBreakdown() из того же JSON, что и график, — и
+       при открытии страницы, и при смене года. #}
+    <div class="mt-3" id="collectionBreakdownWrap"{{ " hidden" if not collection_progress }}>
+      <div class="stat-legend small text-end mb-1" data-table="collectionBreakdown">
+        <div class="form-check form-check-inline">
+          <input class="form-check-input" type="checkbox" id="yearFilterUnpaid" value="unpaid" checked>
+          <label class="form-check-label" for="yearFilterUnpaid"><span class="stat-dot stat-unpaid"></span>{{ _("Не оплачено") }}</label>
+        </div>
+        <div class="form-check form-check-inline me-0">
+          <input class="form-check-input" type="checkbox" id="yearFilterPartial" value="partial" checked>
+          <label class="form-check-label" for="yearFilterPartial"><span class="stat-dot stat-partial"></span>{{ _("Оплачено частично") }}</label>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0" id="collectionBreakdown">
+          <thead>
+            <tr>
+              <th>{{ _("Вид взноса") }}</th>
+              <th class="text-end">{{ _("Начислено") }}</th>
+              <th class="text-end">{{ _("Собрано") }}</th>
+              <th class="text-end">{{ _("Долг") }}</th>
+              <th class="text-end">%</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+          <tfoot></tfoot>
+        </table>
+      </div>
+      <p class="text-muted small mb-0 mt-2">{{ _("Без пени. Собрано — платежи, сделанные в этом году; долг — остаток начисленного за год на конец года (для текущего года — на сегодня). Строка вида взноса раскрывает счета с долгом за год, «Итого» — все сразу.") }}</p>
     </div>
   </div>
 </div>
+{% endif %}
+
+<script>
+// Разворачивание строк вида взноса и фильтр по чекбоксам легенды — общее
+// для обеих таблиц. Строка счёта видна, когда её группа развёрнута и её
+// вид (data-kind) отмечен в легенде; клик по «Итого» раскрывает или
+// сворачивает все группы.
+window.statTables = (function () {
+  function apply(table) {
+    var legend = document.querySelector('.stat-legend[data-table="' + table.id + '"]');
+    var kinds = {};
+    if (legend) legend.querySelectorAll("input").forEach(function (cb) { kinds[cb.value] = cb.checked; });
+    var expanded = {};
+    table.querySelectorAll(".stat-group.expanded").forEach(function (tr) { expanded[tr.dataset.group] = true; });
+    table.querySelectorAll(".stat-acc").forEach(function (tr) {
+      tr.hidden = !(expanded[tr.dataset.group] && kinds[tr.dataset.kind] !== false);
+    });
+  }
+  function init(table) {
+    if (!table) return;
+    table.addEventListener("click", function (e) {
+      if (e.target.closest("a")) return;
+      var group = e.target.closest(".stat-group.has-accounts");
+      if (group) {
+        group.classList.toggle("expanded");
+        apply(table);
+        return;
+      }
+      if (e.target.closest(".stat-total")) {
+        var groups = table.querySelectorAll(".stat-group.has-accounts");
+        var anyCollapsed = Array.prototype.some.call(groups, function (g) { return !g.classList.contains("expanded"); });
+        groups.forEach(function (g) { g.classList.toggle("expanded", anyCollapsed); });
+        apply(table);
+      }
+    });
+    var legend = document.querySelector('.stat-legend[data-table="' + table.id + '"]');
+    if (legend) legend.addEventListener("change", function () { apply(table); });
+    apply(table);
+  }
+  return { init: init, apply: apply };
+})();
+statTables.init(document.getElementById("accountStats"));
+</script>
+
+{% if collection_years %}
 <script src="{{ vendor_url('chart.js', 'chart.umd.js') }}"></script>
 <script src="{{ vendor_url('chartjs-adapter-date-fns', 'chartjs-adapter-date-fns.bundle.min.js') }}"></script>
 <script>
@@ -139,6 +222,8 @@
   var noDueText = {{ _("Крайний срок оплаты взносов не задан в реквизитах кооператива.") | tojson }};
   var noChargesText = {{ _("За этот год не было начислений.") | tojson }};
   var totalLabel = {{ _("Итого") | tojson }};
+  var accountLabel = {{ _("ЛС") | tojson }};
+  var accountUrl = {{ url_for("finance.member_account_detail", account_id=0) | tojson }};
   // Разделитель дробной части — как у серверного fmt2 (по локали).
   var decimalSep = {{ fmt2(0)[1:2] | tojson }};
   var currentDueIso = null;
@@ -147,15 +232,53 @@
 
   function fmtRub(v) { return v.toFixed(2).replace(".", decimalSep) + " ₽"; }
 
-  function breakdownRow(name, r) {
+  function td(text, className) {
+    var cell = document.createElement("td");
+    if (text !== null) cell.textContent = text;
+    if (className) cell.className = className;
+    return cell;
+  }
+
+  function sumCells(tr, r, debtClass) {
+    tr.appendChild(td(fmtRub(r.charged), "text-end"));
+    tr.appendChild(td(fmtRub(r.collected), "text-end"));
+    tr.appendChild(td(fmtRub(r.debt), "text-end" + (r.debt > 0 ? " " + debtClass : "")));
+    tr.appendChild(td(String(r.rate), "text-end"));
+  }
+
+  function groupRow(r, group) {
     var tr = document.createElement("tr");
-    [name, fmtRub(r.charged), fmtRub(r.collected), fmtRub(r.debt), String(r.rate)].forEach(function (text, i) {
-      var td = document.createElement("td");
-      td.textContent = text;
-      if (i > 0) td.className = "text-end";
-      if (i === 3 && r.debt > 0) td.className += " text-danger";
-      tr.appendChild(td);
-    });
+    tr.className = "stat-group" + (r.accounts.length ? " has-accounts" : "");
+    tr.dataset.group = group;
+    var name = td(null);
+    var chevron = document.createElement("span");
+    chevron.className = "stat-chevron";
+    if (r.accounts.length) chevron.innerHTML = '<i class="bi bi-chevron-right" aria-hidden="true"></i>';
+    name.appendChild(chevron);
+    name.appendChild(document.createTextNode(r.name));
+    tr.appendChild(name);
+    sumCells(tr, r, "text-danger");
+    return tr;
+  }
+
+  function accountRow(a, group) {
+    var tr = document.createElement("tr");
+    tr.className = "stat-acc small";
+    tr.dataset.group = group;
+    tr.dataset.kind = a.status;
+    tr.hidden = true;
+    var name = td(null);
+    var dot = document.createElement("span");
+    dot.className = "stat-dot stat-" + a.status;
+    var link = document.createElement("a");
+    link.href = accountUrl.replace(/0$/, String(a.id));
+    link.textContent = (a.garage ? "№" + a.garage + " · " : "") + a.person;
+    var number = document.createElement("span");
+    number.className = "text-muted ms-1";
+    number.textContent = accountLabel + " " + a.number;
+    name.append(dot, link, " ", number);
+    tr.appendChild(name);
+    sumCells(tr, a, "stat-" + a.status);
     return tr;
   }
 
@@ -163,10 +286,17 @@
     var tbody = breakdown.tBodies[0], tfoot = breakdown.tFoot;
     tbody.replaceChildren();
     tfoot.replaceChildren();
-    progress.by_type.forEach(function (r) { tbody.appendChild(breakdownRow(r.name, r)); });
-    var totalRow = breakdownRow(totalLabel, progress.total);
-    totalRow.className = "fw-bold border-top";
+    progress.by_type.forEach(function (r, i) {
+      var group = "year" + i;
+      tbody.appendChild(groupRow(r, group));
+      r.accounts.forEach(function (a) { tbody.appendChild(accountRow(a, group)); });
+    });
+    var totalRow = document.createElement("tr");
+    totalRow.className = "fw-bold border-top stat-total";
+    totalRow.appendChild(td(totalLabel));
+    sumCells(totalRow, progress.total, "text-danger");
     tfoot.appendChild(totalRow);
+    statTables.apply(breakdown);
   }
 
   // Пунктирная вертикальная линия на дне крайнего срока оплаты —
@@ -204,13 +334,13 @@
     breakdownWrap.hidden = false;
     currentDueIso = progress.due_date_iso;
     noteEl.textContent = progress.due_date ? (duePrefix + ": " + progress.due_date + ".") : noDueText;
+    renderBreakdown(progress);
 
     var points = progress.points.map(function (p) { return { x: p.date, y: p.rate }; });
     if (chart) {
       chart.data.datasets[0].data = points;
       chart.options.scales.yRub.max = progress.total_charged;
       chart.update();
-      renderBreakdown(progress);
       return;
     }
     chart = new Chart(canvas.getContext("2d"), {
@@ -247,6 +377,7 @@
     });
   }
 
+  statTables.init(breakdown);
   {% if collection_progress %}
   renderProgress({{ collection_progress|tojson }});
   {% endif %}

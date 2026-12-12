@@ -1038,6 +1038,10 @@ class AnnualReport(Base):
     budget_approved: Mapped[bool] = mapped_column(Boolean, default=False)
     budget_total: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     comment: Mapped[str | None] = mapped_column(Text)
+    # Слово председателя: что сделано за год — и линия развития: что
+    # предлагается правлению и собранию на следующий год (к проекту сметы).
+    summary_text: Mapped[str | None] = mapped_column(Text)
+    development_text: Mapped[str | None] = mapped_column(Text)
 
     meeting: Mapped["GeneralMeeting"] = relationship(back_populates="annual_report")
     spending_report_document: Mapped["Document | None"] = relationship(foreign_keys=[spending_report_document_id])
@@ -1102,6 +1106,9 @@ class BudgetSection(Base):
     year: Mapped[int] = mapped_column(Integer, index=True)
     name: Mapped[str] = mapped_column(String(255))
     is_target: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Обоснование раздела: зачем он и откуда сумма — идёт в годовой отчёт
+    # председателя рядом с проектом сметы.
+    note: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (UniqueConstraint("year", "name", name="uq_budget_section_year_name"),)
 

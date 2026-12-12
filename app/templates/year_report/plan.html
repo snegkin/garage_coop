@@ -86,6 +86,12 @@
             <button class="btn btn-sm btn-link text-danger p-0" title="{{ _('Удалить раздел') }}" aria-label="{{ _('Удалить раздел') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
           </form>
         </div>
+        <form method="post" action="{{ url_for('year_report.plan_section_note') }}" data-ajax class="mb-2">
+          <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="section" value="{{ sec.name }}">
+          <textarea class="form-control form-control-sm js-autosave" name="note" rows="{{ 2 if sec.note else 1 }}"
+                    placeholder="{{ _('Обоснование: зачем раздел и откуда сумма — пойдёт в годовой отчёт председателя') }}"
+                    aria-label="{{ _('Обоснование раздела') }}">{{ sec.note or "" }}</textarea>
+        </form>
         <div class="table-responsive">
         <table class="table table-sm bp-items mb-1">
           <thead class="small text-muted"><tr>

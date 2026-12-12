@@ -235,3 +235,54 @@ def test_budget_totals_keep_land_tax_apart(db, client):
     _report_with_next_budget(db, client)
     row = budget_totals_by_kind()[2027]
     assert row == {"membership": 3000.0, "target": 8000.0, "total": 11000.0, "land": 5000.0}
+
+
+def test_section_note_saved_and_shown_in_report(db, client):
+    from app.models import BudgetSection
+    report = _report_with_next_budget(db, client)
+    resp = client.post("/year-report/plan/sections/note",
+                       data={"year": "2027", "section": "Ремонт дороги", "note": "  Ямы у ворот 12–20  "})
+    assert resp.status_code == 302
+    assert db.query(BudgetSection).filter_by(year=2027, name="Ремонт дороги").one().note == "Ямы у ворот 12–20"
+    # Раздел без сохранённой строки: строка создаётся, тип — по названию.
+    client.post("/year-report/plan/sections/note", data={"year": "2027", "section": "Новый", "note": "x"})
+    assert db.query(BudgetSection).filter_by(year=2027, name="Новый").one().note == "x"
+
+    assert "Ямы у ворот 12–20" in client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    assert "Ямы у ворот 12–20" in client.get(f"/annual-reports/{report.id}").get_data(as_text=True)
+    assert "Ямы у ворот 12–20" in client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
+
+
+def test_chairman_texts_saved_and_printed(db, client):
+    report = _report_with_next_budget(db, client)
+    form = client.get(f"/annual-reports/{report.id}/edit").get_data(as_text=True)
+    # Заготовка линии развития — из проекта сметы.
+    assert "js-draft" in form and "На 2027 год предлагается смета на 16" in form
+
+    client.post(f"/annual-reports/{report.id}/edit", data={
+        "year": "2026", "summary_text": "Заменили проводку в ряду А.",
+        "development_text": "Предлагаем отремонтировать дорогу.",
+    })
+    db.expire_all()
+    assert (report.summary_text, report.development_text) == \
+        ("Заменили проводку в ряду А.", "Предлагаем отремонтировать дорогу.")
+    page = client.get(f"/annual-reports/{report.id}").get_data(as_text=True)
+    assert "Заменили проводку в ряду А." in page and "Предлагаем отремонтировать дорогу." in page
+
+    printed = client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
+    assert "1. Что сделано за 2026 год" in printed
+    assert "Линия развития на 2027 год" in printed
+    assert printed.index("Линия развития на 2027 год") < printed.index("Проект сметы на 2027 год")
+    without = client.get(f"/annual-reports/{report.id}/print?summary=0&development=0").get_data(as_text=True)
+    assert "Заменили проводку" not in without and "Предлагаем отремонтировать" not in without
+
+
+def test_new_report_form_offers_drafts(db, client):
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    meeting = _make_meeting(db)
+    db.commit()
+    login(client, "chair1", "pass12345")
+    resp = client.get(f"/annual-reports/new/{meeting.id}")
+    assert resp.status_code == 200
+    assert "js-draft" in resp.get_data(as_text=True)
+    assert db.query(AnnualReport).count() == 0

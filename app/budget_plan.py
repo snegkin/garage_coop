@@ -41,8 +41,8 @@ def year_sections(year: int) -> list[dict]:
     которых позиций пока нет (только что добавленные), — в конце."""
     items = (database.db_session.query(BudgetItem).filter(BudgetItem.year == year)
              .order_by(BudgetItem.position, BudgetItem.id).all())
-    saved = {row.name: row.is_target
-             for row in database.db_session.query(BudgetSection).filter(BudgetSection.year == year)}
+    rows = {row.name: row for row in database.db_session.query(BudgetSection).filter(BudgetSection.year == year)}
+    saved = {name: row.is_target for name, row in rows.items()}
     sections: dict[str, dict] = {}
     for item in items:
         sections.setdefault(item.section, {"name": item.section, "items": []})["items"].append(item)
@@ -53,6 +53,7 @@ def year_sections(year: int) -> list[dict]:
         sec["kind_saved"] = sec["name"] in saved
         sec["is_target"] = saved[sec["name"]] if sec["name"] in saved else guess_section_target(sec["name"])
         sec["amount"] = sum((i.amount for i in sec["items"]), Decimal("0"))
+        sec["note"] = rows[sec["name"]].note if sec["name"] in rows else None
     return result
 
 
@@ -304,6 +305,22 @@ def plan_rename_section():
     row = database.db_session.query(BudgetSection).filter_by(year=year, name=old).first()
     if row is not None:
         row.name = new
+    database.db_session.commit()
+    return _plan_redirect(year)
+
+
+@bp.route("/plan/sections/note", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def plan_section_note():
+    """Обоснование раздела сметы — для годового отчёта председателя."""
+    year = request.form.get("year", type=int)
+    name = _section_name(request.form.get("section"))
+    if year is None or not name:
+        abort(400)
+    _ensure_section(year, name)
+    database.db_session.flush()
+    row = database.db_session.query(BudgetSection).filter_by(year=year, name=name).one()
+    row.note = (request.form.get("note") or "").strip() or None
     database.db_session.commit()
     return _plan_redirect(year)
 

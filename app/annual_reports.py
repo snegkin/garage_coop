@@ -13,6 +13,12 @@ app/models.py). Создать/изменить отчёт может тольк
 N+1 — из «Планирования сметы» (budget_plan) рядом с планом и фактом года
 N, расчёт взносов на N+1 — из сметы. Печатная версия (print_report) —
 один документ на бланке кооператива для правления и общего собрания.
+
+Своими словами председатель пишет два текста: что сделано за год
+(summary_text) и линию развития — что предлагается на следующий год
+(development_text); к каждому разделу сметы — обоснование
+(BudgetSection.note, на странице сметы). Для текстов есть заготовка из
+цифр отчёта (draft_texts) — её правят, а не пишут с нуля.
 """
 import datetime as dt
 from decimal import Decimal
@@ -22,7 +28,7 @@ from werkzeug.utils import secure_filename
 
 from . import database
 from . import audit
-from .i18n import translate as _, parse_optional_decimal
+from .i18n import fmt2, translate as _, parse_optional_decimal
 from .auth import login_required, roles_required
 from .models import AnnualReport, FeeRate, FeeType, GeneralMeeting, Document, DocumentType, RoleEnum
 from .uploads import save_upload
@@ -108,7 +114,7 @@ def report_data(report: AnnualReport) -> dict:
         prev = this_year.get(sec["name"])
         sections.append({
             "name": sec["name"], "is_target": sec["is_target"], "is_land_tax": is_land_tax_section(sec["name"]),
-            "amount": sec["amount"], "items": sec["items"],
+            "amount": sec["amount"], "items": sec["items"], "note": sec["note"],
             "prev_plan": prev["plan"] if prev else None, "prev_fact": prev["fact"] if prev else None,
         })
     land = sum((s["amount"] for s in sections if s["is_land_tax"]), Decimal("0"))
@@ -147,6 +153,55 @@ def report_data(report: AnnualReport) -> dict:
     }
 
 
+def draft_texts(data: dict) -> dict[str, str]:
+    """Заготовки слова председателя и линии развития из цифр отчёта —
+    кнопка «заготовка» в форме подставляет их в пустое поле."""
+    year, next_year = data["year"], data["next_year"]
+    total = data["income"]["total"]
+    summary = [_("В {year} году начислено {charged} ₽, получено {received} ₽, потрачено {spent} ₽.",
+                 year=year, charged=fmt2(total["charged"]), received=fmt2(total["received"]),
+                 spent=fmt2(data["spending"]["total"]))]
+    if total.get("rate") is not None:
+        summary.append(_("Из начисленного за год собрано {rate}%.", rate=total["rate"]))
+    plan_fact = data["plan_fact"]
+    if plan_fact["sections"]:
+        if plan_fact["meter"]["rate"] is not None:
+            summary.append(_("Смета исполнена на {rate}%.", rate=plan_fact["meter"]["rate"]))
+        summary.append("")
+        summary.append(_("По разделам сметы:"))
+        for sec in plan_fact["sections"]:
+            summary.append(_("• {name}: план {plan} ₽, сделано на {fact} ₽.",
+                             name=sec["name"], plan=fmt2(sec["plan"]), fact=fmt2(sec["fact"])))
+    debts = data["debts"]
+    if debts["total_debt_accounts"]:
+        summary.append("")
+        summary.append(_("Задолженность на сегодня: {count} счетов на {amount} ₽.",
+                         count=debts["total_debt_accounts"], amount=fmt2(-debts["total_debt"])))
+
+    nb, fees = data["next_budget"], data["fees"]
+    development = []
+    if nb["sections"]:
+        development.append(_("На {year} год предлагается смета на {total} ₽.", year=next_year, total=fmt2(nb["total"])))
+        if fees["membership"]["per_garage"]:
+            development.append(_("Членский взнос — около {amount} ₽ с гаража.",
+                                 amount=fmt2(fees["membership"]["per_garage"])))
+        if fees["target"]["per_garage"]:
+            development.append(_("Целевой взнос — около {amount} ₽ с гаража.",
+                                 amount=fmt2(fees["target"]["per_garage"])))
+        development.append("")
+        for sec in nb["sections"]:
+            line = _("• {name}: {amount} ₽.", name=sec["name"], amount=fmt2(sec["amount"]))
+            if sec["prev_fact"] is not None:
+                line = _("• {name}: {amount} ₽ (в {year} году потрачено {fact} ₽).", name=sec["name"],
+                         amount=fmt2(sec["amount"]), year=year, fact=fmt2(sec["prev_fact"]))
+            if sec["note"]:
+                line += " " + sec["note"]
+            development.append(line)
+    else:
+        development.append(_("Смета на {year} год ещё не составлена.", year=next_year))
+    return {"summary": "\n".join(summary), "development": "\n".join(development)}
+
+
 def proposed_fee_amounts(data: dict) -> dict[str, Decimal]:
     """Код вида взноса → сумма с гаража по проекту сметы (для подсказки в
     форме ставок)."""
@@ -169,8 +224,10 @@ def view(report_id):
     return render_template("annual_reports/view.html", report=report, data=report_data(report))
 
 
-PRINT_PARTS = ("income", "spending", "plan", "electricity", "collection", "next_budget", "next_items", "fees")
-PRINT_PARTS_DEFAULT = {"income", "spending", "plan", "collection", "next_budget", "next_items", "fees"}
+PRINT_PARTS = ("summary", "income", "spending", "plan", "electricity", "collection",
+               "development", "next_budget", "next_items", "fees")
+PRINT_PARTS_DEFAULT = {"summary", "income", "spending", "plan", "collection",
+                       "development", "next_budget", "next_items", "fees"}
 
 
 @bp.route("/<int:report_id>/print")
@@ -216,6 +273,8 @@ def create(meeting_id):
             budget_total=parse_optional_decimal(f.get("budget_total")),
             budget_approved=bool(f.get("budget_approved")),
             comment=f.get("comment") or None,
+            summary_text=(f.get("summary_text") or "").strip() or None,
+            development_text=(f.get("development_text") or "").strip() or None,
         )
         report.spending_report_document_id = _save_report_document(
             request.files.get("spending_report_file"), DocumentType.REPORT,
@@ -236,9 +295,14 @@ def create(meeting_id):
         flash(_("Годовой отчёт сохранён."), "success")
         return redirect(url_for("annual_reports.view", report_id=report.id))
 
+    # Отчёта ещё нет — цифры для подсказок по году собрания (не в сессии:
+    # ничего не сохраняется).
+    data = report_data(AnnualReport(year=meeting.date.year))
     return render_template(
         "annual_reports/form.html", report=None, meeting=meeting,
-        fee_types=_rated_fee_types(), rates_by_fee_type={}, proposed={},
+        fee_types=_rated_fee_types(), rates_by_fee_type={},
+        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
+        drafts=draft_texts(data),
     )
 
 
@@ -255,6 +319,8 @@ def edit(report_id):
         report.budget_total = parse_optional_decimal(f.get("budget_total"))
         report.budget_approved = bool(f.get("budget_approved"))
         report.comment = f.get("comment") or None
+        report.summary_text = (f.get("summary_text") or "").strip() or None
+        report.development_text = (f.get("development_text") or "").strip() or None
 
         new_spending_id = _save_report_document(
             request.files.get("spending_report_file"), DocumentType.REPORT,
@@ -284,4 +350,5 @@ def edit(report_id):
         "annual_reports/form.html", report=report, meeting=report.meeting,
         fee_types=_rated_fee_types(), rates_by_fee_type=rates_by_fee_type,
         proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
+        drafts=draft_texts(data),
     )

@@ -21,11 +21,13 @@
     <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('annual_reports.view', report_id=report.id) }}">{{ _("Назад") }}</a>
   </div>
   <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
+    {% if report.summary_text %}{{ part_box("summary", _("что сделано")) }}{% endif %}
     {{ part_box("income", _("поступления")) }}
     {{ part_box("spending", _("траты")) }}
     {{ part_box("plan", _("смета и факт")) }}
     {% if electricity %}{{ part_box("electricity", _("электроэнергия")) }}{% endif %}
     {{ part_box("collection", _("собираемость и долги")) }}
+    {% if report.development_text %}{{ part_box("development", _("линия развития")) }}{% endif %}
     {{ part_box("next_budget", _("смета на следующий год")) }}
     {{ part_box("next_items", _("позиции новой сметы")) }}
     {{ part_box("fees", _("взносы")) }}
@@ -40,6 +42,12 @@
   <p class="print-title mt-4">{{ _("Отчёт председателя за {year} год", year=year) }}</p>
   <p class="print-subtitle">{{ _("и проект сметы на {year} год", year=next_year) }}</p>
   <p class="print-meta">{{ _("к общему собранию {date}", date=fmt_date(report.meeting.date)) }} · {{ _("по состоянию на") }} {{ fmt_date(today) }}</p>
+
+  {% if "summary" in parts and report.summary_text %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Что сделано за {year} год", year=year) }}</h2>
+  <p class="print-text">{{ report.summary_text }}</p>
+  {% endif %}
 
   {% include "year_report/_print_sections.html" %}
 
@@ -65,6 +73,12 @@
   {% endif %}
   {% endif %}
 
+  {% if "development" in parts and report.development_text %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Линия развития на {year} год", year=next_year) }}</h2>
+  <p class="print-text">{{ report.development_text }}</p>
+  {% endif %}
+
   {% if "next_budget" in parts %}
   {% set nb = next_budget %}
   {% set n.i = n.i + 1 %}
@@ -76,7 +90,8 @@
     <tbody>
       {% for s in nb.sections %}
       <tr class="{{ 'group' if 'next_items' in parts }}">
-        <td>{{ s.name }}{% if s.is_target %} ({{ _("целевой") }}){% endif %}</td>
+        <td>{{ s.name }}{% if s.is_target %} ({{ _("целевой") }}){% endif %}
+          {% if s.note %}<div class="print-cell-note">{{ s.note }}</div>{% endif %}</td>
         <td class="num">{{ fmt2(s.prev_plan) if s.prev_plan is not none else "—" }}</td>
         <td class="num">{{ fmt2(s.prev_fact) if s.prev_fact is not none else "—" }}</td>
         <td class="num">{{ fmt2(s.amount) }}</td>

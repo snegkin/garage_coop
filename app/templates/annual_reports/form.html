@@ -44,6 +44,22 @@
     <div class="form-text">{{ _("Загрузка нового файла заменяет прежний. Если файл не выбран, ранее загруженный сохраняется.") }}</div>
   </div>
 
+  {% macro text_field(name, label, hint, value) %}
+  <div class="mb-3">
+    <div class="d-flex justify-content-between align-items-baseline gap-2">
+      <label class="form-label" for="{{ name }}">{{ label }}</label>
+      {% if drafts and drafts[name.replace("_text", "")] %}
+      <button type="button" class="btn btn-link btn-sm p-0 js-draft" data-target="{{ name }}" data-value="{{ drafts[name.replace('_text', '')] }}"
+              title="{{ _('Подставить текст, собранный из цифр отчёта, — дальше его можно править') }}">{{ _("заготовка") }}</button>
+      {% endif %}
+    </div>
+    <textarea class="form-control" id="{{ name }}" name="{{ name }}" rows="6">{{ value or "" }}</textarea>
+    <div class="form-text">{{ hint }}</div>
+  </div>
+  {% endmacro %}
+  {{ text_field("summary_text", _("Что сделано за год"), _("Слово председателя: что сделано, что не получилось и почему. В печатной версии — первым разделом."), report.summary_text if report else "") }}
+  {{ text_field("development_text", _("Линия развития на следующий год"), _("Что предлагается правлению и собранию: какие работы, зачем, во что обойдутся. В печатной версии — перед проектом сметы. Обоснования отдельных разделов пишутся на странице сметы."), report.development_text if report else "") }}
+
   <div class="mb-3">
     <label class="form-label d-block">{{ _("Ставки взносов на следующий год") }}</label>
     <table class="table table-sm bg-body">
@@ -87,6 +103,15 @@ document.addEventListener("click", function (e) {
   if (!btn) return;
   var input = btn.closest("form").querySelector("[name='" + btn.dataset.target + "']");
   if (input) { input.value = btn.dataset.value; input.focus(); }
+});
+// «Заготовка» — текст из цифр отчёта; написанное не затираем без спроса.
+document.addEventListener("click", function (e) {
+  var btn = e.target.closest(".js-draft");
+  if (!btn) return;
+  var area = document.getElementById(btn.dataset.target);
+  if (area.value.trim() && !confirm({{ _("Заменить написанный текст заготовкой?")|tojson }})) return;
+  area.value = btn.dataset.value;
+  area.focus();
 });
 </script>
 {% endblock %}

@@ -38,6 +38,13 @@
 {# --- Итоги года N --- #}
 <div class="card bg-body mb-3">
   <div class="card-body">
+    {% if report.summary_text %}
+    <h5 class="card-title">{{ _("Что сделано за {year} год", year=d.year) }}</h5>
+    <p style="white-space: pre-line">{{ report.summary_text }}</p>
+    {% elif is_chairman() %}
+    <p class="small text-muted">{{ _("Слово председателя о сделанном за год пока не написано.") }}
+      <a href="{{ url_for('annual_reports.edit', report_id=report.id) }}">{{ _("Написать") }}</a></p>
+    {% endif %}
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
       <h5 class="card-title mb-0">{{ _("Итоги {year} года", year=d.year) }}</h5>
       {% if is_chairman() %}<a class="small" href="{{ url_for('year_report.view', year=d.year) }}">{{ _("Подробно — «Финансы за год»") }}</a>{% endif %}
@@ -79,6 +86,12 @@
       <h5 class="card-title mb-0">{{ _("Смета на {year} год", year=d.next_year) }}</h5>
       {% if is_chairman() %}<a class="small" href="{{ url_for('year_report.plan_view', year=d.next_year) }}">{{ _("Составить — «Планирование сметы»") if not nb.sections else _("Изменить — «Планирование сметы»") }}</a>{% endif %}
     </div>
+    {% if report.development_text %}
+    <p style="white-space: pre-line">{{ report.development_text }}</p>
+    {% elif is_chairman() %}
+    <p class="small text-muted">{{ _("Линия развития — что предлагается на следующий год — пока не написана.") }}
+      <a href="{{ url_for('annual_reports.edit', report_id=report.id) }}">{{ _("Написать") }}</a></p>
+    {% endif %}
     {% if nb.sections %}
     <div class="table-responsive">
       <table class="table table-sm mb-0">
@@ -90,7 +103,8 @@
         <tbody>
           {% for s in nb.sections %}
           <tr>
-            <td>{{ s.name }}{% if s.is_target %} <span class="badge text-bg-warning fw-normal">{{ _("целевой") }}</span>{% endif %}</td>
+            <td>{{ s.name }}{% if s.is_target %} <span class="badge text-bg-warning fw-normal">{{ _("целевой") }}</span>{% endif %}
+              {% if s.note %}<div class="small text-muted" style="white-space: pre-line">{{ s.note }}</div>{% endif %}</td>
             <td class="text-end text-muted">{{ fmt2(s.prev_plan) if s.prev_plan is not none else "—" }}</td>
             <td class="text-end text-muted">{{ fmt2(s.prev_fact) if s.prev_fact is not none else "—" }}</td>
             <td class="text-end">{{ fmt2(s.amount) }}</td>

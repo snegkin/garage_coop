@@ -181,7 +181,8 @@
     <div class="card h-100 yr-tile"><div class="card-body">
       <div class="small text-muted">{{ _("Получено") }}</div>
       <div class="value">{{ fmt2(income.total.received) }} ₽</div>
-      <div class="small text-muted">{% if income.total.rate is not none %}{{ _("{rate}% от начисленного", rate=income.total.rate) }}{% else %}&nbsp;{% endif %}
+      <div class="small text-muted">{% if income.total.rate is not none %}{{ _("{rate}% начисленного за год собрано", rate=income.total.rate) }}{% else %}&nbsp;{% endif %}
+        {% if income.total.past_years %}<br>{{ _("в т.ч. долги прошлых лет {amount} ₽", amount=fmt2(income.total.past_years)) }}{% endif %}
         {% if source == "all" and income.cash_received %}<br>{{ _("из них наличными {amount} ₽", amount=fmt2(income.cash_received)) }}{% endif %}</div>
     </div></div>
   </div>
@@ -283,7 +284,7 @@
         <div class="col-12 col-md-8">
           <div class="table-responsive">
           <table class="table table-sm mb-0 yr-table">
-            <thead><tr><th>{{ _("Вид") }}</th><th class="text-end">{{ _("Начислено") }}</th><th class="text-end">{{ _("Получено") }}</th><th class="text-end">%</th></tr></thead>
+            <thead><tr><th>{{ _("Вид") }}</th><th class="text-end">{{ _("Начислено") }}</th><th class="text-end">{{ _("Получено") }}</th><th class="text-end">{{ _("За этот год") }}</th><th class="text-end">%</th></tr></thead>
             <tbody>
               {% for r in income.rows %}
               <tr>
@@ -297,10 +298,11 @@
                 </td>
                 <td class="text-end">{{ fmt2(r.charged) }}</td>
                 <td class="text-end">{{ fmt2(r.received) }}</td>
+                <td class="text-end">{{ fmt2(r.for_year) }}</td>
                 <td class="text-end">{{ r.rate if r.rate is not none else "—" }}</td>
               </tr>
               {% if r.payments %}
-              <tr class="yr-detail-row" hidden><td colspan="4">
+              <tr class="yr-detail-row" hidden><td colspan="5">
                     {% if r.payments|length > 10 %}
                     <input type="search" class="form-control form-control-sm mt-1 js-list-filter" placeholder="{{ _('Гараж, счёт или фамилия') }}" aria-label="{{ _('Фильтр платежей') }}">
                     {% endif %}
@@ -324,13 +326,14 @@
               <td>{{ _("Итого") }}</td>
               <td class="text-end">{{ fmt2(income.total.charged) }}</td>
               <td class="text-end">{{ fmt2(income.total.received) }}</td>
+              <td class="text-end">{{ fmt2(income.total.for_year) }}</td>
               <td class="text-end">{{ income.total.rate if income.total.rate is not none else "—" }}</td>
             </tr></tfoot>
           </table>
           </div>
         </div>
       </div>
-      <p class="text-muted small mb-0 mt-2">{{ _("Начислено — начисления за этот год; получено — платежи, поступившие в этом году (в том числе долги прошлых лет). Без зачётов между счетами и списаний пени.") }}</p>
+      <p class="text-muted small mb-0 mt-2">{{ _("Начислено — начисления за этот год; получено — платежи, поступившие в этом году (в том числе долги прошлых лет и авансы); за этот год — часть полученного, погасившая начисления этого года, от неё и процент. Без зачётов между счетами и списаний пени.") }}</p>
 
       {% if budget.sections and budget.funding.charged %}
       {% set fund = budget.funding %}

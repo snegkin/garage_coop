@@ -1137,3 +1137,35 @@ def test_owed_block_can_be_marked_read_until_debts_change(app, db, client):
     db.commit()
     with app.test_request_context():
         assert attention.counts(db.query(User).filter_by(username="chair").one())["owed"] == 1
+
+
+def test_income_rate_counts_only_this_years_charges(db, app):
+    """Процент — собираемость начислений года: погашение долга прошлого
+    года и аванс входят в «получено», но не в «за этот год» и не в %."""
+    from app.accounting import reallocate_member_charges
+    from app.models import Charge, FeeType, MemberAccount, Payment
+    from tests.conftest import make_garage, make_person
+    membership = FeeType(code="membership", name="Членский взнос")
+    db.add(membership)
+    person, garage = make_person(db), make_garage(db)
+    acc = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type=membership, account_number="10020")
+    db.add(acc)
+    db.flush()
+    db.add_all([
+        Charge(account_id=acc.id, year=2025, amount=Decimal("300")),
+        Charge(account_id=acc.id, year=2026, amount=Decimal("1000")),
+        # 300 закрывают 2025-й, 600 — часть 2026-го, остаток 400 — долг года
+        Payment(account_id=acc.id, date=dt.date(2026, 3, 1), amount=Decimal("900")),
+    ])
+    db.flush()
+    reallocate_member_charges(acc)
+    db.commit()
+
+    with app.test_request_context("/year-report/?year=2026"):
+        from app.year_report import _income
+        income = _income(2026)
+    row = next(r for r in income["rows"] if r["code"] == "membership")
+    assert (row["charged"], row["received"], row["for_year"], row["past_years"]) == (
+        Decimal("1000"), Decimal("900"), Decimal("600"), Decimal("300"))
+    assert row["rate"] == 60.0
+    assert income["total"]["rate"] == 60.0 and income["total"]["past_years"] == Decimal("300")

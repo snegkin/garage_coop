@@ -3040,7 +3040,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Счетов": "Accounts",
         "С долгом": "In debt",
         "Итоговый баланс": "Total balance",
-        "Без учёта архивных счетов (закрытых при смене собственника гаража).": "Excludes archived accounts (closed on garage ownership transfer).",
+        "На сегодня, за все годы. Строка вида взноса раскрывает счета с долгом или переплатой, «Итого» — все сразу. Без учёта архивных счетов (закрытых при смене собственника гаража).":
+            "As of today, all years. A fee type row expands accounts with a debt or overpayment, “Total” expands all. Excludes archived accounts (closed on garage ownership transfer).",
+        "Переплата": "Overpayment",
+        "С переплатой": "Overpaid",
+        "Не оплачено": "Unpaid",
+        "Оплачено частично": "Partially paid",
+        "ЛС": "Acc.",
 
         # finance/member_accounts.html — график собираемости в течение года
         "Собираемость взносов в течение года": "Dues collection progress within the year",
@@ -3109,8 +3115,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Суммы в рублях. Цвет суммы «Оплачено» — оплачено полностью/частично/не оплачено, «—» — начислений не было. Наведите на «Оплачено», чтобы увидеть остаток долга.":
             "Amounts in rubles. The “Paid” amount color — fully/partially/not paid, “—” — nothing was charged. Hover “Paid” to see the remaining debt.",
         "Собрано": "Collected",
-        "Без пени. Собрано — платежи, сделанные в этом году; долг — остаток начисленного за год на конец года (для текущего года — на сегодня).":
-            "Penalties excluded. Collected — payments made within this year; debt — the year's charges left unpaid at year end (today, for the current year).",
+        "Без пени. Собрано — платежи, сделанные в этом году; долг — остаток начисленного за год на конец года (для текущего года — на сегодня). Строка вида взноса раскрывает счета с долгом за год, «Итого» — все сразу.":
+            "Penalties excluded. Collected — payments made within this year; debt — the year's charges left unpaid at year end (today, for the current year). A fee type row expands accounts with a debt for the year, “Total” expands all.",
 
         # garages/list.html, persons/list.html — подсветка строк + легенда
         "Нет счётчика электричества": "No electricity meter",
@@ -4625,7 +4631,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Начислено за год": "Charged for the year",
         "план поступлений": "planned income",
         "Получено": "Received",
-        "{rate}% от начисленного": "{rate}% of charged",
+        "{rate}% начисленного за год собрано": "{rate}% of the year's charges collected",
+        "в т.ч. долги прошлых лет {amount} ₽": "incl. prior-year debts {amount} ₽",
+        "За этот год": "For this year",
         "По смете": "Budgeted",
         "план расходов": "planned spending",
         "Потрачено": "Spent",
@@ -4635,7 +4643,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "В выписке банка за этот год есть списания без расхода у контрагента: {count} на {amount} ₽ — в «Потрачено» они пока не входят.": "The bank statement for this year has debits with no vendor expense: {count} totalling {amount} ₽ — they are not yet included in “Spent”.",
         "Разобрать": "Review",
         "Поступления по видам взноса": "Income by fee type",
-        "Начислено — начисления за этот год; получено — платежи, поступившие в этом году (в том числе долги прошлых лет). Без зачётов между счетами и списаний пени.": "Charged — charges for this year; received — payments received during this year (including prior-year debts). Excludes offsets between accounts and penalty write-offs.",
+        "Начислено — начисления за этот год; получено — платежи, поступившие в этом году (в том числе долги прошлых лет и авансы); за этот год — часть полученного, погасившая начисления этого года, от неё и процент. Без зачётов между счетами и списаний пени.": "Charged — charges for this year; received — payments received during this year (including prior-year debts and advances); for this year — the part of received that paid this year's charges, the percentage is based on it. Excludes offsets between accounts and penalty write-offs.",
         "За этот год нет ни начислений, ни платежей.": "No charges or payments for this year.",
         "На что потрачено": "What the money was spent on",
         "Расходы у контрагентов с датой в этом году (у электроэнергии — месяц потребления).": "Vendor expenses dated this year (for electricity — the consumption month).",

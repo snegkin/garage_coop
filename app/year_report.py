@@ -790,7 +790,14 @@ def is_cash_expense(expense: Expense) -> bool:
 
 def _income(year: int) -> dict:
     """Начислено за год и получено в течение года (по дате платежа) — по
-    видам взноса; пеня — одной строкой «Пеня» на все виды."""
+    видам взноса; пеня — одной строкой «Пеня» на все виды.
+
+    for_year — часть полученного, ушедшая в счёт начислений этого же года
+    (ChargeAllocation), past_years — в счёт долгов прошлых лет; остаток
+    полученного — переплата/аванс, ещё не разнесённые. Процент (rate) —
+    собираемость начислений года: for_year / charged, а не всё полученное
+    / начисленное — иначе погашение старых долгов маскирует недобор года
+    и процент стремится к 100 при живых долгах (ср. «Статистика взносов»)."""
     fee_types = {ft.id: ft for ft in database.db_session.query(FeeType).all()}
     electricity = next((ft for ft in fee_types.values() if ft.code == "electricity"), None)
     electricity_name = electricity.name if electricity else _("Электроэнергия")
@@ -812,7 +819,8 @@ def _income(year: int) -> dict:
 
     def _row(name: str, code: str | None = None, color: str | None = None) -> dict:
         row = rows.setdefault(name, {"name": name, "code": code, "color": None,
-                                     "charged": Decimal("0"), "received": Decimal("0"), "payments": []})
+                                     "charged": Decimal("0"), "received": Decimal("0"),
+                                     "for_year": Decimal("0"), "past_years": Decimal("0"), "payments": []})
         row["color"] = row["color"] or color
         return row
 
@@ -827,9 +835,11 @@ def _income(year: int) -> dict:
         .filter(Charge.year == year)
         .all()
     )
+    year_charge_ids: set[int] = set()
     for charge in charges:
         if charge.related_person_id is not None or _is_tech(charge.comment, _TECH_CHARGE_PREFIXES):
             continue
+        year_charge_ids.add(charge.id)
         fee_type = charge.account.fee_type if charge.account is not None else charge.fee_type
         _row(_name_for(fee_type, charge.account is None), _code_for(fee_type, charge.account is None),
              _color_for(fee_type, charge.account is None))["charged"] += charge.amount
@@ -847,6 +857,21 @@ def _income(year: int) -> dict:
     bank_only = current_source() == "bank"
     via_bank = bank_payment_ids()
     cash_received = Decimal("0")
+    # Разнесение платежей года по годам начислений: payment_id → (в счёт
+    # этого года, в счёт прошлых лет).
+    allocated: dict[int, list[Decimal]] = {}
+    if payments:
+        for payment_id, charge_id, charge_year, amount in (
+            database.db_session.query(ChargeAllocation.payment_id, Charge.id, Charge.year, ChargeAllocation.amount)
+            .join(Charge, ChargeAllocation.charge_id == Charge.id)
+            .join(Payment, ChargeAllocation.payment_id == Payment.id)
+            .filter(Payment.date >= dt.date(year, 1, 1), Payment.date <= dt.date(year, 12, 31))
+        ):
+            split = allocated.setdefault(payment_id, [Decimal("0"), Decimal("0")])
+            if charge_id in year_charge_ids:
+                split[0] += amount
+            elif charge_year < year:
+                split[1] += amount
     for payment in payments:
         if (payment.related_person_id is not None or payment.offset_charge_id is not None
                 or payment.amnesty_for_charge_id is not None
@@ -864,6 +889,9 @@ def _income(year: int) -> dict:
         row = _row(_name_for(fee_type, payment.account is None), _code_for(fee_type, payment.account is None),
                    _color_for(fee_type, payment.account is None))
         row["received"] += payment.amount
+        for_year, past_years = allocated.get(payment.id, (Decimal("0"), Decimal("0")))
+        row["for_year"] += for_year
+        row["past_years"] += past_years
         # Для раскрытия строки: кто и когда заплатил (гараж, счёт, плательщик).
         account = payment.account
         row["payments"].append({
@@ -874,12 +902,10 @@ def _income(year: int) -> dict:
 
     ordered = sorted(rows.values(), key=lambda r: (-r["received"], -r["charged"]))
     for r in ordered:
-        r["rate"] = _percent(r["received"], r["charged"])
-    total = {
-        "charged": sum((r["charged"] for r in ordered), Decimal("0")),
-        "received": sum((r["received"] for r in ordered), Decimal("0")),
-    }
-    total["rate"] = _percent(total["received"], total["charged"])
+        r["rate"] = _percent(r["for_year"], r["charged"])
+    total = {key: sum((r[key] for r in ordered), Decimal("0"))
+             for key in ("charged", "received", "for_year", "past_years")}
+    total["rate"] = _percent(total["for_year"], total["charged"])
     return {"rows": ordered, "total": total, "cash_received": cash_received}
 
 

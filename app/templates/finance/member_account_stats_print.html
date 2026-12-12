@@ -139,6 +139,6 @@
   <p>{{ _("Счетов пока нет.") }}</p>
   {% endif %}
 
-  {{ legal.signature_block(chairman, today) }}
+  {{ legal.signature_block(chairman, today, stamp=False) }}
 </div>
 {% endblock %}

@@ -203,6 +203,6 @@
   <p class="print-note">{{ _("Расчёт на дату просмотра по настройкам электроэнергии (процент потерь, Вт на счётчик, наружное освещение) и текущему тарифу — только для наглядности: это часть тех же счетов, отдельно нигде не учитывается.") }}</p>
   {% endif %}
 
-  {{ legal.signature_block(chairman, today) }}
+  {{ legal.signature_block(chairman, today, stamp=False) }}
 </div>
 {% endblock %}

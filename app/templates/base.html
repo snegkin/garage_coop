@@ -2547,6 +2547,11 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
 @media print {
   .bottom-nav { display: none !important; }
   body { padding-bottom: 0 !important; }
+  /* Серый фон страницы (bg-body-tertiary — с !important, перебивает
+     «background: #fff» печатных стилей) и нижний отступ контейнера на
+     бумаге давали серую полосу под документом. */
+  html body.bg-body-tertiary { background: #fff !important; }
+  #mainContent { padding-bottom: 0 !important; }
   /* Интерфейс, не часть документа — на бланк при печати не попадает:
      незакрытые уведомления («Документ сохранён…»), пузыри и окна чатов
      правления/ревизионной комиссии. */

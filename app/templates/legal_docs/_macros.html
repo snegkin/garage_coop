@@ -16,7 +16,8 @@
 {% endmacro %}
 
 
-{% macro signature_block(chairman, date=None, role=None) %}
+{# stamp=False — без места «М.П.»: отчёты, где печать ставят на полях. #}
+{% macro signature_block(chairman, date=None, role=None, stamp=True) %}
 <div class="print-signatures">
   <div class="signature-rows">
     <div class="signature-line">
@@ -25,7 +26,7 @@
       {% if date %}<span class="sig-date">{{ fmt_date(date) }}</span>{% endif %}
     </div>
   </div>
-  {{ stamp_place() }}
+  {% if stamp %}{{ stamp_place() }}{% endif %}
 </div>
 {% endmacro %}
 

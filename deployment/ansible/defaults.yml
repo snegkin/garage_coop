@@ -4,7 +4,7 @@
 timezone: Europe/Moscow            # времена в crontab ниже — по нему
 swap_size_mb: 1024                 # 0 — не создавать /swapfile
 ssh_port: 22
-install_ffmpeg: "{{ 'dvr_snapshot' in cron_enable }}"  # кадры с камер: ставится сам, если включён dvr_snapshot
+install_ffmpeg: "{{ 'dvr_snapshot' in cron_enable or 'dvr_video' in cron_enable }}"  # кадры и видео с камер: ставится сам, если включены dvr_snapshot/dvr_video
 install_fail2ban: true
 
 app_repo_url: git@github.com:snegkin/garage_coop.git
@@ -167,6 +167,9 @@ cron_jobs:
   - {name: recognize_field_photos,     minute: "*",   retired: true}
   - {name: poll_ewelink,               minute: "*",   enabled: false}
   - {name: dvr_snapshot,               minute: "*/5", enabled: false}
+  # Очередь запросов видео из архива регистратора: без работы — одна проверка
+  # sqlite3, приложение не поднимается (scripts/dvr_video.sh).
+  - {name: dvr_video,                  minute: "*",   enabled: false}
 
 # Включить/выключить задачи из списка выше по имени, не копируя его целиком:
 #   cron_enable: [dvr_snapshot, poll_messengers]

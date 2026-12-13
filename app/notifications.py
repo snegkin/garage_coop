@@ -556,6 +556,10 @@ BOARD_EVENT_GROUPS = {
         "actions": ("cooperative.settings_edit", "cooperative.features", "mailbox.*", "telegram.*", "max.*", "disk_exchange.*", "external_login.*", "sms.*", "postal_api.*",
                     "notification_group.*"),
     },
+    "surveillance": {
+        "label": "Видеонаблюдение: запросы видео из архива",
+        "actions": ("dvr_video.*",),
+    },
     "logins": {
         "label": "Входы на сайт",
         "actions": ("auth.login",),

@@ -1,0 +1,143 @@
+{# Видео из архива регистратора: свои запросы (правлению — все) и форма
+   запроса. Логика — app/dvr_video_requests.py. #}
+<div id="video-requests" class="bg-body p-3 rounded border mb-4">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h5 class="mb-0">{{ _("Видео из архива") }}</h5>
+    {% if video.can_request %}
+    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#videoRequestModal">{{ _("Запросить видео") }}</button>
+    {% endif %}
+  </div>
+  <p class="text-muted small mb-2">
+    {% if video.board %}
+    {{ _("Запросы правления бесплатные.") }}
+    {% else %}
+    {{ _("{price} ₽ за каждый начатый час записи каждой камеры. Начисляется на счёт «Телекоммуникационные услуги и споры», когда видео готово, и только за записанное время.").format(price=video.price|int) }}
+    {% endif %}
+    {{ _("Ссылка на видео действует {hours} ч.").format(hours=video.ttl_hours) }}
+  </p>
+  {% if video.requests %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr>
+        <th>{{ _("Камера") }}</th><th>{{ _("Время") }}</th>
+        {% if video.board %}<th>{{ _("Кто") }}</th>{% endif %}
+        <th>{{ _("Состояние") }}</th><th class="text-end">{{ _("Сумма") }}</th><th>{{ _("Видео") }}</th>
+      </tr></thead>
+      <tbody>
+      {% for r in video.requests %}
+      <tr>
+        <td>{{ r.camera_label }}</td>
+        <td class="text-nowrap">{{ video.m.period_text(r.begin, r.end) }}</td>
+        {% if video.board %}<td>{{ video.m.person_name(r) }}</td>{% endif %}
+        <td>
+          {{ _(video.labels.get(r.status, r.status)) }}
+          {% if r.status == "failed" and r.error %}<div class="text-muted small">{{ r.error }}</div>{% endif %}
+          {% for b, e in video.m.gaps_of(r) %}
+          <div class="text-muted small">{{ _("записи нет") }} {{ video.m.period_text(b, e) }}</div>
+          {% endfor %}
+        </td>
+        <td class="text-end text-nowrap">{% if r.amount %}{{ r.amount|int }} ₽{% elif r.is_free %}—{% endif %}</td>
+        <td class="text-nowrap">
+          {% if r.status == "ready" %}
+            {% if r.public_url %}
+            <a href="{{ r.public_url }}" target="_blank" rel="noopener"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i> {{ _("Яндекс Диск") }}</a>
+            {% elif r.file_name %}
+            <a href="{{ url_for('surveillance.download_video', request_id=r.id) }}"><i class="bi bi-download" aria-hidden="true"></i> {{ _("Скачать") }}</a>
+            {% endif %}
+            {% if r.file_size %}<span class="text-muted small">{{ (r.file_size / 1048576)|round|int }} {{ _("МБ") }}</span>{% endif %}
+            <div class="text-muted small">{{ _("до") }} <span data-utc-datetime="{{ r.expires_at.isoformat() }}Z">{{ r.expires_at.strftime('%d.%m %H:%M') }}</span></div>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted small mb-0">{{ _("Запросов пока не было.") }}</p>
+  {% endif %}
+</div>
+
+{% if video.can_request %}
+<div class="modal fade" id="videoRequestModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('surveillance.request_video') }}" class="js-video-request"
+            data-price="{{ video.price|int }}" data-free="{{ 1 if video.board else 0 }}" data-max-hours="{{ video.max_hours }}">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Запрос видео из архива") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label">{{ _("Камеры") }}</label>
+          <div class="mb-3">
+            {% for recorder in recorders %}{% for camera in recorder.cameras %}
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" name="camera_id" value="{{ camera.id }}" id="videoCam{{ camera.id }}">
+              <label class="form-check-label" for="videoCam{{ camera.id }}">{{ camera.label }}</label>
+            </div>
+            {% endfor %}{% endfor %}
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-sm-5">
+              <label class="form-label">{{ _("Дата") }}</label>
+              <input class="form-control" type="date" name="day" required
+                     value="{{ video.now.strftime('%Y-%m-%d') }}" max="{{ video.now.strftime('%Y-%m-%d') }}">
+            </div>
+            <div class="col-6 col-sm-3">
+              <label class="form-label">{{ _("с") }}</label>
+              <input class="form-control" type="time" name="time_from" required>
+            </div>
+            <div class="col-6 col-sm-4">
+              <label class="form-label">{{ _("по") }}</label>
+              <input class="form-control" type="time" name="time_to" required>
+            </div>
+          </div>
+          <label class="form-label">{{ _("Как получить") }}</label>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="delivery" value="site" id="videoSite" checked>
+            <label class="form-check-label" for="videoSite">{{ _("Скачать с сайта") }}</label>
+          </div>
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="radio" name="delivery" value="disk" id="videoDisk" {% if not video.disk %}disabled{% endif %}>
+            <label class="form-check-label" for="videoDisk">{{ _("Ссылка на Яндекс Диск") }}{% if not video.disk %} <span class="text-muted small">({{ _("Диск не подключён") }})</span>{% endif %}</label>
+          </div>
+          <div class="small js-video-price text-muted"></div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Запросить") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  // Подсказка цены: начатые часы × камеры × цена (как dvr_video_requests.price).
+  var form = document.querySelector("form.js-video-request");
+  if (!form) return;
+  var out = form.querySelector(".js-video-price");
+  function minutes(v) { if (!v) return null; var p = v.split(":"); return (+p[0]) * 60 + (+p[1]); }
+  function update() {
+    var cams = form.querySelectorAll('input[name="camera_id"]:checked').length;
+    var a = minutes(form.time_from.value), b = minutes(form.time_to.value);
+    if (!cams || a === null || b === null) { out.textContent = ""; return; }
+    var dur = b > a ? b - a : b + 1440 - a;
+    var hours = Math.ceil(dur / 60);
+    if (dur / 60 * cams > +form.dataset.maxHours) {
+      out.className = "small js-video-price text-danger";
+      out.textContent = {{ _("Не больше {n} ч видео за один раз (все камеры вместе).").format(n=video.max_hours)|tojson }};
+      return;
+    }
+    out.className = "small js-video-price text-muted";
+    out.textContent = form.dataset.free === "1"
+      ? {{ _("Бесплатно (запрос правления).")|tojson }}
+      : {{ _("Не больше")|tojson }} + " " + (hours * cams * +form.dataset.price) + " ₽ — "
+        + {{ _("точная сумма — по записанному времени, после готового видео.")|tojson }};
+  }
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+})();
+</script>
+{% endif %}

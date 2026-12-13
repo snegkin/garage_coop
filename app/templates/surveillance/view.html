@@ -78,6 +78,8 @@
 </div>
 {% endfor %}
 
+{% if video %}{% include "surveillance/_video_requests.html" %}{% endif %}
+
 {% if current_user and can("equipment") %}
 <div class="modal fade" id="addRecorderModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">

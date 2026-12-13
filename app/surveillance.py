@@ -39,12 +39,13 @@ import re
 import shutil
 from urllib.parse import quote
 
-from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file
+from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file, g
 
-from . import database
+from . import database, dvr_video_requests
 from .i18n import translate as _
-from .auth import roles_required, grant_required
-from .models import RoleEnum, DvrRecorder, DvrCamera
+from .auth import roles_required, grant_required, login_required
+from .models import RoleEnum, DvrRecorder, DvrCamera, DvrVideoRequest
+from .permissions import is_board
 from .bank_api import crypto
 
 bp = Blueprint("surveillance", __name__, url_prefix="/surveillance")
@@ -116,7 +117,69 @@ def recorders_with_combined_snapshots():
 @bp.route("/")
 def view():
     recorders, combined_updated_at = recorders_with_combined_snapshots()
-    return render_template("surveillance/view.html", recorders=recorders, combined_updated_at=combined_updated_at)
+    video = None
+    if g.user is not None and any(r.cameras for r in recorders):
+        board = is_board()
+        video = {
+            "requests": dvr_video_requests.user_requests(g.user, board),
+            "board": board,
+            "can_request": board or g.user.person_id is not None,
+            "disk": dvr_video_requests.disk_available(),
+            "price": dvr_video_requests.PRICE_PER_HOUR,
+            "ttl_hours": int(dvr_video_requests.VIDEO_TTL.total_seconds() // 3600),
+            "max_hours": dvr_video_requests.MAX_CAMERA_HOURS,
+            "now": dt.datetime.now(),
+            "labels": dvr_video_requests.STATUS_LABELS,
+            "m": dvr_video_requests,
+        }
+    return render_template("surveillance/view.html", recorders=recorders, combined_updated_at=combined_updated_at,
+                           video=video)
+
+
+def _form_datetime(day: str, time: str) -> dt.datetime | None:
+    try:
+        return dt.datetime.strptime(f"{day} {time}", "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+
+
+@bp.route("/videos", methods=["POST"])
+@login_required
+def request_video():
+    """Запрос видео из архива: по одному на каждую отмеченную камеру
+    (app/dvr_video_requests.py). Время — местное, как у регистратора."""
+    day = request.form.get("day", "")
+    begin = _form_datetime(day, request.form.get("time_from", ""))
+    end = _form_datetime(day, request.form.get("time_to", ""))
+    if begin is None or end is None:
+        flash(_("Укажите дату и время."), "danger")
+        return redirect(url_for("surveillance.view", _anchor="video-requests"))
+    if end <= begin:  # «с 23:30 по 00:30» — до следующих суток
+        end += dt.timedelta(days=1)
+    camera_ids = [int(v) for v in request.form.getlist("camera_id") if v.isdigit()]
+    try:
+        created = dvr_video_requests.create_requests(
+            g.user, is_board(), camera_ids, begin, end, request.form.get("delivery", "site"))
+    except dvr_video_requests.RequestError as exc:
+        database.db_session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for("surveillance.view", _anchor="video-requests"))
+    database.db_session.commit()
+    flash(_("Запрос принят: видео будет готово через несколько минут, придёт уведомление."), "success")
+    return redirect(url_for("surveillance.view", _anchor="video-requests"))
+
+
+@bp.route("/videos/<int:request_id>/download")
+@login_required
+def download_video(request_id):
+    req = database.db_session.get(DvrVideoRequest, request_id)
+    if req is None or not dvr_video_requests.can_download(req, g.user, is_board()):
+        abort(404)
+    path = dvr_video_requests.file_path(req)
+    if req.status != "ready" or not path or not os.path.exists(path):
+        abort(404)
+    name = f"video-{req.camera_label}-{req.begin:%Y-%m-%d_%H-%M}.mp4"
+    return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name, conditional=True)
 
 
 def _list_history_frames(dir_path: str) -> list[tuple[str, dt.datetime]]:

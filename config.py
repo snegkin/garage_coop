@@ -143,6 +143,8 @@ class Config:
     # приложением через отдельный роут (surveillance.snapshot), не как
     # статика — тот же принцип, что и у UPLOAD_FOLDER.
     DVR_SNAPSHOT_FOLDER = os.environ.get("DVR_SNAPSHOT_FOLDER") or os.path.join(INSTANCE_DIR, "dvr")
+    # Видео из архива регистратора по запросу (app/dvr_video_requests.py) — живёт часы, в бэкап не нужно.
+    DVR_VIDEO_FOLDER = os.environ.get("DVR_VIDEO_FOLDER") or os.path.join(INSTANCE_DIR, "dvr_video")
 
     # Подсети территории, до которых сервер дотягивается (обычно через VPN до
     # роутера кооператива), через запятую: "192.168.2.0/24". По ним схема

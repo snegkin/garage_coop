@@ -210,6 +210,27 @@ class Disk:
     def delete(self, path: str) -> None:
         self._api("DELETE", "/resources", ok=(202, 204, 404), path=path, permanently="true")
 
+    def upload_file(self, path: str, local_path: str, timeout: int = 3600) -> None:
+        """Большой файл (видео из архива регистратора) — потоком с диска, не в памяти."""
+        self.mkdirs(path.rsplit("/", 1)[0])
+        href = self._api("GET", "/resources/upload", path=path, overwrite="true").json()["href"]
+        try:
+            with open(local_path, "rb") as f:
+                resp = requests.put(href, data=f, timeout=(TIMEOUT[0], timeout))
+        except requests.RequestException as exc:
+            raise DiskError(f"Файл не загрузился: {exc.__class__.__name__}")
+        if resp.status_code not in (201, 202):
+            raise DiskError(f"Файл не загрузился: {resp.status_code}")
+
+    def publish(self, path: str) -> str:
+        """Публичная ссылка на файл (yadi.sk/…) — скачать без входа в Яндекс.
+        Токену «папка приложения» публиковать можно (проверено 13.12.2026)."""
+        self._api("PUT", "/resources/publish", path=path)
+        url = self._api("GET", "/resources", path=path, fields="public_url").json().get("public_url")
+        if not url:
+            raise DiskError("Диск не выдал публичную ссылку")
+        return url
+
 
 # ---------------------------------------------------------------------------
 # OAuth: подключение кнопкой и продление

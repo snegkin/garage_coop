@@ -3663,6 +3663,48 @@ class DvrCamera(Base):
     recorder: Mapped["DvrRecorder"] = relationship(back_populates="cameras")
 
 
+class DvrVideoRequest(Base):
+    """
+    Запрос видео из архива регистратора (app/dvr_video_requests.py): одна
+    камера за интервал. Выгружает cron (scripts/dvr_video.py) по очереди;
+    готовый .mp4 — на сайте или по ссылке Яндекс Диска (delivery), ссылка
+    живёт VIDEO_TTL, потом файл удаляется. Плата — за каждый начатый час
+    записанного видео на личный счёт запросившего (вид взноса
+    telecom_disputes), только после готового видео; правлению бесплатно.
+    begin/end — местное время регистратора (как в его архиве).
+    """
+    __tablename__ = "dvr_video_request"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
+    person_id: Mapped[int | None] = mapped_column(ForeignKey("person.id", ondelete="SET NULL"), index=True)
+    camera_id: Mapped[int | None] = mapped_column(ForeignKey("dvr_camera.id", ondelete="SET NULL"), index=True)
+    camera_label: Mapped[str] = mapped_column(String(100))  # камеру могут переименовать или удалить
+    begin: Mapped[dt.datetime] = mapped_column(DateTime)
+    end: Mapped[dt.datetime] = mapped_column(DateTime)
+    delivery: Mapped[str] = mapped_column(String(10), default="site")  # site | disk
+    is_free: Mapped[bool] = mapped_column(Boolean, default=False)  # запрос правления
+    status: Mapped[str] = mapped_column(String(10), default="queued", index=True)  # queued|running|ready|failed|expired
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime)  # UTC: ссылка до, потом файл удаляется
+    file_name: Mapped[str | None] = mapped_column(String(100))  # в INSTANCE_DIR/dvr_video (delivery=site)
+    disk_path: Mapped[str | None] = mapped_column(String(255))
+    public_url: Mapped[str | None] = mapped_column(String(255))
+    file_size: Mapped[int | None] = mapped_column(Integer)
+    recorded_seconds: Mapped[int | None] = mapped_column(Integer)
+    segments: Mapped[str | None] = mapped_column(Text)  # JSON [[начало, конец], …] записанных кусков
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    charge_id: Mapped[int | None] = mapped_column(ForeignKey("charge.id", ondelete="SET NULL"))
+    error: Mapped[str | None] = mapped_column(Text)
+
+    user: Mapped["User | None"] = relationship()
+    person: Mapped["Person | None"] = relationship()
+    camera: Mapped["DvrCamera | None"] = relationship()
+    charge: Mapped["Charge | None"] = relationship()
+
+
 # ---------------------------------------------------------------------------
 # Почта правления
 # ---------------------------------------------------------------------------

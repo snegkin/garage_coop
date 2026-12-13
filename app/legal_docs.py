@@ -999,7 +999,7 @@ def state_duty_charge():
     person_ids = request.form.getlist("person_id")
     fee_type = database.db_session.query(FeeType).filter_by(code="telecom_disputes").first()
     if fee_type is None:
-        flash(_("Вид взноса «Телекоммуникационные услуги и споры» не найден — обратитесь к разработчику."), "danger")
+        flash(_("Вид взноса «Телекоммуникационные услуги» не найден — обратитесь к разработчику."), "danger")
         return redirect(url_for("legal_docs.debtors"))
 
     charged = 0

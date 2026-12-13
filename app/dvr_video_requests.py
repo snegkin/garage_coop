@@ -13,7 +13,7 @@
 
 Плата — PRICE_PER_HOUR за каждый начатый час записанного видео каждой
 камеры, на личный счёт запросившего, вид взноса telecom_disputes
-(«Телекоммуникационные услуги и споры»), и только когда видео готово: в
+(«Телекоммуникационные услуги»), и только когда видео готово: в
 пропусках записи (регистратор был выключен) платить не за что, нет записи
 совсем — запрос «не выполнен» без начисления. Запросы правления бесплатные.
 
@@ -174,13 +174,13 @@ def _account_for(person_id: int) -> MemberAccount | None:
 
 
 def _charge(req: DvrVideoRequest) -> None:
-    """Плата за готовое видео — на счёт «Телекоммуникационные услуги и споры»."""
+    """Плата за готовое видео — на счёт «Телекоммуникационные услуги»."""
     from .accounting import reallocate_member_charges
     if req.is_free or not req.recorded_seconds or req.person_id is None:
         return
     account = _account_for(req.person_id)
     if account is None:
-        req.error = "плата не начислена: нет вида взноса «Телекоммуникационные услуги и споры»"
+        req.error = "плата не начислена: нет вида взноса «Телекоммуникационные услуги»"
         return
     hours = hours_billed(req.recorded_seconds)
     req.amount = PRICE_PER_HOUR * hours

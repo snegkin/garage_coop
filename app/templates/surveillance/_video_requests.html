@@ -120,8 +120,13 @@
   .archive-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
   .archive-cal-grid .cal-head { font-size: .75rem; color: var(--bs-secondary-color); }
   .archive-cal-grid button { padding: .2rem 0; font-size: .875rem; }
-  .archive-cal-grid .cal-rec { background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle); }
-  .archive-cal-grid .cal-rec.active { background: var(--bs-success); color: #fff; }
+  /* цвета — переменными темы: в тёмной теме фон и текст меняются сами */
+  .archive-cal-grid .cal-off, .archive-cal-grid .cal-off:disabled {
+    background: transparent; border-color: transparent; color: var(--bs-tertiary-color); opacity: 1; }
+  .archive-cal-grid .cal-rec { background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle);
+    color: var(--bs-success-text-emphasis); }
+  .archive-cal-grid .cal-rec:hover { border-color: var(--bs-success); color: var(--bs-success-text-emphasis); }
+  .archive-cal-grid .cal-rec.active { background: var(--bs-success); border-color: var(--bs-success); color: #fff; }
 </style>
 <script>
 (function () {
@@ -172,7 +177,7 @@
       b.type = "button"; b.textContent = d.getDate(); b.dataset.day = key;
       var inRange = key <= today && d >= oldest;
       var has = days ? !!days[key] : (failed && inRange);  // регистратор не ответил — не мешаем выбрать
-      b.className = "btn btn-sm " + (has ? "cal-rec" : "btn-light text-muted");
+      b.className = "btn btn-sm " + (has ? "cal-rec" : "cal-off");
       b.disabled = !(inRange && has);
       if (key === form.day.value) b.classList.add("active");
       grid.appendChild(b);

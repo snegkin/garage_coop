@@ -23,6 +23,7 @@
     {% if current_user and can("equipment") %}
     {% call actions.menu() %}
       {{ actions.modal("#editRecorderModal" ~ recorder.id, "pencil-fill", _("Изменить")) }}
+      <li><button type="button" class="dropdown-item js-device-open" data-bs-toggle="modal" data-bs-target="#deviceModal" data-device-url="{{ url_for('surveillance.recorder_device', recorder_id=recorder.id) }}" data-device-title="{{ recorder.name }}"><span class="dropdown-icon"><i class="bi bi-sliders" aria-hidden="true"></i></span>{{ _("Настройки устройства") }}</button></li>
       {{ actions.post(url_for('surveillance.delete_recorder', recorder_id=recorder.id), "trash-fill", _("Удалить регистратор"), confirm=_("Удалить регистратор и все его камеры? Сохранённые кадры на диске тоже будут удалены."), danger=True) }}
     {% endcall %}
     {% endif %}
@@ -59,9 +60,14 @@
                style="aspect-ratio:4/3; background:#222;">{{ _("Кадр пока не получен") }}</div>
           {% endif %}
           <div class="card-body py-2">
-            <div class="d-flex justify-content-between align-items-center">
-              <div class="small">{{ camera.label }}</div>
+            <div class="d-flex flex-nowrap justify-content-between align-items-center gap-1">
+              <div class="small me-auto">{{ camera.label }}</div>
               <a href="{{ url_for('surveillance.camera_history', camera_id=camera.id) }}" class="small">{{ _("История") }}</a>
+              {% if current_user and can("equipment") %}
+              {% call actions.menu() %}
+                <li><button type="button" class="dropdown-item js-device-open" data-bs-toggle="modal" data-bs-target="#deviceModal" data-device-url="{{ url_for('surveillance.camera_device', camera_id=camera.id) }}" data-device-title="{{ camera.label }}"><span class="dropdown-icon"><i class="bi bi-sliders" aria-hidden="true"></i></span>{{ _("Настройки устройства") }}</button></li>
+              {% endcall %}
+              {% endif %}
             </div>
             {% if camera.last_snapshot_at %}
             <div class="text-muted small">{{ _("обновлено") }} <span data-utc-datetime="{{ camera.last_snapshot_at.isoformat() }}Z">{{ camera.last_snapshot_at.strftime('%H:%M:%S') }}</span></div>
@@ -198,6 +204,70 @@
   </div>
 </div>
 {% endfor %}
+
+<div class="modal fade" id="deviceModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h5 class="modal-title" id="deviceModalTitle"></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+      </div>
+      <div class="modal-body" id="deviceModalBody"></div>
+    </div>
+  </div>
+</div>
+<script>
+// Настройки устройства (меню «⋮»): карточка devices/_device.html грузится в
+// окно, её формы .gm-device-form уходят AJAX-ом, после записи карточка
+// перечитывается (кроме перезагрузки — устройство минуту недоступно).
+// Обработчики — на document и один раз: скрипт перезапускается после
+// AJAX-сохранения формы регистратора (runContentScripts, base.html).
+(function () {
+  if (window.__dvrDeviceWired) return;
+  window.__dvrDeviceWired = true;
+  var body = document.getElementById("deviceModalBody");
+  var csrf = document.querySelector('meta[name="csrf-token"]');
+  var loading = {{ _("Загрузка…")|tojson }}, failed = {{ _("Не удалось сохранить.")|tojson }};
+  function load(url) {
+    body.dataset.url = url;
+    body.innerHTML = '<div class="small text-muted">' + loading + "</div>";
+    fetch(url, { headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { return r.text(); })
+      .then(function (html) { body.innerHTML = html; })
+      .catch(function () { body.textContent = failed; });
+  }
+  document.addEventListener("click", function (evt) {
+    var open = evt.target.closest(".js-device-open");
+    if (!open) return;
+    document.getElementById("deviceModalTitle").textContent = open.dataset.deviceTitle;
+    load(open.dataset.deviceUrl);
+  });
+  body.addEventListener("change", function (evt) {
+    if (evt.target.classList.contains("gm-dhcp-toggle")) {
+      evt.target.closest("form").querySelector(".gm-static-fields").classList.toggle("d-none", evt.target.checked);
+    }
+  });
+  body.addEventListener("submit", function (evt) {
+    var form = evt.target.closest(".gm-device-form");
+    if (!form) return;
+    evt.preventDefault();
+    var question = form.getAttribute("data-confirm");
+    if (question && !confirm(question)) return;
+    var btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    fetch(form.getAttribute("data-url"), { method: "POST", body: new FormData(form),
+      headers: csrf ? { "X-CSRFToken": csrf.content } : {} })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        btn.disabled = false;
+        if (!res.ok) { alert(res.error || failed); return; }
+        if (res.message) alert(res.message);
+        if (!/\/reboot$/.test(form.getAttribute("data-url"))) load(body.dataset.url);
+      })
+      .catch(function () { btn.disabled = false; alert(failed); });
+  });
+})();
+</script>
 
 <template id="cameraRowTemplate">
   {% include "surveillance/_camera_row.html" %}

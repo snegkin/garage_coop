@@ -7,9 +7,10 @@ GARAGE_MAP_LAN_SUBNETS (config.py). Тогда:
   - /net-status — пинг всех объектов схемы с IP из этих подсетей
     (на схеме — отметка «не в сети»);
   - камеры и регистраторы Xiongmai настраиваются из карточки по DVRIP
-    (app/dvrip.py): сеть/DHCP, время, пароль, перезагрузка. Логин и пароль
-    устройства хранятся в объекте схемы (пароль — зашифрован, как у
-    регистраторов видеонаблюдения). Изменения пишутся в аудит.
+    (сами действия — app/dvr_device.py, общие с видеонаблюдением). Логин и пароль устройства хранятся в объекте схемы (пароль — зашифрован,
+    как у регистраторов видеонаблюдения); не заданы — берутся у
+    регистратора видеонаблюдения с тем же адресом, а для камеры — из
+    канала регистратора, который её подключает. Изменения пишутся в аудит.
 """
 import concurrent.futures
 import ipaddress
@@ -17,12 +18,13 @@ import shutil
 import socket
 import subprocess
 
-from flask import current_app, jsonify, render_template, request
+from flask import current_app, jsonify, render_template, request, url_for
 
-from . import audit, database
+from . import audit, database, dvr_device
 from .auth import roles_required
 from .bank_api import crypto
-from .dvrip import DEFAULT_PORT, DvripClient, DvripError
+from .dvr_device import Device, surveillance_credentials
+from .dvrip import DEFAULT_PORT
 from .garage_map import _get_object, bp
 from .i18n import translate as _
 from .models import GarageMapObject, RoleEnum
@@ -97,23 +99,37 @@ def net_status():
     return jsonify(ok=True, enabled=True, status=status)
 
 
-def _client(obj: GarageMapObject, ip: str) -> DvripClient:
-    password = crypto.decrypt(obj.device_password_encrypted) if obj.device_password_encrypted else ""
-    return DvripClient(ip, obj.device_port or DEFAULT_PORT, obj.device_username or "admin", password or "")
-
-
-def _device_context(obj: GarageMapObject):
+def _device(obj: GarageMapObject) -> Device:
+    """Объект схемы как устройство: доступ — свой; не задан — из видеонаблюдения."""
     ip = reachable_ip(obj)
-    ctx = {"obj": obj, "ip": ip, "object_ip": object_ip(obj), "lan_enabled": bool(lan_subnets()),
-           "info": None, "net": None, "error": None}
-    if ip:
-        try:
-            with _client(obj, ip) as dev:
-                ctx["info"] = dev.system_info()
-                ctx["net"] = dev.network()
-        except DvripError as exc:
-            ctx["error"] = str(exc)
-    return ctx
+    username, password, source = "admin", "", None
+    if obj.device_username or obj.device_password_encrypted:
+        username = obj.device_username or "admin"
+        password = (crypto.decrypt(obj.device_password_encrypted) if obj.device_password_encrypted else "") or ""
+    elif ip:
+        username, password, source = surveillance_credentials(ip) or ("admin", "", None)
+    if not lan_subnets():
+        reason = _("Сайт не видит локальную сеть территории: нужен VPN от сервера до роутера кооператива и подсеть в настройке GARAGE_MAP_LAN_SUBNETS.")
+    elif not object_ip(obj):
+        reason = _("Укажите IP устройства в режиме правки схемы.")
+    else:
+        reason = _("Адрес {ip} вне подсетей, которые видит сайт.", ip=object_ip(obj))
+
+    def on_network(new_ip, prefix):
+        obj.ip_address = f"{new_ip}/{prefix}"  # на схеме — новый адрес
+
+    def on_password(new):
+        obj.device_password_encrypted = crypto.encrypt(new)
+
+    return Device(ip=ip, username=username, password=password, port=obj.device_port or DEFAULT_PORT,
+                  access_source=source, unreachable=None if ip else reason,
+                  audit_label=f"Схема: «{obj.title or obj.id}»", entity_type="garage_map_object", entity_id=obj.id,
+                  on_network=on_network, on_password=on_password,
+                  password_note=_("Не забудьте сменить его и в канале регистратора."))
+
+
+def _device_urls(obj: GarageMapObject) -> dict:
+    return {a: url_for(f"garage_map.object_device_{a}", object_id=obj.id) for a in dvr_device.ACTIONS}
 
 
 @bp.route("/object/<int:object_id>/device")
@@ -122,7 +138,8 @@ def object_device(object_id):
     obj = _get_object(object_id)
     if obj.kind not in DEVICE_KINDS:
         return jsonify(ok=False, error=_("Это устройство не настраивается с сайта.")), 400
-    return render_template("garage_map/_device.html", **_device_context(obj))
+    ctx = dvr_device.context(_device(obj), _device_urls(obj), f"gm{obj.id}")
+    return render_template("garage_map/_device.html", obj=obj, **ctx)
 
 
 @bp.route("/object/<int:object_id>/device/credentials", methods=["POST"])
@@ -149,83 +166,37 @@ def object_device_credentials(object_id):
 
 
 def _device_action(object_id, action):
-    """Общая обвязка действий с устройством: проверки, соединение, аудит."""
     obj = _get_object(object_id)
-    ip = reachable_ip(obj)
-    if obj.kind not in DEVICE_KINDS or not ip:
+    if obj.kind not in DEVICE_KINDS:
         return jsonify(ok=False, error=_("Сайт не видит это устройство в сети.")), 400
-    try:
-        with _client(obj, ip) as dev:
-            message, summary = action(obj, dev)
-    except DvripError as exc:
-        return jsonify(ok=False, error=str(exc)), 502
-    except ValueError as exc:
-        return jsonify(ok=False, error=str(exc)), 400
-    if summary:
-        audit.record("garage_map.device_change", f"Схема: «{obj.title or obj.id}» ({ip}) — {summary}",
-                     entity_type="garage_map_object", entity_id=obj.id)
-    database.db_session.commit()
-    return jsonify(ok=True, message=message)
-
-
-def _parse_ip(value: str, label: str) -> str:
-    try:
-        return str(ipaddress.IPv4Address((value or "").strip()))
-    except ValueError:
-        raise ValueError(_("Неверное значение: {label}.", label=label)) from None
+    return dvr_device.run(_device(obj), action)
 
 
 @bp.route("/object/<int:object_id>/device/network", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def object_device_network(object_id):
-    def action(obj, dev):
-        dhcp = request.form.get("dhcp") == "1"
-        ip = mask = gateway = None
-        if not dhcp:
-            ip = _parse_ip(request.form.get("ip"), _("IP-адрес"))
-            mask = _parse_ip(request.form.get("mask"), _("маска"))
-            gateway = _parse_ip(request.form.get("gateway"), _("шлюз"))
-            prefix = ipaddress.IPv4Network(f"0.0.0.0/{mask}").prefixlen
-            obj.ip_address = f"{ip}/{prefix}"  # на схеме — новый адрес
-        try:
-            dev.set_network(dhcp, ip, mask, gateway)
-        except DvripError as exc:
-            # устройство могло применить настройки и сразу уйти из сети
-            raise DvripError(_("Связь прервалась при записи ({error}). Проверьте, в сети ли устройство.",
-                               error=str(exc))) from exc
-        summary = "сеть: DHCP" if dhcp else f"сеть: статический {ip}/{mask}, шлюз {gateway}"
-        return _("Настройки сети записаны. Устройство может переподключиться через несколько секунд."), summary
-    return _device_action(object_id, action)
+    return _device_action(object_id, "network")
 
 
 @bp.route("/object/<int:object_id>/device/time", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def object_device_time(object_id):
-    def action(obj, dev):
-        dev.set_time()
-        return _("Время на устройстве выставлено по серверу."), None
-    return _device_action(object_id, action)
+    return _device_action(object_id, "time")
 
 
 @bp.route("/object/<int:object_id>/device/reboot", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def object_device_reboot(object_id):
-    def action(obj, dev):
-        dev.reboot()
-        return _("Устройство перезагружается, это займёт около минуты."), "перезагрузка"
-    return _device_action(object_id, action)
+    return _device_action(object_id, "reboot")
 
 
 @bp.route("/object/<int:object_id>/device/password", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def object_device_password(object_id):
-    def action(obj, dev):
-        new = request.form.get("new_password") or ""
-        if len(new) < 6:
-            raise ValueError(_("Пароль — не короче 6 символов."))
-        if new != (request.form.get("new_password2") or ""):
-            raise ValueError(_("Пароли не совпадают."))
-        dev.change_password(new)
-        obj.device_password_encrypted = crypto.encrypt(new)
-        return _("Пароль изменён и сохранён. Не забудьте сменить его и в канале регистратора."), "смена пароля"
-    return _device_action(object_id, action)
+    return _device_action(object_id, "password")
+
+
+@bp.route("/object/<int:object_id>/device/settings", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def object_device_settings(object_id):
+    return _device_action(object_id, "settings")

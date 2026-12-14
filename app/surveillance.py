@@ -41,7 +41,9 @@ from urllib.parse import quote
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file, g
 
-from . import database, dvr_video_requests
+from . import database, dvr_device, dvr_video_requests
+from .dvr_device import Device
+from .dvrip import DvripError
 from .i18n import translate as _
 from .auth import roles_required, grant_required, login_required
 from .models import RoleEnum, DvrRecorder, DvrCamera, DvrVideoRequest
@@ -278,6 +280,84 @@ def combined_history_frame(recorder_id, filename):
         abort(404)
     # Кадры истории неизменны после создания (в отличие от "живого" snapshot) — кэш браузера безопасен.
     return send_file(path, mimetype="image/jpeg", max_age=3600)
+
+
+# --- сервисные функции устройств (меню «⋮» регистратора и камер):
+# та же карточка, что на схеме территории (app/dvr_device.py). Регистратор —
+# по адресу и доступу из своих настроек; камера — по адресу и доступу, с
+# которыми её подключает регистратор (канал DvrCamera.channel).
+
+def _recorder_device(rec: DvrRecorder) -> Device:
+    def on_network(ip, prefix):
+        rec.host = ip  # кадры снимаются по этому адресу
+
+    def on_password(new):
+        rec.password_encrypted = crypto.encrypt(new)
+
+    return Device(
+        ip=rec.host, username=rec.username or "admin", password=crypto.decrypt(rec.password_encrypted) or "",
+        port=dvr_device.DEFAULT_PORT,  # DVRIP; rec.port — RTSP
+        access_source=_("из настроек регистратора"),
+        audit_label=f"Видеонаблюдение: регистратор «{rec.name}»", audit_action="surveillance.device_change",
+        entity_type="dvr_recorder", entity_id=rec.id, on_network=on_network, on_password=on_password,
+        extra={
+            "network_confirm": _("Записать сетевые настройки на регистратор? При ошибке он пропадёт из сети, и кадры с камер перестанут сниматься."),
+            "password_confirm": _("Сменить пароль регистратора? Новый пароль сохранится и в настройках видеонаблюдения."),
+        },
+    )
+
+
+def _camera_device(cam: DvrCamera) -> Device:
+    rec = cam.recorder
+    base = {"audit_label": f"Видеонаблюдение: «{cam.label}»", "audit_action": "surveillance.device_change",
+            "entity_type": "dvr_camera", "entity_id": cam.id}
+    try:
+        channels = dvr_device.recorder_channels(rec)
+    except (DvripError, OSError) as exc:
+        return Device(ip=None, unreachable=_("Регистратор не ответил, адрес камеры не узнать: {error}", error=str(exc)), **base)
+    info = channels[cam.channel - 1] if 0 < cam.channel <= len(channels) else None
+    if not info:
+        return Device(ip=None, unreachable=_("В канале {n} регистратора нет IP-камеры — настраивать нечего.", n=cam.channel), **base)
+    return Device(
+        ip=info["ip"], username=info["username"], password=info["password"], port=info["port"],
+        access_source=_("как у канала {n} регистратора «{name}»", n=cam.channel, name=rec.name),
+        password_note=_("Не забудьте сменить его и в канале регистратора."),
+        extra={"network_confirm": _("Записать сетевые настройки на камеру? Если адрес сменится, регистратор потеряет камеру, пока в его канале не указан новый адрес.")},
+        **base,
+    )
+
+
+def _device_page(device: Device, endpoint: str, dom_id: str, **ids):
+    urls = {a: url_for(endpoint, action=a, **ids) for a in dvr_device.ACTIONS}
+    return render_template("devices/_device.html", **dvr_device.context(device, urls, dom_id))
+
+
+@bp.route("/recorders/<int:recorder_id>/device")
+@grant_required("equipment")
+def recorder_device(recorder_id):
+    rec = database.db_session.get(DvrRecorder, recorder_id) or abort(404)
+    return _device_page(_recorder_device(rec), "surveillance.recorder_device_action", f"rec{rec.id}", recorder_id=rec.id)
+
+
+@bp.route("/recorders/<int:recorder_id>/device/<action>", methods=["POST"])
+@grant_required("equipment")
+def recorder_device_action(recorder_id, action):
+    rec = database.db_session.get(DvrRecorder, recorder_id) or abort(404)
+    return dvr_device.run(_recorder_device(rec), action)
+
+
+@bp.route("/cameras/<int:camera_id>/device")
+@grant_required("equipment")
+def camera_device(camera_id):
+    cam = database.db_session.get(DvrCamera, camera_id) or abort(404)
+    return _device_page(_camera_device(cam), "surveillance.camera_device_action", f"cam{cam.id}", camera_id=cam.id)
+
+
+@bp.route("/cameras/<int:camera_id>/device/<action>", methods=["POST"])
+@grant_required("equipment")
+def camera_device_action(camera_id, action):
+    cam = database.db_session.get(DvrCamera, camera_id) or abort(404)
+    return dvr_device.run(_camera_device(cam), action)
 
 
 @bp.route("/recorders/new", methods=["POST"])

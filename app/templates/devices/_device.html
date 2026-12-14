@@ -1,0 +1,160 @@
+{# Карточка камеры/регистратора Xiongmai (app/dvr_device.py): сведения,
+   сеть, название, время/NTP, надписи на видео, автоперезагрузка, пароль,
+   перезагрузка. Формы .gm-device-form уходят AJAX-ом по data-url — обработчик
+   на странице (схема территории, видеонаблюдение). #}
+<div class="small fw-semibold mb-1"><i class="bi bi-sliders"></i> {{ _("Настройки устройства") }}</div>
+{% if not device.ip %}
+<div class="small text-muted mb-2">{{ device.unreachable }}</div>
+{% elif error %}
+<div class="small text-danger mb-2">{{ error }}</div>
+{% if device.access_source %}<div class="small text-muted mb-2">{{ _("Доступ") }}: {{ device.access_source }}</div>{% endif %}
+{% else %}
+<table class="table table-sm small mb-2">
+  {% if info.DeviceType or info.HardWare %}<tr><th class="fw-normal text-muted">{{ _("Модель") }}</th><td>{{ info.HardWare or info.DeviceType }}</td></tr>{% endif %}
+  {% if info.SoftWareVersion %}<tr><th class="fw-normal text-muted">{{ _("Прошивка") }}</th><td class="text-break">{{ info.SoftWareVersion }}</td></tr>{% endif %}
+  {% if info.SerialNo %}<tr><th class="fw-normal text-muted">{{ _("Серийный №") }}</th><td class="text-break">{{ info.SerialNo }}</td></tr>{% endif %}
+  {% if device.access_source %}<tr><th class="fw-normal text-muted">{{ _("Доступ") }}</th><td>{{ device.access_source }}</td></tr>{% endif %}
+  <tr><th class="fw-normal text-muted">{{ _("Сеть") }}</th>
+    <td>{% if net.dhcp %}DHCP{% else %}{{ _("статический") }}{% endif %} · <code>{{ net.ip }}</code> / {{ net.mask }}<br>{{ _("шлюз") }} {{ net.gateway }}</td></tr>
+</table>
+
+<form class="gm-device-form border rounded p-2 mb-2" data-url="{{ urls.network }}"
+      data-confirm="{{ network_confirm or _('Записать сетевые настройки на устройство? При ошибке оно пропадёт из сети.') }}">
+  <div class="form-check form-switch small mb-1">
+    <input class="form-check-input gm-dhcp-toggle" type="checkbox" name="dhcp" value="1" id="gmDhcp{{ dom_id }}" {{ 'checked' if net.dhcp }}>
+    <label class="form-check-label" for="gmDhcp{{ dom_id }}">{{ _("Получать адрес по DHCP") }}</label>
+  </div>
+  <div class="form-text mt-0 mb-1 gm-dhcp-note">{{ _("Перед включением DHCP закрепите за MAC устройства адрес на роутере — иначе адрес сменится.") }}</div>
+  <div class="row g-1 gm-static-fields {{ 'd-none' if net.dhcp }}">
+    <div class="col-12"><input class="form-control form-control-sm font-monospace" name="ip" value="{{ net.ip or '' }}" placeholder="IP" aria-label="IP"></div>
+    <div class="col-6"><input class="form-control form-control-sm font-monospace" name="mask" value="{{ net.mask or '255.255.255.0' }}" placeholder="{{ _('маска') }}" aria-label="{{ _('маска') }}"></div>
+    <div class="col-6"><input class="form-control form-control-sm font-monospace" name="gateway" value="{{ net.gateway or '' }}" placeholder="{{ _('шлюз') }}" aria-label="{{ _('шлюз') }}"></div>
+  </div>
+  <button class="btn btn-sm btn-outline-primary mt-1" type="submit">{{ _("Записать сеть") }}</button>
+</form>
+
+{% set s = settings %}
+{% set settings_url = urls.settings %}
+{% if s.hostname is not none or s.titles %}
+<details class="small mb-2">
+  <summary>{{ _("Название") }}{% if s.hostname %} · {{ s.hostname }}{% endif %}</summary>
+  <form class="gm-device-form mt-1" data-url="{{ settings_url }}">
+    <input type="hidden" name="section" value="name">
+    {% if s.hostname is not none %}
+    <label class="form-label small mb-0" for="gmHost{{ dom_id }}">{{ _("Имя в сети") }}</label>
+    <input class="form-control form-control-sm font-monospace mb-1" id="gmHost{{ dom_id }}" name="hostname" value="{{ s.hostname }}" maxlength="32">
+    {% endif %}
+    {% for title in s.titles or [] %}
+    <label class="form-label small mb-0" for="gmTitle{{ dom_id }}_{{ loop.index0 }}">
+      {% if s.titles|length > 1 %}{{ _("Канал {n}", n=loop.index) }}{% else %}{{ _("Надпись на видео") }}{% endif %}</label>
+    <input class="form-control form-control-sm mb-1" id="gmTitle{{ dom_id }}_{{ loop.index0 }}" name="title_{{ loop.index0 }}" value="{{ title }}" maxlength="30">
+    {% endfor %}
+    <button class="btn btn-sm btn-outline-primary" type="submit">{{ _("Записать") }}</button>
+  </form>
+</details>
+{% endif %}
+
+{% if s.tz_offset is not none or s.ntp %}
+<details class="small mb-2">
+  <summary>{{ _("Время") }}{% if s.time %} · {{ s.time.strftime("%d.%m %H:%M:%S") }}{% endif %}
+    {% if clock_drift is not none and clock_drift|abs >= 60 %}<span class="text-danger">({% if clock_drift < 0 %}{{ _("отстаёт на {n} мин", n=(-clock_drift / 60)|round|int) }}{% else %}{{ _("спешит на {n} мин", n=(clock_drift / 60)|round|int) }}{% endif %})</span>{% endif %}</summary>
+  <form class="gm-device-form mt-1" data-url="{{ settings_url }}">
+    <input type="hidden" name="section" value="time">
+    {% if s.tz_offset is not none %}
+    <label class="form-label small mb-0" for="gmTz{{ dom_id }}">{{ _("Часовой пояс") }}</label>
+    <select class="form-select form-select-sm mb-1" id="gmTz{{ dom_id }}" name="tz">
+      {% for m in tz_choices %}<option value="{{ m }}" {{ 'selected' if m == s.tz_offset }}>{{ tz_label(m) }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    {% if s.ntp %}
+    <div class="form-check form-switch small mb-1">
+      <input class="form-check-input" type="checkbox" name="ntp_enable" value="1" id="gmNtp{{ dom_id }}" {{ 'checked' if s.ntp.enable }}>
+      <label class="form-check-label" for="gmNtp{{ dom_id }}">{{ _("Синхронизировать по NTP") }}</label>
+    </div>
+    <div class="row g-1 mb-1">
+      <div class="col-7"><input class="form-control form-control-sm font-monospace" name="ntp_server" value="{{ s.ntp.server }}" placeholder="pool.ntp.org" aria-label="{{ _('Сервер времени') }}"></div>
+      <div class="col-5"><div class="input-group input-group-sm">
+        <input class="form-control" name="ntp_period" value="{{ s.ntp.period or 60 }}" inputmode="numeric" aria-label="{{ _('Период, мин') }}">
+        <span class="input-group-text">{{ _("мин") }}</span></div></div>
+    </div>
+    {% endif %}
+    <button class="btn btn-sm btn-outline-primary" type="submit">{{ _("Записать") }}</button>
+  </form>
+</details>
+{% endif %}
+
+{% if s.osd_time is not none or s.osd_title is not none or s.date_format %}
+<details class="small mb-2">
+  <summary>{{ _("Надписи на видео") }}</summary>
+  <form class="gm-device-form mt-1" data-url="{{ settings_url }}">
+    <input type="hidden" name="section" value="overlay">
+    {% if s.osd_time is not none %}
+    <div class="form-check form-switch small mb-1">
+      <input class="form-check-input" type="checkbox" name="osd_time" value="1" id="gmOsdTime{{ dom_id }}" {{ 'checked' if s.osd_time }}>
+      <label class="form-check-label" for="gmOsdTime{{ dom_id }}">{{ _("Дата и время") }}</label>
+    </div>
+    {% endif %}
+    {% if s.osd_title is not none %}
+    <div class="form-check form-switch small mb-1">
+      <input class="form-check-input" type="checkbox" name="osd_title" value="1" id="gmOsdTitle{{ dom_id }}" {{ 'checked' if s.osd_title }}>
+      <label class="form-check-label" for="gmOsdTitle{{ dom_id }}">{{ _("Название камеры") }}</label>
+    </div>
+    {% endif %}
+    {% if s.date_format %}
+    <div class="row g-1 mb-1">
+      <div class="col-7"><select class="form-select form-select-sm" name="date_format" aria-label="{{ _('Формат даты') }}">
+        {% for f, label in [("DDMMYY", "ДД-ММ-ГГ"), ("YYMMDD", "ГГ-ММ-ДД"), ("MMDDYY", "ММ-ДД-ГГ")] %}
+        <option value="{{ f }}" {{ 'selected' if f == s.date_format }}>{{ label }}</option>{% endfor %}
+      </select></div>
+      <div class="col-5"><select class="form-select form-select-sm" name="time_format" aria-label="{{ _('Формат времени') }}">
+        {% for f in time_formats %}<option value="{{ f }}" {{ 'selected' if f == s.time_format }}>{{ f }} {{ _("ч") }}</option>{% endfor %}
+      </select></div>
+    </div>
+    {% endif %}
+    <button class="btn btn-sm btn-outline-primary" type="submit">{{ _("Записать") }}</button>
+  </form>
+</details>
+{% endif %}
+
+{% if s.auto_reboot %}
+{% set day_names = {"Never": _("никогда"), "Everyday": _("каждый день"), "Monday": _("по понедельникам"),
+                    "Tuesday": _("по вторникам"), "Wednesday": _("по средам"), "Thursday": _("по четвергам"),
+                    "Friday": _("по пятницам"), "Saturday": _("по субботам"), "Sunday": _("по воскресеньям")} %}
+<details class="small mb-2">
+  <summary>{{ _("Автоперезагрузка") }} · {{ day_names.get(s.auto_reboot.day, s.auto_reboot.day) }}{% if s.auto_reboot.day != "Never" %} {{ _("в {h}:00", h=s.auto_reboot.hour) }}{% endif %}</summary>
+  <form class="gm-device-form mt-1" data-url="{{ settings_url }}">
+    <input type="hidden" name="section" value="maintain">
+    <div class="row g-1 mb-1">
+      <div class="col-7"><select class="form-select form-select-sm" name="reboot_day" aria-label="{{ _('День') }}">
+        {% for d in reboot_days %}<option value="{{ d }}" {{ 'selected' if d == s.auto_reboot.day }}>{{ day_names[d] }}</option>{% endfor %}
+      </select></div>
+      <div class="col-5"><select class="form-select form-select-sm" name="reboot_hour" aria-label="{{ _('Час') }}">
+        {% for h in range(24) %}<option value="{{ h }}" {{ 'selected' if h == s.auto_reboot.hour }}>{{ h }}:00</option>{% endfor %}
+      </select></div>
+    </div>
+    <div class="form-text mt-0 mb-1">{{ _("Плановая перезагрузка снимает зависания, но на минуту прерывает запись.") }}</div>
+    <button class="btn btn-sm btn-outline-primary" type="submit">{{ _("Записать") }}</button>
+  </form>
+</details>
+{% endif %}
+
+<div class="d-flex flex-wrap gap-1 mb-2">
+  <form class="gm-device-form" data-url="{{ urls.time }}">
+    <button class="btn btn-sm btn-outline-secondary" type="submit"><i class="bi bi-clock"></i> {{ _("Время по серверу") }}</button>
+  </form>
+  <form class="gm-device-form" data-url="{{ urls.reboot }}"
+        data-confirm="{{ _('Перезагрузить устройство? Около минуты оно будет недоступно.') }}">
+    <button class="btn btn-sm btn-outline-danger" type="submit"><i class="bi bi-arrow-repeat"></i> {{ _("Перезагрузить") }}</button>
+  </form>
+</div>
+
+<details class="small mb-2">
+  <summary>{{ _("Сменить пароль на устройстве") }}</summary>
+  <form class="gm-device-form mt-1" data-url="{{ urls.password }}"
+        data-confirm="{{ password_confirm or _('Сменить пароль на устройстве? Регистратор потеряет камеру, пока в его канале не указан новый пароль.') }}">
+    <input type="password" class="form-control form-control-sm mb-1" name="new_password" autocomplete="new-password" placeholder="{{ _('Новый пароль') }}" aria-label="{{ _('Новый пароль') }}">
+    <input type="password" class="form-control form-control-sm mb-1" name="new_password2" autocomplete="new-password" placeholder="{{ _('Повторите пароль') }}" aria-label="{{ _('Повторите пароль') }}">
+    <button class="btn btn-sm btn-outline-warning" type="submit">{{ _("Сменить пароль") }}</button>
+  </form>
+</details>
+{% endif %}

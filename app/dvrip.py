@@ -2,8 +2,9 @@
 Минимальный клиент протокола DVRIP (Xiongmai / XMEye, «Sofia»): IP-камеры и
 регистраторы этого производителя настраиваются по TCP-порту 34567.
 
-Используется схемой территории (app/garage_map.py) для чтения и смены
-сетевых настроек камер, времени, пароля и перезагрузки, и выгрузкой видео из
+Используется схемой территории (app/garage_map_devices.py) для чтения и смены
+сетевых настроек камер, имени, надписей на видео, времени/NTP, пароля,
+автоперезагрузки и перезагрузки, и выгрузкой видео из
 архива регистратора (app/dvr_video.py): поиск записей и скачивание отрезка. Формат сверен с
 открытой библиотекой python-dvr (OpenIPC): пакет = 20-байтный заголовок
 struct "BB2xII2xHI" (0xFF, версия, сессия, номер пакета, код сообщения,
@@ -31,6 +32,9 @@ MSG_CONFIG_SET = 1040
 MSG_CONFIG_GET = 1042
 MSG_OP = 1450  # OPMachine, OPTimeSetting
 MSG_PASSWORD = 1488
+MSG_CHANNEL_TITLE_SET = 1046
+MSG_CHANNEL_TITLE_GET = 1048
+MSG_TIME_QUERY = 1452      # OPTimeQuery — текущее время устройства
 MSG_PLAYBACK = 1420        # OPPlayBack: DownloadStart/DownloadStop — по управляющему соединению
 MSG_PLAYBACK_CLAIM = 1424  # второе соединение «присоединяется» к сессии как канал данных
 MSG_PLAYBACK_DATA = 1426   # пакеты данных; пустой — конец выгрузки
@@ -38,6 +42,9 @@ MSG_FILE_QUERY = 1440      # OPFileQuery — список записей кан�
 FILE_QUERY_PAGE = 64       # больше за раз прошивка не отдаёт
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 KEEPALIVE_SECONDS = 10
+DATE_FORMATS = ("YYMMDD", "MMDDYY", "DDMMYY")
+TIME_FORMATS = ("24", "12")
+REBOOT_DAYS = ("Never", "Everyday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 ERRORS = {
     101: "неизвестная ошибка", 102: "не поддерживается", 103: "неверный запрос", 104: "пользователь уже вошёл",
@@ -189,11 +196,135 @@ class DvripClient:
         self.set("NetWork.NetDHCP", entries)
 
     def set_time(self, when: dt.datetime | None = None):
-        when = when or dt.datetime.now()
+        """Без when — текущее время в часовом поясе самого устройства
+        (System.TimeZone), а не сервера: у сервера пояс может быть другим."""
+        if when is None:
+            offset = self.tz_offset_minutes()
+            when = (dt.datetime.now(dt.UTC).replace(tzinfo=None) + dt.timedelta(minutes=offset)
+                    if offset is not None else dt.datetime.now())
         self.set("OPTimeSetting", when.strftime("%Y-%m-%d %H:%M:%S"), MSG_OP)
 
     def reboot(self):
         self.set("OPMachine", {"Action": "Reboot"}, MSG_OP)
+
+    # --- сервисные настройки (формат сверен с регистратором NBD88X09S-KL
+    # и камерой IPC_GK7205V200 Восхода 14.12.2026, только чтением)
+    def _get_or_none(self, name: str, msg_id: int = MSG_CONFIG_GET):
+        """Настройка, которой у этой прошивки может не быть (код 607 и т.п.)."""
+        try:
+            return self.get(name, msg_id)
+        except DvripError:
+            return None
+
+    def tz_offset_minutes(self) -> int | None:
+        """Смещение от UTC в минутах (+180 — Москва). Прошивка хранит его
+        с обратным знаком: System.TimeZone.timeMin = -180."""
+        tz = self._get_or_none("System.TimeZone")
+        if isinstance(tz, dict) and isinstance(tz.get("timeMin"), int):
+            return -tz["timeMin"]
+        return None
+
+    def device_time(self) -> dt.datetime | None:
+        value = self._get_or_none("OPTimeQuery", MSG_TIME_QUERY)
+        try:
+            return dt.datetime.strptime(value, TIME_FORMAT)
+        except (TypeError, ValueError):
+            return None
+
+    def settings(self) -> dict:
+        """Сервисные настройки для карточки устройства; то, чего прошивка не
+        отдаёт, — None (раздел в карточке не показывается)."""
+        common = self._get_or_none("NetWork.NetCommon") or {}
+        ntp = self._get_or_none("NetWork.NetNTP")
+        widgets = self._get_or_none("AVEnc.VideoWidget")
+        widgets = widgets if isinstance(widgets, list) else []
+        location = self._get_or_none("General.Location")
+        maintain = self._get_or_none("General.AutoMaintain")
+        titles = self._get_or_none("ChannelTitle", MSG_CHANNEL_TITLE_GET)
+        if not isinstance(titles, list):
+            titles = [(w.get("ChannelTitle") or {}).get("Name", "") for w in widgets] or None
+
+        def overlay(key):
+            attrs = [w.get(key) for w in widgets if isinstance(w.get(key), dict)]
+            return any(a.get("EncodeBlend") or a.get("PreviewBlend") for a in attrs) if attrs else None
+
+        return {
+            "hostname": common.get("HostName"),
+            "titles": titles,
+            "time": self.device_time(),
+            "tz_offset": self.tz_offset_minutes(),
+            "ntp": {
+                "enable": bool(ntp.get("Enable")),
+                "server": (ntp.get("Server") or {}).get("Name") or "",
+                "period": ntp.get("UpdatePeriod"),
+            } if isinstance(ntp, dict) else None,
+            "osd_time": overlay("TimeTitleAttribute"),
+            "osd_title": overlay("ChannelTitleAttribute"),
+            "date_format": location.get("DateFormat") if isinstance(location, dict) else None,
+            "time_format": location.get("TimeFormat") if isinstance(location, dict) else None,
+            "auto_reboot": {
+                "day": maintain.get("AutoRebootDay"), "hour": maintain.get("AutoRebootHour"),
+            } if isinstance(maintain, dict) else None,
+        }
+
+    def set_hostname(self, name: str):
+        common = dict(self.get("NetWork.NetCommon") or {})
+        common["HostName"] = name
+        self.set("NetWork.NetCommon", common)
+
+    def set_titles(self, titles: list[str]):
+        """Названия каналов: у камеры — надпись на видео, у регистратора —
+        подписи каналов. Пишутся и в AVEnc.VideoWidget (надпись), и
+        командой ChannelTitle (её читает приложение XMEye); прошивке без
+        одного из способов хватает другого."""
+        widgets = self._get_or_none("AVEnc.VideoWidget")
+        written = False
+        if isinstance(widgets, list) and widgets:
+            widgets = [dict(w) for w in widgets]
+            for w, title in zip(widgets, titles):
+                w["ChannelTitle"] = dict(w.get("ChannelTitle") or {}, Name=title)
+            self.set("AVEnc.VideoWidget", widgets)
+            written = True
+        reply = self._send(MSG_CHANNEL_TITLE_SET, {"Name": "ChannelTitle", "SessionID": self._sid(),
+                                                   "ChannelTitle": list(titles)})
+        if reply.get("Ret") not in OK_CODES and not written:
+            self._check(reply, "запись названий каналов")
+
+    def set_timezone(self, offset_minutes: int):
+        tz = dict(self.get("System.TimeZone") or {})
+        tz["timeMin"] = -offset_minutes
+        self.set("System.TimeZone", tz)
+
+    def set_ntp(self, enable: bool, server: str, period_minutes: int | None = None):
+        ntp = dict(self.get("NetWork.NetNTP") or {})
+        ntp["Enable"] = enable
+        if server:
+            ntp["Server"] = dict(ntp.get("Server") or {}, Name=server, Address="0x00000000")
+            if isinstance(ntp.get("NtpServerList"), list) and ntp["NtpServerList"]:
+                first = dict(ntp["NtpServerList"][0], Server=server)
+                ntp["NtpServerList"] = [first] + [s for s in ntp["NtpServerList"][1:] if s.get("Server") != server]
+        if period_minutes:
+            ntp["UpdatePeriod"] = period_minutes
+        self.set("NetWork.NetNTP", ntp)
+
+    def set_overlay(self, show_time: bool, show_title: bool):
+        """Надписи на видео (и в записи, и в живом просмотре): время и название."""
+        widgets = [dict(w) for w in (self.get("AVEnc.VideoWidget") or [])]
+        for w in widgets:
+            for key, on in (("TimeTitleAttribute", show_time), ("ChannelTitleAttribute", show_title)):
+                if isinstance(w.get(key), dict):
+                    w[key] = dict(w[key], EncodeBlend=on, PreviewBlend=on)
+        self.set("AVEnc.VideoWidget", widgets)
+
+    def set_date_format(self, date_format: str, time_format: str):
+        location = dict(self.get("General.Location") or {})
+        location["DateFormat"], location["TimeFormat"] = date_format, time_format
+        self.set("General.Location", location)
+
+    def set_auto_reboot(self, day: str, hour: int):
+        maintain = dict(self.get("General.AutoMaintain") or {})
+        maintain["AutoRebootDay"], maintain["AutoRebootHour"] = day, hour
+        self.set("General.AutoMaintain", maintain)
 
     def change_password(self, new_password: str):
         reply = self._send(MSG_PASSWORD, {

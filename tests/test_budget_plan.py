@@ -171,3 +171,47 @@ def test_item_from_off_budget_expenses(app, db, client):
     # В планировании следующего года — «из прошлых смет» с фактом как суммой по умолчанию.
     body = client.get("/year-report/plan?year=2027").get_data(as_text=True)
     assert "Wi-Fi мост и камеры" in body and "16091,00" in body
+
+
+def test_off_budget_spending_marked_for_retro_approval(app, db, client):
+    """Траты года вне сметы (и по позиции «не было в смете») отмечаются в
+    планировании сметы следующего года на одобрение собранием задним
+    числом; в сумму новой сметы они не входят."""
+    from app.budget_plan import retro_approval_list
+    _chairman(db, client)
+    db.add_all([
+        BudgetItem(year=2026, section="Содержание", name="Покос", amount=Decimal("3000"), position=0),
+        BudgetItem(year=2026, section="Видеонаблюдение", name="Камеры", amount=Decimal("0"), position=1),
+    ])
+    cp = Counterparty(name="Магазин")
+    db.add(cp)
+    db.flush()
+    cams_item = db.query(BudgetItem).filter_by(year=2026, name="Камеры").one()
+    camera = Expense(counterparty_id=cp.id, date=dt.date(2026, 7, 1), amount=Decimal("5000"), category="Видеонаблюдение",
+                     description="Камера у ворот", kind=ExpenseKind.CHARGE, budget_item_id=cams_item.id)
+    bench = Expense(counterparty_id=cp.id, date=dt.date(2026, 8, 2), amount=Decimal("1200"), category="Благоустройство",
+                    description="Скамейка", kind=ExpenseKind.CHARGE, off_budget=True)
+    mowing = Expense(counterparty_id=cp.id, date=dt.date(2026, 6, 1), amount=Decimal("3000"), category="Хоз. работы",
+                     kind=ExpenseKind.CHARGE, budget_item_id=db.query(BudgetItem).filter_by(name="Покос").one().id)
+    db.add_all([camera, bench, mowing])
+    db.commit()
+
+    body = client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    assert "Вне сметы 2026 — на одобрение" in body
+    assert "Камера у ворот" in body and "Скамейка" in body and f'value="{mowing.id}"' not in body
+
+    shown = f"{camera.id},{bench.id}"
+    client.post("/year-report/plan/retro-approval", data={"year": "2027", "shown": shown, "expense_id": [str(camera.id)]})
+    db.expire_all()
+    assert db.get(Expense, camera.id).retro_approval and not db.get(Expense, bench.id).retro_approval
+    with app.test_request_context():
+        retro = retro_approval_list(2026)
+    assert [(g["name"], g["total"]) for g in retro["groups"]] == [("Камеры", Decimal("5000.00"))]
+    assert retro["groups"][0]["expenses"][0]["what"] == "Камера у ворот"
+    # Смета 2027 не выросла.
+    assert not _items(db, 2027)
+
+    # Снять отметку — тем же сохранением формы.
+    client.post("/year-report/plan/retro-approval", data={"year": "2027", "shown": shown})
+    db.expire_all()
+    assert not db.get(Expense, camera.id).retro_approval

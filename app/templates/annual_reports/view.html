@@ -103,6 +103,36 @@
   </div>
 </div>
 
+{# --- Траты года N вне сметы — на одобрение собранием --- #}
+{% if d.retro.groups or is_chairman() %}
+<div class="card bg-body mb-3">
+  <div class="card-body">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+      <h5 class="card-title mb-0">{{ _("Вне сметы {year} — на одобрение", year=d.year) }}</h5>
+      {% if is_chairman() and not d.frozen %}<a class="small" href="{{ url_for('year_report.plan_view', year=d.next_year) }}#retro">{{ _("Выбрать — «Планирование сметы»") }}</a>{% endif %}
+    </div>
+    {% if d.retro.groups %}
+    <p class="small text-muted">{{ _("Расходов не было в смете {year} года — общее собрание одобряет их задним числом. В смету {next} года не входят: деньги уже потрачены.", year=d.year, next=d.next_year) }}</p>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <tbody>
+          {% for g in d.retro.groups %}
+          <tr class="fw-semibold"><td>{{ g.name }}</td><td></td><td class="text-end">{{ fmt2(g.total) }}</td></tr>
+          {% for e in g.expenses %}
+          <tr class="small text-muted"><td class="ps-3">{{ e.what }}</td><td class="text-nowrap">{{ fmt_date(e.date) }}</td><td class="text-end">{{ fmt2(e.amount) }}</td></tr>
+          {% endfor %}
+          {% endfor %}
+        </tbody>
+        <tfoot><tr class="fw-bold border-top"><td>{{ _("Итого") }}</td><td></td><td class="text-end">{{ fmt2(d.retro.total) }}</td></tr></tfoot>
+      </table>
+    </div>
+    {% else %}
+    <p class="small text-muted mb-0">{{ _("Ничего не выбрано. Траты {year} года вне сметы отмечаются в «Планировании сметы» на {next} год.", year=d.year, next=d.next_year) }}</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
 {# --- Проект сметы на N+1 --- #}
 {% set nb = d.next_budget %}
 <div class="card bg-body mb-3">

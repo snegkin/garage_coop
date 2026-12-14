@@ -96,7 +96,7 @@ def report_data(report: AnnualReport) -> dict:
     сметы N+1. Импорты внутри — модули отчётов тяжёлые и сами тянут
     многое из приложения."""
     from .accounting import compute_land_tax
-    from .budget_plan import _accounts_count, year_sections
+    from .budget_plan import _accounts_count, retro_approval_list, year_sections
     from .finance import _collection_progress, account_stats_now, collection_rate_at_due
     from .models import Cooperative
     from .year_report import (
@@ -151,6 +151,8 @@ def report_data(report: AnnualReport) -> dict:
         "next_budget": {"sections": sections, "total": membership + target + land,
                         "membership": membership, "target": target, "land": land},
         "fees": fees,
+        # Траты года вне сметы — на последующее одобрение собранием.
+        "retro": retro_approval_list(year, plan_fact),
         "approved": {rate.fee_type.code: rate for rate in report.fee_rates},
         "frozen": False, "live_next_total": None,
     }
@@ -159,6 +161,7 @@ def report_data(report: AnnualReport) -> dict:
         # сметы — только чтобы заметить, что её с тех пор правили.
         frozen = thaw_snapshot(report.snapshot)
         data.update(next_budget=frozen["next_budget"], fees=frozen["fees"], frozen=True,
+                    retro=frozen.get("retro", data["retro"]),
                     live_next_total=data["next_budget"]["total"])
     return data
 
@@ -177,7 +180,7 @@ def freeze_snapshot(data: dict) -> str:
                   for i in sec["items"]],
     } for sec in nb["sections"]]
     payload = {"next_budget": {**{k: nb[k] for k in ("total", "membership", "target", "land")}, "sections": sections},
-               "fees": data["fees"]}
+               "fees": data["fees"], "retro": data["retro"]}
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
@@ -187,6 +190,8 @@ def thaw_snapshot(raw: str) -> dict:
             return {k: restore(v, k) for k, v in value.items()}
         if isinstance(value, list):
             return [restore(v) for v in value]
+        if key == "date" and isinstance(value, str):
+            return dt.date.fromisoformat(value)
         if key in _SNAPSHOT_NUMBERS and isinstance(value, (str, int, float)) and not isinstance(value, bool):
             return Decimal(str(value))
         return value
@@ -239,6 +244,13 @@ def draft_texts(data: dict) -> dict[str, str]:
             development.append(line)
     else:
         development.append(_("Смета на {year} год ещё не составлена.", year=next_year))
+    retro = data.get("retro") or {}
+    if retro.get("groups"):
+        development.append("")
+        development.append(_("На одобрение собранию — расходы {year} года, которых не было в смете, на {total} ₽:",
+                             year=year, total=fmt2(retro["total"])))
+        for group in retro["groups"]:
+            development.append(_("• {name}: {amount} ₽.", name=group["name"], amount=fmt2(group["total"])))
     return {"summary": "\n".join(summary), "development": "\n".join(development)}
 
 
@@ -300,9 +312,9 @@ def view(report_id):
     return render_template("annual_reports/view.html", report=report, data=report_data(report))
 
 
-PRINT_PARTS = ("summary", "income", "spending", "plan", "electricity", "collection",
+PRINT_PARTS = ("summary", "income", "spending", "plan", "retro", "electricity", "collection",
                "development", "next_budget", "next_items", "fees")
-PRINT_PARTS_DEFAULT = {"summary", "income", "spending", "plan", "collection",
+PRINT_PARTS_DEFAULT = {"summary", "income", "spending", "plan", "retro", "collection",
                        "development", "next_budget", "next_items", "fees"}
 
 

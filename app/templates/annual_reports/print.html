@@ -25,6 +25,7 @@
     {{ part_box("income", _("поступления")) }}
     {{ part_box("spending", _("траты")) }}
     {{ part_box("plan", _("смета и факт")) }}
+    {% if retro.groups %}{{ part_box("retro", _("вне сметы на одобрение")) }}{% endif %}
     {% if electricity %}{{ part_box("electricity", _("электроэнергия")) }}{% endif %}
     {{ part_box("collection", _("собираемость и долги")) }}
     {% if report.development_text %}{{ part_box("development", _("линия развития")) }}{% endif %}
@@ -54,6 +55,24 @@
   {% endif %}
 
   {% include "year_report/_print_sections.html" %}
+
+  {% if "retro" in parts and retro.groups %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Расходы {year} года вне сметы — на одобрение", year=year) }}</h2>
+  <p class="print-note">{{ _("Этих расходов не было в утверждённой смете {year} года. Правление просит общее собрание одобрить их задним числом. Деньги уже потрачены, в смету {next} года они не входят.", year=year, next=next_year) }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Что сделано") }}</th><th>{{ _("Дата") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
+    <tbody>
+      {% for g in retro.groups %}
+      <tr class="group"><td>{{ g.name }}</td><td></td><td class="num">{{ fmt2(g.total) }}</td></tr>
+      {% for e in g.expenses %}
+      <tr class="sub"><td>{{ e.what }}</td><td>{{ fmt_date(e.date) }}</td><td class="num">{{ fmt2(e.amount) }}</td></tr>
+      {% endfor %}
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td></td><td class="num">{{ fmt2(retro.total) }}</td></tr></tfoot>
+  </table>
+  {% endif %}
 
   {% if "collection" in parts and (progress or debts.by_type) %}
   {% set n.i = n.i + 1 %}

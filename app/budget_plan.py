@@ -10,7 +10,11 @@
 - заложить возмещение людям: долг кооператива человеку за траты прошлых
   лет за свой счёт или начисленную оплату труда, которую не на что было
   выплатить, — позицией «Возмещение затрат: ФИО» (BudgetItem.person_id).
-  Факт по ней — выплаты этому человеку за год (year_report._plan_fact).
+  Факт по ней — выплаты этому человеку за год (year_report._plan_fact);
+- отметить траты прошлого года, сделанные вне сметы, на последующее
+  одобрение общим собранием (Expense.retro_approval) — список уходит в
+  годовой отчёт председателя. В сумму новой сметы они не входят: деньги
+  уже потрачены.
 
 Маршруты на том же blueprint, что и отчёт (url_prefix /year-report), только
 председателю. Действия — AJAX-формы (data-ajax), ответ — та же страница.
@@ -114,6 +118,42 @@ def _reimbursements(year: int) -> list[dict]:
     return rows
 
 
+def retro_candidates(year: int, plan_fact: dict | None = None) -> list[dict]:
+    """Траты года, сделанные вне сметы, — кандидаты на последующее
+    одобрение общим собранием следующего года. Группы: позиции «не было в
+    смете» (план 0, заведены по факту траты) и статьи из группы «вне сметы».
+    У каждой траты — отмечена ли она на одобрение (Expense.retro_approval).
+    Перерасход по позициям сметы сюда не входит — он виден в «Смете и факт»."""
+    plan_fact = plan_fact if plan_fact is not None else _plan_fact(year)
+    groups = []
+    for sec in plan_fact["sections"]:
+        for row in sec["items"]:
+            item = row["item"]
+            if item.amount or item.person_id is not None or not row["expenses"]:
+                continue
+            expenses = [e["expense"] for e in row["expenses"]]
+            groups.append({"key": f"item{item.id}", "name": item.name, "section": item.section,
+                           "expenses": expenses})
+    for group in plan_fact["off_groups"]:
+        groups.append({"key": f"cat{len(groups)}", "name": group["name"] or _("Без статьи"), "section": None,
+                       "expenses": list(group["expenses"])})
+    for group in groups:
+        group["total"] = sum((e.amount for e in group["expenses"]), Decimal("0"))
+        group["approval"] = [e for e in group["expenses"] if e.retro_approval]
+        group["approval_total"] = sum((e.amount for e in group["approval"]), Decimal("0"))
+    return groups
+
+
+def retro_approval_list(year: int, plan_fact: dict | None = None) -> dict:
+    """Что вынесено на последующее одобрение собранием: траты года вне
+    сметы с отметкой retro_approval — по группам (позиция или статья)."""
+    groups = [{"name": g["name"], "section": g["section"], "total": g["approval_total"],
+               "expenses": [{"date": e.date, "what": e.description or e.category or "", "amount": e.amount}
+                            for e in g["approval"]]}
+              for g in retro_candidates(year, plan_fact) if g["approval"]]
+    return {"groups": groups, "total": sum((g["total"] for g in groups), Decimal("0"))}
+
+
 @bp.route("/plan")
 @roles_required(RoleEnum.CHAIRMAN)
 def plan_view():
@@ -142,6 +182,7 @@ def plan_view():
         reimbursements=_reimbursements(year),
         bank_balance=cooperative_balance(), bank_balance_date=max(balance_dates) if balance_dates else None,
         reimburse_section=REIMBURSE_SECTION,
+        retro=retro_candidates(year - 1),
     )
 
 
@@ -411,6 +452,26 @@ def plan_reimburse():
                  summary=f"В смету {year} года заложено возмещение {person.full_name}: {audit.format_amount(amount)}")
     database.db_session.commit()
     flash(_("Возмещение заложено в смету {year} года.", year=year), "success")
+    return _plan_redirect(year)
+
+
+@bp.route("/plan/retro-approval", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def plan_retro_approval():
+    """Отметить траты прошлого года вне сметы на последующее одобрение
+    собранием: форма шлёт все показанные траты (shown) и отмеченные
+    (expense_id) — отметка ставится и снимается одним сохранением."""
+    year = request.form.get("year", type=int)
+    if year is None:
+        abort(400)
+    shown = {int(v) for v in (request.form.get("shown") or "").split(",") if v.strip().isdigit()}
+    checked = {int(v) for v in request.form.getlist("expense_id") if v.isdigit()} & shown
+    if shown:
+        for expense in database.db_session.query(Expense).filter(Expense.id.in_(shown),
+                                                                 Expense.date >= dt.date(year - 1, 1, 1),
+                                                                 Expense.date <= dt.date(year - 1, 12, 31)):
+            expense.retro_approval = expense.id in checked
+        database.db_session.commit()
     return _plan_redirect(year)
 
 

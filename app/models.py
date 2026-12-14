@@ -716,6 +716,11 @@ class Expense(Base):
     # председатель явно отметил расход как «вне сметы», не подбирать.
     budget_item_id: Mapped[int | None] = mapped_column(ForeignKey("budget_item.id", ondelete="SET NULL"), index=True)
     off_budget: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    # Трата вне сметы (или по позиции «не было в смете»), вынесенная на
+    # последующее одобрение общим собранием следующего года: отмечается в
+    # «Планировании сметы» следующего года, список — в годовом отчёте
+    # председателя (app/budget_plan.py: retro_candidates).
+    retro_approval: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     # Платёж, заведённый ВМЕСТЕ с этим расходом при разнесении на странице
     # «Финансы за год» (по строке выписки или «оплачено не через банк»).
     # По нему «Отменить разнесение» удаляет всю пачку — все расходы с тем же

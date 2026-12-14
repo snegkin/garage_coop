@@ -190,6 +190,42 @@
       {% endfor %}
     </div></div>
 
+    {# --- Траты прошлого года вне сметы — на одобрение собранием --- #}
+    {% if retro %}
+    {% set retro_year = year - 1 %}
+    <div class="card mb-4" id="retro"><div class="card-body">
+      <h5 class="card-title">{{ _("Вне сметы {year} — на одобрение", year=retro_year) }}</h5>
+      <p class="small text-muted">{{ _("Что купили или сделали в {year} году без сметы. Отмеченное попадёт в годовой отчёт председателя — общее собрание одобрит эти расходы задним числом. В сумму новой сметы они не входят: деньги уже потрачены.", year=retro_year) }}</p>
+      <form method="post" action="{{ url_for('year_report.plan_retro_approval') }}" data-ajax>
+        <input type="hidden" name="year" value="{{ year }}">
+        <input type="hidden" name="shown" value="{{ retro|map(attribute='expenses')|sum(start=[])|map(attribute='id')|join(',') }}">
+        {% for g in retro %}
+        <div class="border-top pt-2 mt-2 js-retro-group">
+          <div class="d-flex justify-content-between gap-2">
+            <label class="fw-semibold">
+              <input class="form-check-input me-1 js-retro-all" type="checkbox" {{ "checked" if g.approval|length == g.expenses|length }}>
+              {{ g.name }}{% if g.section %} <span class="badge text-bg-light border fw-normal">{{ _("не было в смете") }}</span>{% endif %}
+            </label>
+            <span class="text-nowrap">{{ fmt2(g.total) }}</span>
+          </div>
+          {% if g.section %}<div class="small text-muted">{{ _("раздел «{name}»", name=g.section) }}</div>{% endif %}
+          <ul class="list-unstyled small mb-0 ms-4">
+            {% for e in g.expenses %}
+            <li><label class="d-flex gap-2">
+              <input class="form-check-input js-retro-one js-autosave" type="checkbox" name="expense_id" value="{{ e.id }}" {{ "checked" if e.retro_approval }}>
+              <span class="flex-grow-1">{{ fmt_date(e.date) }} · {{ e.counterparty.name }}{% if e.description %} — {{ e.description|truncate(60) }}{% endif %}</span>
+              <span class="text-nowrap">{{ fmt2(e.amount) }}</span>
+            </label></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endfor %}
+        {% set approved = retro|sum(attribute="approval_total") %}
+        <div class="small mt-2 {{ 'text-success' if approved else 'text-muted' }}">{{ _("На одобрение: {amount} ₽", amount=fmt2(approved)) }}</div>
+      </form>
+    </div></div>
+    {% endif %}
+
     {# --- Из прошлых смет --- #}
     <div class="card"><div class="card-body">
       <h5 class="card-title">{{ _("Из прошлых смет") }}</h5>
@@ -235,6 +271,15 @@
     el.addEventListener("change", function () {
       var form = el.form || (el.getAttribute("form") && document.getElementById(el.getAttribute("form")));
       if (form) form.requestSubmit();
+    });
+  });
+  // Галочка группы трат вне сметы — отметить/снять все её траты разом.
+  document.querySelectorAll(".js-retro-all").forEach(function (box) {
+    box.addEventListener("change", function () {
+      box.closest(".js-retro-group").querySelectorAll(".js-retro-one").forEach(function (one) {
+        one.checked = box.checked;
+      });
+      if (box.form) box.form.requestSubmit();
     });
   });
   // «факт» у позиции прошлой сметы — подставить фактическую сумму и отметить.

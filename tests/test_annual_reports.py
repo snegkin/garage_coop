@@ -378,3 +378,34 @@ def test_approval_requires_meeting(db, client):
     client.post(f"/annual-reports/{report.id}/status", data={"status": "approved"})
     db.expire_all()
     assert report.status == "board" and report.snapshot is None
+
+
+def test_retro_approval_in_report_and_frozen(db, client):
+    """Траты 2026 года вне сметы, отмеченные на одобрение, — в отчёте, его
+    печати и заготовке линии развития; при утверждении замораживаются."""
+    from decimal import Decimal
+    from app.models import BudgetItem, Counterparty, Expense, ExpenseKind
+    report = _report_with_next_budget(db, client)
+    db.add(BudgetItem(year=2026, section="Содержание", name="Покос", amount=Decimal("3000"), position=0))
+    cp = Counterparty(name="Магазин")
+    db.add(cp)
+    db.flush()
+    bench = Expense(counterparty_id=cp.id, date=dt.date(2026, 8, 2), amount=Decimal("1200"), category="Благоустройство",
+                    description="Скамейка у ворот", kind=ExpenseKind.CHARGE, off_budget=True, retro_approval=True)
+    db.add(bench)
+    db.commit()
+
+    page = client.get(f"/annual-reports/{report.id}").get_data(as_text=True)
+    assert "Вне сметы 2026 — на одобрение" in page and "Скамейка у ворот" in page
+    printed = client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
+    assert "Расходы 2026 года вне сметы — на одобрение" in printed and "1200,00" in printed
+    form = client.get(f"/annual-reports/{report.id}/edit").get_data(as_text=True)
+    assert "На одобрение собранию — расходы 2026 года" in form
+
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "board"})
+    client.post(f"/annual-reports/{report.id}/status", data={"status": "approved"})
+    bench = db.get(Expense, bench.id)
+    bench.retro_approval = False
+    db.commit()
+    printed = client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
+    assert "Скамейка у ворот" in printed and "02.08.2026" in printed

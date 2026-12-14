@@ -39,7 +39,7 @@ import re
 import shutil
 from urllib.parse import quote
 
-from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file, g
+from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file, g, jsonify
 
 from . import database, dvr_device, dvr_video_requests
 from .dvr_device import Device
@@ -130,6 +130,7 @@ def view():
             "price": dvr_video_requests.PRICE_PER_HOUR,
             "ttl_hours": int(dvr_video_requests.VIDEO_TTL.total_seconds() // 3600),
             "max_hours": dvr_video_requests.MAX_CAMERA_HOURS,
+            "archive_days": dvr_video_requests.ARCHIVE_DAYS,
             "now": dt.datetime.now(),
             "labels": dvr_video_requests.STATUS_LABELS,
             "m": dvr_video_requests,
@@ -148,8 +149,8 @@ def _form_datetime(day: str, time: str) -> dt.datetime | None:
 @bp.route("/videos", methods=["POST"])
 @login_required
 def request_video():
-    """Запрос видео из архива: по одному на каждую отмеченную камеру
-    (app/dvr_video_requests.py). Время — местное, как у регистратора."""
+    """Запрос видео одной камеры из архива (app/dvr_video_requests.py).
+    Время — местное, как у регистратора."""
     day = request.form.get("day", "")
     begin = _form_datetime(day, request.form.get("time_from", ""))
     end = _form_datetime(day, request.form.get("time_to", ""))
@@ -158,10 +159,11 @@ def request_video():
         return redirect(url_for("surveillance.view", _anchor="video-requests"))
     if end <= begin:  # «с 23:30 по 00:30» — до следующих суток
         end += dt.timedelta(days=1)
-    camera_ids = [int(v) for v in request.form.getlist("camera_id") if v.isdigit()]
+    camera_id = request.form.get("camera_id", "")
     try:
-        created = dvr_video_requests.create_requests(
-            g.user, is_board(), camera_ids, begin, end, request.form.get("delivery", "site"))
+        dvr_video_requests.create_request(
+            g.user, is_board(), int(camera_id) if camera_id.isdigit() else None, begin, end,
+            request.form.get("delivery", "site"))
     except dvr_video_requests.RequestError as exc:
         database.db_session.rollback()
         flash(str(exc), "danger")
@@ -169,6 +171,25 @@ def request_video():
     database.db_session.commit()
     flash(_("Запрос принят: видео будет готово через несколько минут, придёт уведомление."), "success")
     return redirect(url_for("surveillance.view", _anchor="video-requests"))
+
+
+@bp.route("/cameras/<int:camera_id>/archive")
+@login_required
+def camera_archive(camera_id):
+    """Дни месяца с записью у камеры — календарь в форме запроса видео."""
+    cam = database.db_session.get(DvrCamera, camera_id) or abort(404)
+    try:
+        year, month = (int(x) for x in request.args.get("month", "").split("-"))
+        dt.date(year, month, 1)
+    except ValueError:
+        today = dt.date.today()
+        year, month = today.year, today.month
+    try:
+        days = dvr_video_requests.archive_month(cam, year, month)
+    except Exception as exc:  # регистратор недоступен — календарь без отметок, запрос всё равно можно
+        current_app.logger.warning("Архив камеры %s: %s", cam.id, exc)
+        return jsonify(ok=False, error=_("Регистратор не ответил — какие дни есть в архиве, неизвестно."))
+    return jsonify(ok=True, month=f"{year:04d}-{month:02d}", days=days)
 
 
 @bp.route("/videos/<int:request_id>/download")

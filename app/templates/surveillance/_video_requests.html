@@ -69,26 +69,30 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
-          <label class="form-label">{{ _("Камеры") }}</label>
-          <div class="mb-3">
+          <label class="form-label" for="videoCamera">{{ _("Камера") }}</label>
+          <select class="form-select mb-3" name="camera_id" id="videoCamera" required>
+            <option value="">{{ _("— выберите камеру —") }}</option>
             {% for recorder in recorders %}{% for camera in recorder.cameras %}
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" name="camera_id" value="{{ camera.id }}" id="videoCam{{ camera.id }}">
-              <label class="form-check-label" for="videoCam{{ camera.id }}">{{ camera.label }}</label>
-            </div>
+            <option value="{{ camera.id }}" data-archive-url="{{ url_for('surveillance.camera_archive', camera_id=camera.id) }}">{{ camera.label }}</option>
             {% endfor %}{% endfor %}
-          </div>
-          <div class="row g-2 mb-3">
-            <div class="col-12 col-sm-5">
-              <label class="form-label">{{ _("Дата") }}</label>
-              <input class="form-control" type="date" name="day" required
-                     value="{{ video.now.strftime('%Y-%m-%d') }}" max="{{ video.now.strftime('%Y-%m-%d') }}">
+          </select>
+          <label class="form-label">{{ _("Дата") }}</label>
+          <div class="archive-cal border rounded p-2 mb-1" data-today="{{ video.now.strftime('%Y-%m-%d') }}" data-archive-days="{{ video.archive_days }}">
+            <div class="d-flex align-items-center justify-content-between mb-1">
+              <button type="button" class="btn btn-sm btn-link text-decoration-none js-cal-prev" aria-label="{{ _('Предыдущий месяц') }}"><i class="bi bi-chevron-left"></i></button>
+              <span class="fw-semibold js-cal-title"></span>
+              <button type="button" class="btn btn-sm btn-link text-decoration-none js-cal-next" aria-label="{{ _('Следующий месяц') }}"><i class="bi bi-chevron-right"></i></button>
             </div>
-            <div class="col-6 col-sm-3">
+            <div class="archive-cal-grid js-cal-grid"></div>
+          </div>
+          <div class="small text-muted mb-3 js-cal-note">{{ _("Выберите камеру — в календаре отметятся дни, за которые есть запись.") }}</div>
+          <input type="hidden" name="day">
+          <div class="row g-2 mb-3">
+            <div class="col-6">
               <label class="form-label">{{ _("с") }}</label>
               <input class="form-control" type="time" name="time_from" required>
             </div>
-            <div class="col-6 col-sm-4">
+            <div class="col-6">
               <label class="form-label">{{ _("по") }}</label>
               <input class="form-control" type="time" name="time_to" required>
             </div>
@@ -112,32 +116,140 @@
     </div>
   </div>
 </div>
+<style>
+  .archive-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+  .archive-cal-grid .cal-head { font-size: .75rem; color: var(--bs-secondary-color); }
+  .archive-cal-grid button { padding: .2rem 0; font-size: .875rem; }
+  .archive-cal-grid .cal-rec { background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle); }
+  .archive-cal-grid .cal-rec.active { background: var(--bs-success); color: #fff; }
+</style>
 <script>
 (function () {
-  // Подсказка цены: начатые часы × камеры × цена (как dvr_video_requests.price).
+  // Календарь архива: зелёные дни — есть запись этой камеры (GET
+  // /surveillance/cameras/<id>/archive), остальные недоступны. Под ним —
+  // отрезки записи выбранного дня; время без записи не отправить.
+  // Цена: начатые часы × цена (как dvr_video_requests.price).
   var form = document.querySelector("form.js-video-request");
   if (!form) return;
-  var out = form.querySelector(".js-video-price");
+  var T = {
+    pick: {{ _("Выберите камеру — в календаре отметятся дни, за которые есть запись.")|tojson }},
+    loading: {{ _("Смотрю архив регистратора…")|tojson }},
+    noDays: {{ _("За этот месяц записей этой камеры нет.")|tojson }},
+    chooseDay: {{ _("Выберите зелёный день — за него есть запись.")|tojson }},
+    recorded: {{ _("Запись за {day}:")|tojson }},
+    nothing: {{ _("В это время записи нет — выберите время внутри отрезков записи.")|tojson }},
+    partial: {{ _("Запись есть не за всё время — оплачивается только записанное.")|tojson }},
+    tooLong: {{ _("Не больше {n} ч видео за один раз.").format(n=video.max_hours)|tojson }},
+    free: {{ _("Бесплатно (запрос правления).")|tojson }},
+    upTo: {{ _("Не больше")|tojson }},
+    exact: {{ _("точная сумма — по записанному времени, после готового видео.")|tojson }}
+  };
+  var cal = form.querySelector(".archive-cal"), grid = cal.querySelector(".js-cal-grid");
+  var note = form.querySelector(".js-cal-note"), out = form.querySelector(".js-video-price");
+  var submit = form.querySelector(".modal-footer .btn-primary"), select = form.camera_id;
+  var lang = document.documentElement.lang || "ru";
+  var today = cal.dataset.today, depth = +cal.dataset.archiveDays;
+  var oldest = new Date(today + "T00:00"); oldest.setDate(oldest.getDate() - depth);
+  var shown = new Date(today.slice(0, 7) + "-01T00:00");
+  var days = null, failed = null, cache = {}, seq = 0;
+
+  function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   function minutes(v) { if (!v) return null; var p = v.split(":"); return (+p[0]) * 60 + (+p[1]); }
-  function update() {
-    var cams = form.querySelectorAll('input[name="camera_id"]:checked').length;
-    var a = minutes(form.time_from.value), b = minutes(form.time_to.value);
-    if (!cams || a === null || b === null) { out.textContent = ""; return; }
-    var dur = b > a ? b - a : b + 1440 - a;
-    var hours = Math.ceil(dur / 60);
-    if (dur / 60 * cams > +form.dataset.maxHours) {
-      out.className = "small js-video-price text-danger";
-      out.textContent = {{ _("Не больше {n} ч видео за один раз (все камеры вместе).").format(n=video.max_hours)|tojson }};
-      return;
+  function spans(day) { return ((days || {})[day] || []).map(function (s) { return [minutes(s[0]), minutes(s[1])]; }); }
+
+  function render() {
+    var title = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(shown);
+    cal.querySelector(".js-cal-title").textContent = title.charAt(0).toUpperCase() + title.slice(1);
+    grid.innerHTML = "";
+    var wd = new Intl.DateTimeFormat(lang, { weekday: "short" });
+    for (var i = 0; i < 7; i++) {  // 05.01.2026 — понедельник
+      var h = document.createElement("div"); h.className = "cal-head"; h.textContent = wd.format(new Date(2026, 0, 5 + i)); grid.appendChild(h);
     }
-    out.className = "small js-video-price text-muted";
-    out.textContent = form.dataset.free === "1"
-      ? {{ _("Бесплатно (запрос правления).")|tojson }}
-      : {{ _("Не больше")|tojson }} + " " + (hours * cams * +form.dataset.price) + " ₽ — "
-        + {{ _("точная сумма — по записанному времени, после готового видео.")|tojson }};
+    var first = new Date(shown), pad = (first.getDay() + 6) % 7;
+    for (i = 0; i < pad; i++) grid.appendChild(document.createElement("div"));
+    for (var d = new Date(first); d.getMonth() === first.getMonth(); d.setDate(d.getDate() + 1)) {
+      var key = ymd(d), b = document.createElement("button");
+      b.type = "button"; b.textContent = d.getDate(); b.dataset.day = key;
+      var inRange = key <= today && d >= oldest;
+      var has = days ? !!days[key] : (failed && inRange);  // регистратор не ответил — не мешаем выбрать
+      b.className = "btn btn-sm " + (has ? "cal-rec" : "btn-light text-muted");
+      b.disabled = !(inRange && has);
+      if (key === form.day.value) b.classList.add("active");
+      grid.appendChild(b);
+    }
+    var prev = new Date(shown); prev.setDate(0);
+    cal.querySelector(".js-cal-prev").disabled = prev < oldest;
+    cal.querySelector(".js-cal-next").disabled = ymd(shown).slice(0, 7) >= today.slice(0, 7);
   }
-  form.addEventListener("input", update);
-  form.addEventListener("change", update);
+
+  function load() {
+    var opt = select.selectedOptions[0];
+    days = null; failed = null;
+    if (!opt || !opt.value) { note.textContent = T.pick; render(); update(); return; }
+    var url = opt.dataset.archiveUrl + "?month=" + ymd(shown).slice(0, 7), mine = ++seq;
+    if (cache[url]) { apply(cache[url]); return; }
+    note.textContent = T.loading; render();
+    fetch(url, { headers: { "X-Requested-With": "fetch" } }).then(function (r) { return r.json(); })
+      .then(function (res) { if (res.ok) cache[url] = res; if (mine === seq) apply(res); })
+      .catch(function () { if (mine === seq) apply({ ok: false, error: "" }); });
+  }
+  function apply(res) {
+    if (res.ok) { days = res.days; } else { failed = res.error || "?"; }
+    render(); update();
+  }
+
+  function describeDay() {
+    if (failed) return failed;
+    if (!days) return T.pick;
+    if (!form.day.value || !days[form.day.value]) return Object.keys(days).length ? T.chooseDay : T.noDays;
+    var d = form.day.value.split("-");
+    return T.recorded.replace("{day}", d[2] + "." + d[1]) + " " + days[form.day.value].map(function (s) { return s[0] + "–" + s[1]; }).join(", ");
+  }
+
+  function update() {
+    note.textContent = describeDay();
+    var a = minutes(form.time_from.value), b = minutes(form.time_to.value), ok = !!(select.value && form.day.value);
+    out.className = "small js-video-price text-muted"; out.textContent = "";
+    if (ok && a !== null && b !== null) {
+      var end = b > a ? b : b + 1440, dur = end - a;
+      if (dur / 60 > +form.dataset.maxHours) {
+        ok = false; out.className = "small js-video-price text-danger"; out.textContent = T.tooLong;
+      } else {
+        var covered = null;
+        if (days) {
+          var next = new Date(form.day.value + "T00:00"); next.setDate(next.getDate() + 1);
+          var all = spans(form.day.value).concat(spans(ymd(next)).map(function (s) { return [s[0] + 1440, s[1] + 1440]; }));
+          covered = all.reduce(function (sum, s) { return sum + Math.max(0, Math.min(end, s[1]) - Math.max(a, s[0])); }, 0);
+        }
+        if (covered === 0) {
+          ok = false; out.className = "small js-video-price text-danger"; out.textContent = T.nothing;
+        } else {
+          out.textContent = (form.dataset.free === "1" ? T.free
+            : T.upTo + " " + (Math.ceil(dur / 60) * +form.dataset.price) + " ₽ — " + T.exact)
+            + (covered !== null && covered < dur ? " " + T.partial : "");
+        }
+      }
+    } else if (a === null || b === null) { ok = false; }
+    submit.disabled = !ok;
+  }
+
+  grid.addEventListener("click", function (evt) {
+    var b = evt.target.closest("button[data-day]");
+    if (!b || b.disabled) return;
+    form.day.value = b.dataset.day;
+    var s = (days || {})[b.dataset.day];
+    if (s && !form.time_from.value && !form.time_to.value) {  // подсказка: первый час записи
+      form.time_from.value = s[0][0];
+      var e = Math.min(minutes(s[0][1]), minutes(s[0][0]) + 60) % 1440;
+      form.time_to.value = String(Math.floor(e / 60)).padStart(2, "0") + ":" + String(e % 60).padStart(2, "0");
+    }
+    render(); update();
+  });
+  cal.querySelector(".js-cal-prev").addEventListener("click", function () { shown.setMonth(shown.getMonth() - 1); load(); });
+  cal.querySelector(".js-cal-next").addEventListener("click", function () { shown.setMonth(shown.getMonth() + 1); load(); });
+  select.addEventListener("change", function () { form.day.value = ""; load(); });
+  form.addEventListener("input", function (evt) { if (evt.target !== select) update(); });
+  render(); update();
 })();
 </script>
 {% endif %}

@@ -35,7 +35,7 @@ from .models import Charge, DvrCamera, DvrVideoRequest, FeeType, MemberAccount, 
 
 PRICE_PER_HOUR = Decimal("100")
 VIDEO_TTL = dt.timedelta(hours=6)
-MAX_CAMERA_HOURS = 6          # на один заказ (все камеры вместе)
+MAX_CAMERA_HOURS = 6          # на один запрос
 ARCHIVE_DAYS = 120            # глубже архива у регистратора всё равно нет (у Восхода ~2 мес.)
 DOWNLOAD_LIMIT = dt.timedelta(minutes=90)   # на одну камеру-интервал
 STALE_RUNNING = dt.timedelta(hours=2)       # «выгружается» дольше — процесс умер
@@ -80,23 +80,24 @@ def user_requests(user: User, board: bool, limit: int = 50) -> list[DvrVideoRequ
     return query.order_by(DvrVideoRequest.id.desc()).limit(limit).all()
 
 
-def create_requests(user: User, board: bool, camera_ids: list[int], begin: dt.datetime, end: dt.datetime,
-                    delivery: str, now: dt.datetime | None = None) -> list[DvrVideoRequest]:
-    """Проверяет и ставит в очередь запросы (по одному на камеру); RequestError — что не так."""
+def create_request(user: User, board: bool, camera_id: int | None, begin: dt.datetime, end: dt.datetime,
+                   delivery: str, now: dt.datetime | None = None) -> DvrVideoRequest:
+    """Проверяет и ставит в очередь запрос видео одной камеры (одна камера —
+    одно начисление, его легко сверить); RequestError — что не так."""
     now = now or dt.datetime.now()
-    if not camera_ids:
-        raise RequestError("Выберите хотя бы одну камеру.")
+    camera = database.db_session.get(DvrCamera, camera_id) if camera_id else None
+    if not camera_id:
+        raise RequestError("Выберите камеру.")
+    if camera is None:
+        raise RequestError("Камера не найдена — обновите страницу.")
     if end <= begin:
         raise RequestError("Время «по» должно быть позже времени «с».")
     if end > now:
         raise RequestError("Видео можно запросить только за прошедшее время.")
     if begin < now - dt.timedelta(days=ARCHIVE_DAYS):
         raise RequestError(f"Архив регистратора хранится не дольше {ARCHIVE_DAYS} дней.")
-    cameras = database.db_session.query(DvrCamera).filter(DvrCamera.id.in_(camera_ids)).all()
-    if len(cameras) != len(set(camera_ids)):
-        raise RequestError("Камера не найдена — обновите страницу.")
-    if (end - begin).total_seconds() / 3600 * len(cameras) > MAX_CAMERA_HOURS:
-        raise RequestError(f"За один раз — не больше {MAX_CAMERA_HOURS} ч видео (все камеры вместе).")
+    if (end - begin).total_seconds() / 3600 > MAX_CAMERA_HOURS:
+        raise RequestError(f"За один раз — не больше {MAX_CAMERA_HOURS} ч видео.")
     if delivery not in ("site", "disk"):
         raise RequestError("Выберите, как получить видео.")
     if delivery == "disk" and not disk_available():
@@ -107,22 +108,82 @@ def create_requests(user: User, board: bool, camera_ids: list[int], begin: dt.da
             .filter(DvrVideoRequest.user_id == user.id, DvrVideoRequest.status.in_(ACTIVE)).count())
     if busy:
         raise RequestError("Предыдущий запрос ещё выгружается — дождитесь его.")
+    try:
+        recorded = archive_intervals(camera, begin, end)
+    except Exception:  # регистратор не ответил — проверит выгрузка, плата всё равно только за записанное
+        recorded = None
+    if recorded == []:
+        raise RequestError("За это время записи с этой камеры в архиве нет — выберите день и время по календарю.")
 
-    created = []
-    for camera in sorted(cameras, key=lambda c: (c.sort_order, c.id)):
-        req = DvrVideoRequest(
-            user_id=user.id, person_id=user.person_id, camera_id=camera.id, camera_label=camera.label,
-            begin=begin, end=end, delivery=delivery, is_free=board, status="queued",
-        )
-        database.db_session.add(req)
-        created.append(req)
+    req = DvrVideoRequest(
+        user_id=user.id, person_id=user.person_id, camera_id=camera.id, camera_label=camera.label,
+        begin=begin, end=end, delivery=delivery, is_free=board, status="queued",
+    )
+    database.db_session.add(req)
     database.db_session.flush()
-    labels = ", ".join(r.camera_label for r in created)
-    cost = "бесплатно (правление)" if board else f"до {price((end - begin).total_seconds(), len(created)):.0f} ₽"
+    cost = "бесплатно (правление)" if board else f"до {price((end - begin).total_seconds()):.0f} ₽"
     audit.record("dvr_video.request",
-                 f"Запрос видео: {labels} за {period_text(begin, end)}, {cost}",
-                 entity_type="dvr_video_request", entity_id=created[0].id)
-    return created
+                 f"Запрос видео: {camera.label} за {period_text(begin, end)}, {cost}",
+                 entity_type="dvr_video_request", entity_id=req.id)
+    return req
+
+
+# --- что есть в архиве (для календаря запроса и проверки запроса) -----------
+
+ARCHIVE_CACHE_TTL = dt.timedelta(minutes=5)
+ARCHIVE_JOIN_GAP = dt.timedelta(minutes=2)   # файлы записи идут встык; меньший разрыв — не «нет записи»
+_archive_cache: dict = {}
+
+
+def _query_files(camera: DvrCamera, begin: dt.datetime, end: dt.datetime) -> list[tuple[dt.datetime, dt.datetime]]:
+    """Записи канала камеры на регистраторе (DVRIP OPFileQuery): [(начало, конец)]."""
+    from .bank_api import crypto
+    from .dvrip import DEFAULT_PORT, DvripClient
+    recorder = camera.recorder
+    with DvripClient(recorder.host, DEFAULT_PORT, recorder.username or "admin",
+                     crypto.decrypt(recorder.password_encrypted) or "", timeout=10) as client:
+        return [(f["begin"], f["end"]) for f in client.query_files(camera.channel - 1, begin, end)]
+
+
+def archive_intervals(camera: DvrCamera, begin: dt.datetime, end: dt.datetime) -> list[tuple[dt.datetime, dt.datetime]]:
+    """Отрезки, за которые у камеры есть запись, внутри [begin, end): файлы
+    склеены, если разрыв меньше ARCHIVE_JOIN_GAP. Ошибка связи — исключение."""
+    merged: list[list[dt.datetime]] = []
+    for b, e in sorted(_query_files(camera, begin, end)):
+        b, e = max(b, begin), min(e, end)
+        if e <= b:
+            continue
+        if merged and b - merged[-1][1] <= ARCHIVE_JOIN_GAP:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([b, e])
+    return [(b, e) for b, e in merged]
+
+
+def archive_month(camera: DvrCamera, year: int, month: int, now: dt.datetime | None = None) -> dict:
+    """Календарь архива камеры за месяц: {"YYYY-MM-DD": [["ЧЧ:ММ", "ЧЧ:ММ"], ...]}
+    — только дни, где запись есть. Кэш на ARCHIVE_CACHE_TTL: календарь листают,
+    а регистратор отвечает на поиск не мгновенно."""
+    now = now or dt.datetime.now()
+    first = dt.datetime(year, month, 1)
+    after = dt.datetime(year + (month == 12), month % 12 + 1, 1)
+    key = (camera.id, year, month)
+    cached = _archive_cache.get(key)
+    if cached and now - cached[0] < ARCHIVE_CACHE_TTL:
+        return cached[1]
+    days: dict[str, list[list[str]]] = {}
+    if first <= now:
+        for b, e in archive_intervals(camera, first, min(after, now)):
+            day = dt.datetime(b.year, b.month, b.day)
+            while day < e:
+                next_day = day + dt.timedelta(days=1)
+                part_b, part_e = max(b, day), min(e, next_day)
+                if part_e > part_b:
+                    days.setdefault(day.strftime("%Y-%m-%d"), []).append(
+                        [part_b.strftime("%H:%M"), "24:00" if part_e == next_day else part_e.strftime("%H:%M")])
+                day = next_day
+    _archive_cache[key] = (now, days)
+    return days
 
 
 def period_text(begin: dt.datetime, end: dt.datetime) -> str:

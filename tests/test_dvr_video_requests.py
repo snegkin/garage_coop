@@ -29,6 +29,8 @@ def setup(app, db, tmp_path, monkeypatch):
     member = make_user(db, "ivanov", "pw", person=person)
     chair = make_user(db, "chair", "pw", role=RoleEnum.CHAIRMAN, person=make_person(db, "Председатель"))
     db.commit()
+    # архив регистратора: по умолчанию запись есть всегда (сети в тестах нет)
+    monkeypatch.setattr(dvr, "_query_files", lambda camera, begin, end: [(begin, end)])
     return {"cams": [cam1, cam2], "member": member, "person": person, "chair": chair}
 
 
@@ -60,37 +62,81 @@ def telecom_charges(db, person):
 
 # --- проверка запроса --------------------------------------------------------
 
-@pytest.mark.parametrize("begin,end,cams,delivery,message", [
-    (B, B, 1, "site", "позже"),
-    (B, NOW + dt.timedelta(hours=1), 1, "site", "прошедшее"),
-    (NOW - dt.timedelta(days=200), NOW - dt.timedelta(days=199), 1, "site", "Архив"),
-    (B, B + dt.timedelta(hours=4), 2, "site", "не больше 6"),
-    (B, B + dt.timedelta(minutes=5), 0, "site", "камеру"),
-    (B, B + dt.timedelta(minutes=5), 1, "disk", "Диск не подключён"),
+@pytest.mark.parametrize("begin,end,cam,delivery,message", [
+    (B, B, 0, "site", "позже"),
+    (B, NOW + dt.timedelta(hours=1), 0, "site", "прошедшее"),
+    (NOW - dt.timedelta(days=200), NOW - dt.timedelta(days=199), 0, "site", "Архив"),
+    (B, B + dt.timedelta(hours=7), 0, "site", "не больше 6"),
+    (B, B + dt.timedelta(minutes=5), None, "site", "камеру"),
+    (B, B + dt.timedelta(minutes=5), 0, "disk", "Диск не подключён"),
 ])
-def test_create_validation(setup, db, begin, end, cams, delivery, message):
-    ids = [c.id for c in setup["cams"][:cams]]
+def test_create_validation(setup, db, begin, end, cam, delivery, message):
+    camera_id = setup["cams"][cam].id if cam is not None else None
     with pytest.raises(dvr.RequestError, match=message):
-        dvr.create_requests(setup["member"], False, ids, begin, end, delivery, now=NOW)
+        dvr.create_request(setup["member"], False, camera_id, begin, end, delivery, now=NOW)
 
 
-def test_create_one_request_per_camera_and_board_notice(setup, db):
-    created = dvr.create_requests(setup["member"], False, [c.id for c in setup["cams"]], B, B + dt.timedelta(minutes=2),
-                                  "site", now=NOW)
+def test_create_request_and_one_at_a_time(setup, db):
+    req = dvr.create_request(setup["member"], False, setup["cams"][1].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     db.commit()
-    assert [r.camera_label for r in created] == ["Камера 1", "Камера 2"]
-    assert all(r.status == "queued" and not r.is_free and r.person_id == setup["person"].id for r in created)
+    assert req.camera_label == "Камера 2" and req.status == "queued" and not req.is_free
+    assert req.person_id == setup["person"].id
     log = db.query(AuditLog).filter_by(action="dvr_video.request").one()
-    assert "Камера 1, Камера 2" in log.summary and "до 200 ₽" in log.summary
+    assert "Камера 2" in log.summary and "до 100 ₽" in log.summary
     # Следующий — только когда этот выгрузится.
     with pytest.raises(dvr.RequestError, match="дождитесь"):
-        dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=1), "site", now=NOW)
+        dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=1), "site", now=NOW)
+
+
+def test_request_without_recording_is_refused(setup, db, monkeypatch):
+    monkeypatch.setattr(dvr, "_query_files", lambda camera, begin, end: [])
+    with pytest.raises(dvr.RequestError, match="записи с этой камеры в архиве нет"):
+        dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=5), "site", now=NOW)
+
+    def offline(camera, begin, end):
+        raise OSError("нет связи")
+    monkeypatch.setattr(dvr, "_query_files", offline)  # регистратор молчит — запрос принимается
+    assert dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=5), "site", now=NOW)
+
+
+def test_archive_month_merges_files_and_splits_days(setup, db, monkeypatch):
+    d = dt.datetime
+    files = [(d(2026, 12, 11, 22, 0), d(2026, 12, 11, 23, 0)), (d(2026, 12, 11, 23, 0, 1), d(2026, 12, 12, 0, 30)),
+             (d(2026, 12, 12, 3, 0), d(2026, 12, 12, 3, 40)), (d(2026, 12, 12, 3, 41), d(2026, 12, 12, 5, 0))]
+    calls = []
+
+    def query(camera, begin, end):
+        calls.append((begin, end))
+        return files
+    monkeypatch.setattr(dvr, "_query_files", query)
+    dvr._archive_cache.clear()
+    days = dvr.archive_month(setup["cams"][0], 2026, 12, now=NOW)
+    assert days == {"2026-12-11": [["22:00", "24:00"]], "2026-12-12": [["00:00", "00:30"], ["03:00", "05:00"]]}
+    assert calls == [(d(2026, 12, 1), NOW)]  # не дальше «сейчас»
+    dvr.archive_month(setup["cams"][0], 2026, 12, now=NOW + dt.timedelta(minutes=1))
+    assert len(calls) == 1  # кэш
+    assert dvr.archive_month(setup["cams"][0], 2027, 1, now=NOW) == {} and len(calls) == 1  # будущее не спрашиваем
+
+
+def test_archive_route(setup, app, db, client, monkeypatch):
+    dvr._archive_cache.clear()
+    login(client, "ivanov", "pw")
+    cam = setup["cams"][0]
+    monkeypatch.setattr(dvr, "_query_files", lambda camera, begin, end: [(dt.datetime(2026, 12, 3, 10), dt.datetime(2026, 12, 3, 11))])
+    res = client.get(f"/surveillance/cameras/{cam.id}/archive?month=2026-12").get_json()
+    assert res == {"ok": True, "month": "2026-12", "days": {"2026-12-03": [["10:00", "11:00"]]}}
+
+    def offline(camera, begin, end):
+        raise OSError("нет связи")
+    monkeypatch.setattr(dvr, "_query_files", offline)
+    res = client.get(f"/surveillance/cameras/{cam.id}/archive?month=2026-11").get_json()
+    assert res["ok"] is False and "не ответил" in res["error"]
 
 
 def test_user_without_card_cannot_request(setup, db):
     lonely = make_user(db, "lonely", "pw")
     with pytest.raises(dvr.RequestError, match="членам"):
-        dvr.create_requests(lonely, False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=1), "site", now=NOW)
+        dvr.create_request(lonely, False, setup["cams"][0].id, B, B + dt.timedelta(minutes=1), "site", now=NOW)
 
 
 def test_price():
@@ -105,7 +151,7 @@ def test_process_ready_charges_member_for_recorded_hours(setup, db, monkeypatch)
     fake_mp4(monkeypatch)
     sent = []
     monkeypatch.setattr(dvr.notifications, "notify", lambda user, event, subject, body, url=None: sent.append((user.id, subject, body)))
-    req, = dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=2), "site", now=NOW)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     db.commit()
     assert dvr.run_queue(fetch=fake_fetch(stream(B - dt.timedelta(seconds=8), 40))) == 1
     db.refresh(req)
@@ -122,7 +168,7 @@ def test_process_gap_billed_only_for_recorded(setup, db, monkeypatch):
     fake_mp4(monkeypatch)
     monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
     begin = dt.datetime(2026, 12, 12, 20, 0)
-    req, = dvr.create_requests(setup["member"], False, [setup["cams"][0].id], begin, begin + dt.timedelta(hours=3),
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, begin, begin + dt.timedelta(hours=3),
                                "site", now=NOW)
     db.commit()
     # Запись 20:00–20:08, дальше регистратор выключен до 22:40, потом до 23:00.
@@ -139,20 +185,20 @@ def test_process_no_recording_fails_without_charge(setup, db, monkeypatch):
     fake_mp4(monkeypatch)
     sent = []
     monkeypatch.setattr(dvr.notifications, "notify", lambda user, event, subject, body, url=None: sent.append(body))
-    req, = dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=2), "site", now=NOW)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     db.commit()
     dvr.run_queue(fetch=fake_fetch(b""))
     db.refresh(req)
     assert req.status == "failed" and req.charge_id is None and not telecom_charges(db, setup["person"])
     assert "не начислена" in sent[0]
     # После неудачи можно запросить снова.
-    dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=1), "site", now=NOW)
+    dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=1), "site", now=NOW)
 
 
 def test_board_request_is_free(setup, db, monkeypatch):
     fake_mp4(monkeypatch)
     monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
-    req, = dvr.create_requests(setup["chair"], True, [setup["cams"][0].id], B, B + dt.timedelta(minutes=2), "site", now=NOW)
+    req = dvr.create_request(setup["chair"], True, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     db.commit()
     dvr.run_queue(fetch=fake_fetch(stream(B, 40)))
     db.refresh(req)
@@ -182,7 +228,7 @@ def test_disk_delivery_publishes_and_expire_deletes(setup, db, monkeypatch):
     from app import disk_exchange
     monkeypatch.setattr(disk_exchange, "Disk", FakeDisk)
     monkeypatch.setattr(disk_exchange, "token", lambda: "t")
-    req, = dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=2), "disk", now=NOW)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "disk", now=NOW)
     db.commit()
     dvr.run_queue(fetch=fake_fetch(stream(B, 40)))
     db.refresh(req)
@@ -197,7 +243,7 @@ def test_disk_delivery_publishes_and_expire_deletes(setup, db, monkeypatch):
 
 def test_stale_running_marked_failed(setup, db, monkeypatch):
     monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
-    req, = dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=2), "site", now=NOW)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     req.status, req.started_at = "running", dt.datetime.utcnow() - dt.timedelta(hours=3)
     db.commit()
     dvr.expire()
@@ -215,7 +261,7 @@ def test_page_form_and_request_flow(setup, app, db, client, monkeypatch):
     html = client.get("/surveillance/").get_data(as_text=True)
     assert "Запросить видео" in html and "100 ₽ за каждый начатый час" in html
     resp = client.post("/surveillance/videos", data={
-        "camera_id": [str(setup["cams"][1].id)], "day": "2026-12-12", "time_from": "22:46", "time_to": "22:48",
+        "camera_id": str(setup["cams"][1].id), "day": "2026-12-12", "time_from": "22:46", "time_to": "22:48",
         "delivery": "site"}, follow_redirects=True)
     assert "Запрос принят" in resp.get_data(as_text=True)
     req = db.query(DvrVideoRequest).one()
@@ -231,7 +277,7 @@ def test_page_form_and_request_flow(setup, app, db, client, monkeypatch):
 def test_download_only_owner_and_board(setup, app, db, client, monkeypatch):
     fake_mp4(monkeypatch)
     monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
-    req, = dvr.create_requests(setup["member"], False, [setup["cams"][0].id], B, B + dt.timedelta(minutes=2), "site", now=NOW)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     db.commit()
     dvr.run_queue(fetch=fake_fetch(stream(B, 40)))
     make_user(db, "other", "pw", person=make_person(db, "Сосед"))
@@ -248,7 +294,7 @@ def test_download_only_owner_and_board(setup, app, db, client, monkeypatch):
 def test_request_overnight_range(setup, app, db, client, monkeypatch):
     monkeypatch.setattr(dvr.dt, "datetime", type("D", (dt.datetime,), {"now": classmethod(lambda cls: NOW)}))
     login(client, "ivanov", "pw")
-    client.post("/surveillance/videos", data={"camera_id": [str(setup["cams"][0].id)], "day": "2026-12-12",
+    client.post("/surveillance/videos", data={"camera_id": str(setup["cams"][0].id), "day": "2026-12-12",
                                               "time_from": "23:30", "time_to": "00:30", "delivery": "site"})
     req = db.query(DvrVideoRequest).one()
     assert req.begin == dt.datetime(2026, 12, 12, 23, 30) and req.end == dt.datetime(2026, 12, 13, 0, 30)

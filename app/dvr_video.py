@@ -194,6 +194,10 @@ def mp4_command(info: Extracted, video_path: str, audio_path: str | None, out_pa
     return cmd
 
 
+class NoFrames(ValueError):
+    """В выгрузке нет кадров: за интервал записи нет (а не обрыв связи)."""
+
+
 def to_mp4(src_path: str, begin: dt.datetime, end: dt.datetime, out_path: str,
            ffmpeg: str = "ffmpeg", timeout: int = 600) -> Extracted:
     """Файл выгрузки → .mp4 отрезка [begin, end]. Промежуточные потоки — рядом
@@ -203,7 +207,7 @@ def to_mp4(src_path: str, begin: dt.datetime, end: dt.datetime, out_path: str,
         with open(video_path, "wb") as v, open(audio_path, "wb") as a:
             info = extract(src_path, begin, end, v, a)
         if not info.video_bytes:
-            raise ValueError("за этот интервал в записи нет кадров")
+            raise NoFrames("за этот интервал в записи нет кадров")
         result = subprocess.run(mp4_command(info, video_path, audio_path, out_path, ffmpeg),
                                 capture_output=True, text=True, timeout=timeout)
         if result.returncode != 0:

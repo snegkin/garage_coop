@@ -130,6 +130,7 @@ def view():
             "price": dvr_video_requests.PRICE_PER_HOUR,
             "ttl_hours": int(dvr_video_requests.VIDEO_TTL.total_seconds() // 3600),
             "max_hours": dvr_video_requests.MAX_CAMERA_HOURS,
+            "site_max_hours": dvr_video_requests.SITE_MAX_HOURS,
             "archive_days": dvr_video_requests.ARCHIVE_DAYS,
             "now": dt.datetime.now(),
             "labels": dvr_video_requests.STATUS_LABELS,
@@ -152,12 +153,13 @@ def request_video():
     """Запрос видео одной камеры из архива (app/dvr_video_requests.py).
     Время — местное, как у регистратора."""
     day = request.form.get("day", "")
+    day_to = request.form.get("day_to") or day  # диапазон дней в календаре; один день — тот же
     begin = _form_datetime(day, request.form.get("time_from", ""))
-    end = _form_datetime(day, request.form.get("time_to", ""))
+    end = _form_datetime(day_to, request.form.get("time_to", ""))
     if begin is None or end is None:
         flash(_("Укажите дату и время."), "danger")
         return redirect(url_for("surveillance.view", _anchor="video-requests"))
-    if end <= begin:  # «с 23:30 по 00:30» — до следующих суток
+    if end <= begin and day_to == day:  # «с 23:30 по 00:30» одного дня — до следующих суток
         end += dt.timedelta(days=1)
     camera_id = request.form.get("camera_id", "")
     try:
@@ -198,10 +200,20 @@ def download_video(request_id):
     req = database.db_session.get(DvrVideoRequest, request_id)
     if req is None or not dvr_video_requests.can_download(req, g.user, is_board()):
         abort(404)
-    path = dvr_video_requests.file_path(req)
+    begin = req.begin
+    files = dvr_video_requests.download_parts(req)
+    part = request.args.get("part", "")
+    if not part.isdigit() and len(files) == 1:  # одна часть — ссылка без номера
+        part = str(files[0][0])
+    if part.isdigit():  # почасовая часть
+        index = int(part)
+        path = dvr_video_requests.part_path(req, index)
+        begin = dt.datetime.fromisoformat(dvr_video_requests.parts_of(req)[index]["b"]) if path else begin
+    else:  # запросы до почасовых частей — одним файлом
+        path = dvr_video_requests.file_path(req)
     if req.status != "ready" or not path or not os.path.exists(path):
         abort(404)
-    name = f"video-{req.camera_label}-{req.begin:%Y-%m-%d_%H-%M}.mp4"
+    name = f"video-{req.camera_label}-{begin:%Y-%m-%d_%H-%M}.mp4"
     return send_file(path, mimetype="video/mp4", as_attachment=True, download_name=name, conditional=True)
 
 

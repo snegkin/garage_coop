@@ -3666,8 +3666,9 @@ class DvrCamera(Base):
 class DvrVideoRequest(Base):
     """
     Запрос видео из архива регистратора (app/dvr_video_requests.py): одна
-    камера за интервал. Выгружает cron (scripts/dvr_video.py) по очереди;
-    готовый .mp4 — на сайте или по ссылке Яндекс Диска (delivery), ссылка
+    камера за интервал. Выгружает cron (scripts/dvr_video.py) по очереди,
+    почасовыми частями с докачкой; готовые .mp4 — на сайте или папкой на
+    Яндекс Диске (delivery), ссылка
     живёт VIDEO_TTL, потом файл удаляется. Плата — за каждый начатый час
     записанного видео на личный счёт запросившего (вид взноса
     telecom_disputes), только после готового видео; правлению бесплатно.
@@ -3698,6 +3699,11 @@ class DvrVideoRequest(Base):
     amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     charge_id: Mapped[int | None] = mapped_column(ForeignKey("charge.id", ondelete="SET NULL"))
     error: Mapped[str | None] = mapped_column(Text)
+    # Почасовые части (докачка при обрыве связи): JSON [{"b", "e", "state":
+    # todo|done|empty, "file", "size", "rec", "seg"}], см. dvr_video_requests.
+    parts: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # неудач подряд
+    retry_at: Mapped[dt.datetime | None] = mapped_column(DateTime)  # UTC: повтор не раньше
 
     user: Mapped["User | None"] = relationship()
     person: Mapped["Person | None"] = relationship()

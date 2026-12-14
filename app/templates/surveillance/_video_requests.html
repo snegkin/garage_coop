@@ -31,7 +31,14 @@
         {% if video.board %}<td>{{ video.m.person_name(r) }}</td>{% endif %}
         <td>
           {{ _(video.labels.get(r.status, r.status)) }}
-          {% if r.status == "failed" and r.error %}<div class="text-muted small">{{ r.error }}</div>{% endif %}
+          {% if r.status in ("queued", "running") and r.parts %}
+          {% set done, total = video.m.progress(r) %}
+          <div class="text-muted small">{{ _("выгружено {done} из {total} ч", done=done, total=total) }}</div>
+          {% endif %}
+          {% if r.status == "queued" and r.retry_at %}
+          <div class="text-warning small" title="{{ r.error or '' }}">{{ _("связь прервалась, продолжится в") }} <span data-utc-datetime="{{ r.retry_at.isoformat() }}Z">{{ r.retry_at.strftime('%H:%M') }}</span></div>
+          {% endif %}
+          {% if r.status in ("failed", "ready") and r.error %}<div class="text-muted small">{{ r.error }}</div>{% endif %}
           {% for b, e in video.m.gaps_of(r) %}
           <div class="text-muted small">{{ _("записи нет") }} {{ video.m.period_text(b, e) }}</div>
           {% endfor %}
@@ -39,8 +46,15 @@
         <td class="text-end text-nowrap">{% if r.amount %}{{ r.amount|int }} ₽{% elif r.is_free %}—{% endif %}</td>
         <td class="text-nowrap">
           {% if r.status == "ready" %}
+            {% set files = video.m.download_parts(r) %}
             {% if r.public_url %}
             <a href="{{ r.public_url }}" target="_blank" rel="noopener"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i> {{ _("Яндекс Диск") }}</a>
+            {% elif files|length == 1 %}
+            <a href="{{ url_for('surveillance.download_video', request_id=r.id, part=files[0][0]) }}"><i class="bi bi-download" aria-hidden="true"></i> {{ _("Скачать") }}</a>
+            {% elif files %}
+            {% for i, p in files %}
+            <div><a href="{{ url_for('surveillance.download_video', request_id=r.id, part=i) }}"><i class="bi bi-download" aria-hidden="true"></i> {{ video.m.part_label(p) }}</a></div>
+            {% endfor %}
             {% elif r.file_name %}
             <a href="{{ url_for('surveillance.download_video', request_id=r.id) }}"><i class="bi bi-download" aria-hidden="true"></i> {{ _("Скачать") }}</a>
             {% endif %}
@@ -63,7 +77,7 @@
   <div class="modal-dialog">
     <div class="modal-content">
       <form method="post" action="{{ url_for('surveillance.request_video') }}" class="js-video-request"
-            data-price="{{ video.price|int }}" data-free="{{ 1 if video.board else 0 }}" data-max-hours="{{ video.max_hours }}">
+            data-price="{{ video.price|int }}" data-free="{{ 1 if video.board else 0 }}" data-max-hours="{{ video.max_hours }}" data-site-max-hours="{{ video.site_max_hours }}">
         <div class="modal-header">
           <h5 class="modal-title">{{ _("Запрос видео из архива") }}</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -87,6 +101,7 @@
           </div>
           <div class="small text-muted mb-3 js-cal-note">{{ _("Выберите камеру — в календаре отметятся дни, за которые есть запись.") }}</div>
           <input type="hidden" name="day">
+          <input type="hidden" name="day_to">
           <div class="row g-2 mb-3">
             <div class="col-6">
               <label class="form-label">{{ _("с") }}</label>
@@ -127,12 +142,15 @@
     color: var(--bs-success-text-emphasis); }
   .archive-cal-grid .cal-rec:hover { border-color: var(--bs-success); color: var(--bs-success-text-emphasis); }
   .archive-cal-grid .cal-rec.active { background: var(--bs-success); border-color: var(--bs-success); color: #fff; }
+  .archive-cal-grid .in-range { box-shadow: inset 0 0 0 2px var(--bs-success); }
 </style>
 <script>
 (function () {
   // Календарь архива: зелёные дни — есть запись этой камеры (GET
-  // /surveillance/cameras/<id>/archive), остальные недоступны. Под ним —
-  // отрезки записи выбранного дня; время без записи не отправить.
+  // /surveillance/cameras/<id>/archive), остальные недоступны. Щелчок —
+  // день начала, второй щелчок — день конца (диапазон; «с» — в первый
+  // день, «по» — в последний). Под календарём — отрезки записи; время без
+  // записи не отправить. Длиннее site-max-hours — только через Диск.
   // Цена: начатые часы × цена (как dvr_video_requests.price).
   var form = document.querySelector("form.js-video-request");
   if (!form) return;
@@ -140,11 +158,14 @@
     pick: {{ _("Выберите камеру — в календаре отметятся дни, за которые есть запись.")|tojson }},
     loading: {{ _("Смотрю архив регистратора…")|tojson }},
     noDays: {{ _("За этот месяц записей этой камеры нет.")|tojson }},
-    chooseDay: {{ _("Выберите зелёный день — за него есть запись.")|tojson }},
+    chooseDay: {{ _("Выберите зелёный день — за него есть запись. Второй щелчок — день конца, если нужно несколько дней.")|tojson }},
     recorded: {{ _("Запись за {day}:")|tojson }},
     nothing: {{ _("В это время записи нет — выберите время внутри отрезков записи.")|tojson }},
     partial: {{ _("Запись есть не за всё время — оплачивается только записанное.")|tojson }},
     tooLong: {{ _("Не больше {n} ч видео за один раз.").format(n=video.max_hours)|tojson }},
+    diskOnly: {{ _("Видео длиннее {n} ч — только ссылкой на Яндекс Диск (почасовыми файлами).").format(n=video.site_max_hours)|tojson }},
+    noDisk: {{ _("Видео длиннее {n} ч отдаётся только через Яндекс Диск, а он не подключён.").format(n=video.site_max_hours)|tojson }},
+    order: {{ _("Время «по» — раньше времени «с».")|tojson }},
     free: {{ _("Бесплатно (запрос правления).")|tojson }},
     upTo: {{ _("Не больше")|tojson }},
     exact: {{ _("точная сумма — по записанному времени, после готового видео.")|tojson }}
@@ -152,15 +173,20 @@
   var cal = form.querySelector(".archive-cal"), grid = cal.querySelector(".js-cal-grid");
   var note = form.querySelector(".js-cal-note"), out = form.querySelector(".js-video-price");
   var submit = form.querySelector(".modal-footer .btn-primary"), select = form.camera_id;
+  var site = form.querySelector("#videoSite"), disk = form.querySelector("#videoDisk"), diskAllowed = !disk.disabled;
   var lang = document.documentElement.lang || "ru";
   var today = cal.dataset.today, depth = +cal.dataset.archiveDays;
   var oldest = new Date(today + "T00:00"); oldest.setDate(oldest.getDate() - depth);
   var shown = new Date(today.slice(0, 7) + "-01T00:00");
-  var days = null, failed = null, cache = {}, seq = 0;
+  var days = {}, loaded = {}, failed = null, cache = {}, seq = 0;  // days — все загруженные месяцы этой камеры
 
   function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function addDays(key, n) { var d = new Date(key + "T00:00"); d.setDate(d.getDate() + n); return ymd(d); }
+  function dayDiff(a, b) { return Math.round((new Date(b + "T00:00") - new Date(a + "T00:00")) / 864e5); }
   function minutes(v) { if (!v) return null; var p = v.split(":"); return (+p[0]) * 60 + (+p[1]); }
-  function spans(day) { return ((days || {})[day] || []).map(function (s) { return [minutes(s[0]), minutes(s[1])]; }); }
+  function spans(day) { return (days[day] || []).map(function (s) { return [minutes(s[0]), minutes(s[1])]; }); }
+  function known(day) { return !!loaded[day.slice(0, 7)]; }
+  function hhmm(m) { m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
 
   function render() {
     var title = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(shown);
@@ -170,16 +196,17 @@
     for (var i = 0; i < 7; i++) {  // 05.01.2026 — понедельник
       var h = document.createElement("div"); h.className = "cal-head"; h.textContent = wd.format(new Date(2026, 0, 5 + i)); grid.appendChild(h);
     }
-    var first = new Date(shown), pad = (first.getDay() + 6) % 7;
+    var first = new Date(shown), pad = (first.getDay() + 6) % 7, from = form.day.value, to = form.day_to.value || from;
     for (i = 0; i < pad; i++) grid.appendChild(document.createElement("div"));
     for (var d = new Date(first); d.getMonth() === first.getMonth(); d.setDate(d.getDate() + 1)) {
       var key = ymd(d), b = document.createElement("button");
       b.type = "button"; b.textContent = d.getDate(); b.dataset.day = key;
       var inRange = key <= today && d >= oldest;
-      var has = days ? !!days[key] : (failed && inRange);  // регистратор не ответил — не мешаем выбрать
+      var has = known(key) ? !!days[key] : (failed && inRange);  // регистратор не ответил — не мешаем выбрать
       b.className = "btn btn-sm " + (has ? "cal-rec" : "cal-off");
       b.disabled = !(inRange && has);
-      if (key === form.day.value) b.classList.add("active");
+      if (from && (key === from || key === to)) b.classList.add("active");
+      else if (from && key > from && key < to) b.classList.add("in-range");
       grid.appendChild(b);
     }
     var prev = new Date(shown); prev.setDate(0);
@@ -189,8 +216,7 @@
 
   function load() {
     var opt = select.selectedOptions[0];
-    days = null; failed = null;
-    if (!opt || !opt.value) { note.textContent = T.pick; render(); update(); return; }
+    if (!opt || !opt.value) { render(); update(); return; }
     var url = opt.dataset.archiveUrl + "?month=" + ymd(shown).slice(0, 7), mine = ++seq;
     if (cache[url]) { apply(cache[url]); return; }
     note.textContent = T.loading; render();
@@ -199,61 +225,84 @@
       .catch(function () { if (mine === seq) apply({ ok: false, error: "" }); });
   }
   function apply(res) {
-    if (res.ok) { days = res.days; } else { failed = res.error || "?"; }
+    if (res.ok) { loaded[res.month] = true; for (var k in res.days) days[k] = res.days[k]; failed = null; }
+    else { failed = res.error || "?"; }
     render(); update();
   }
 
-  function describeDay() {
+  function dayNote(day) {
+    var d = day.split("-");
+    return T.recorded.replace("{day}", d[2] + "." + d[1]) + " " + (days[day] || []).map(function (s) { return s[0] + "–" + s[1]; }).join(", ");
+  }
+  function describe() {
+    if (!select.value) return T.pick;
     if (failed) return failed;
-    if (!days) return T.pick;
-    if (!form.day.value || !days[form.day.value]) return Object.keys(days).length ? T.chooseDay : T.noDays;
-    var d = form.day.value.split("-");
-    return T.recorded.replace("{day}", d[2] + "." + d[1]) + " " + days[form.day.value].map(function (s) { return s[0] + "–" + s[1]; }).join(", ");
+    var from = form.day.value, to = form.day_to.value || from;
+    if (!from) {
+      var month = ymd(shown).slice(0, 7);
+      return Object.keys(days).some(function (k) { return k.slice(0, 7) === month; }) || !known(month + "-01") ? T.chooseDay : T.noDays;
+    }
+    return dayNote(from) + (to !== from && days[to] ? "; " + dayNote(to) : "");
   }
 
   function update() {
-    note.textContent = describeDay();
-    var a = minutes(form.time_from.value), b = minutes(form.time_to.value), ok = !!(select.value && form.day.value);
+    note.textContent = describe();
+    var from = form.day.value, to = form.day_to.value || from;
+    var a = minutes(form.time_from.value), b = minutes(form.time_to.value), ok = !!(select.value && from);
     out.className = "small js-video-price text-muted"; out.textContent = "";
-    if (ok && a !== null && b !== null) {
-      var end = b > a ? b : b + 1440, dur = end - a;
-      if (dur / 60 > +form.dataset.maxHours) {
-        ok = false; out.className = "small js-video-price text-danger"; out.textContent = T.tooLong;
-      } else {
-        var covered = null;
-        if (days) {
-          var next = new Date(form.day.value + "T00:00"); next.setDate(next.getDate() + 1);
-          var all = spans(form.day.value).concat(spans(ymd(next)).map(function (s) { return [s[0] + 1440, s[1] + 1440]; }));
-          covered = all.reduce(function (sum, s) { return sum + Math.max(0, Math.min(end, s[1]) - Math.max(a, s[0])); }, 0);
-        }
-        if (covered === 0) {
-          ok = false; out.className = "small js-video-price text-danger"; out.textContent = T.nothing;
-        } else {
-          out.textContent = (form.dataset.free === "1" ? T.free
-            : T.upTo + " " + (Math.ceil(dur / 60) * +form.dataset.price) + " ₽ — " + T.exact)
-            + (covered !== null && covered < dur ? " " + T.partial : "");
-        }
+    site.disabled = false; disk.disabled = !diskAllowed;
+    if (!ok || a === null || b === null) { submit.disabled = true; return; }
+    var span = dayDiff(from, to), end = span * 1440 + b;
+    if (span === 0 && b <= a) end += 1440;  // один день, «по» раньше «с» — до следующих суток
+    var dur = end - a, error = null, warn = "";
+    if (dur <= 0) error = T.order;
+    else if (dur / 60 > +form.dataset.maxHours) error = T.tooLong;
+    else if (dur / 60 > +form.dataset.siteMaxHours) {
+      if (!diskAllowed) error = T.noDisk;
+      else { site.disabled = true; disk.checked = true; warn = " " + T.diskOnly; }
+    }
+    if (!error) {
+      var covered = 0, unknown = false;
+      for (var k = 0; k * 1440 < end; k++) {
+        var key = addDays(from, k);
+        if (!known(key)) { unknown = true; continue; }
+        spans(key).forEach(function (s) { covered += Math.max(0, Math.min(end, s[1] + k * 1440) - Math.max(a, s[0] + k * 1440)); });
       }
-    } else if (a === null || b === null) { ok = false; }
-    submit.disabled = !ok;
+      if (failed) unknown = true;
+      if (!unknown && covered === 0) error = T.nothing;
+      else if (!unknown && covered < dur) warn += " " + T.partial;
+    }
+    if (error) {
+      out.className = "small js-video-price text-danger"; out.textContent = error; submit.disabled = true; return;
+    }
+    out.textContent = (form.dataset.free === "1" ? T.free
+      : T.upTo + " " + (Math.ceil(dur / 60) * +form.dataset.price) + " ₽ — " + T.exact) + warn;
+    submit.disabled = false;
   }
 
   grid.addEventListener("click", function (evt) {
     var b = evt.target.closest("button[data-day]");
     if (!b || b.disabled) return;
-    form.day.value = b.dataset.day;
-    var s = (days || {})[b.dataset.day];
-    if (s && !form.time_from.value && !form.time_to.value) {  // подсказка: первый час записи
-      form.time_from.value = s[0][0];
-      var e = Math.min(minutes(s[0][1]), minutes(s[0][0]) + 60) % 1440;
-      form.time_to.value = String(Math.floor(e / 60)).padStart(2, "0") + ":" + String(e % 60).padStart(2, "0");
+    var key = b.dataset.day, from = form.day.value;
+    if (from && !form.day_to.value && key >= from) {  // второй щелчок — конец диапазона
+      form.day_to.value = key;
+    } else {
+      form.day.value = key; form.day_to.value = "";
+      var s = days[key];
+      if (s && !form.time_from.value && !form.time_to.value) {  // подсказка: первый час записи
+        form.time_from.value = s[0][0];
+        form.time_to.value = hhmm(Math.min(minutes(s[0][1]), minutes(s[0][0]) + 60));
+      }
     }
     render(); update();
   });
   cal.querySelector(".js-cal-prev").addEventListener("click", function () { shown.setMonth(shown.getMonth() - 1); load(); });
   cal.querySelector(".js-cal-next").addEventListener("click", function () { shown.setMonth(shown.getMonth() + 1); load(); });
-  select.addEventListener("change", function () { form.day.value = ""; load(); });
+  select.addEventListener("change", function () {
+    form.day.value = form.day_to.value = ""; days = {}; loaded = {}; failed = null; load();
+  });
   form.addEventListener("input", function (evt) { if (evt.target !== select) update(); });
+  form.addEventListener("submit", function () { if (!form.day_to.value) form.day_to.value = form.day.value; });
   render(); update();
 })();
 </script>

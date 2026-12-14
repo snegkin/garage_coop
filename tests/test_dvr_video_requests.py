@@ -35,7 +35,7 @@ def setup(app, db, tmp_path, monkeypatch):
 
 
 def fake_fetch(data):
-    def fetch(req, raw_path):
+    def fetch(req, begin, end, raw_path):
         with open(raw_path, "wb") as f:
             f.write(data)
     return fetch
@@ -66,7 +66,8 @@ def telecom_charges(db, person):
     (B, B, 0, "site", "позже"),
     (B, NOW + dt.timedelta(hours=1), 0, "site", "прошедшее"),
     (NOW - dt.timedelta(days=200), NOW - dt.timedelta(days=199), 0, "site", "Архив"),
-    (B, B + dt.timedelta(hours=7), 0, "site", "не больше 6"),
+    (B, B + dt.timedelta(hours=13), 0, "disk", "не больше 12"),
+    (B, B + dt.timedelta(hours=7), 0, "site", "только ссылкой на Яндекс Диск"),
     (B, B + dt.timedelta(minutes=5), None, "site", "камеру"),
     (B, B + dt.timedelta(minutes=5), 0, "disk", "Диск не подключён"),
 ])
@@ -157,7 +158,7 @@ def test_process_ready_charges_member_for_recorded_hours(setup, db, monkeypatch)
     db.refresh(req)
     assert req.status == "ready" and req.recorded_seconds == 120 and req.amount == Decimal("100")
     assert req.expires_at - req.finished_at == dvr.VIDEO_TTL
-    assert open(dvr.file_path(req), "rb").read().startswith(b"I")
+    assert open(dvr.part_path(req, 0), "rb").read().startswith(b"I")
     charge, = telecom_charges(db, setup["person"])
     assert charge.amount == Decimal("100") and "Камера 1" in charge.comment and charge.created_on == dt.date.today()
     assert sent[0][0] == setup["member"].id and "готово" in sent[0][1]
@@ -241,14 +242,15 @@ def test_disk_delivery_publishes_and_expire_deletes(setup, db, monkeypatch):
     assert req.status == "expired" and req.public_url is None and calls[-1] == ("delete", req.disk_path)
 
 
-def test_stale_running_marked_failed(setup, db, monkeypatch):
+def test_stale_running_resumes(setup, db, monkeypatch):
+    """Процесс выгрузки умер (перезапуск сервера) — запрос снова в очереди и продолжится."""
     monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
     req = dvr.create_request(setup["member"], False, setup["cams"][0].id, B, B + dt.timedelta(minutes=2), "site", now=NOW)
     req.status, req.started_at = "running", dt.datetime.utcnow() - dt.timedelta(hours=3)
     db.commit()
     dvr.expire()
     db.refresh(req)
-    assert req.status == "failed" and "прервалась" in req.error
+    assert req.status == "queued" and "прервалась" in req.error and req.attempts == 1
 
 
 # --- страница и доступ ---------------------------------------------------------
@@ -298,3 +300,123 @@ def test_request_overnight_range(setup, app, db, client, monkeypatch):
                                               "time_from": "23:30", "time_to": "00:30", "delivery": "site"})
     req = db.query(DvrVideoRequest).one()
     assert req.begin == dt.datetime(2026, 12, 12, 23, 30) and req.end == dt.datetime(2026, 12, 13, 0, 30)
+
+
+# --- почасовые части и докачка -------------------------------------------------
+
+def test_split_hours():
+    d = dt.datetime
+    assert dvr.split_hours(d(2026, 12, 12, 22, 30), d(2026, 12, 13, 1, 15)) == [
+        (d(2026, 12, 12, 22, 30), d(2026, 12, 12, 23, 0)), (d(2026, 12, 12, 23, 0), d(2026, 12, 13, 0, 0)),
+        (d(2026, 12, 13, 0, 0), d(2026, 12, 13, 1, 0)), (d(2026, 12, 13, 1, 0), d(2026, 12, 13, 1, 15))]
+    assert dvr.split_hours(B, B + dt.timedelta(minutes=2)) == [(B, B + dt.timedelta(minutes=2))]
+
+
+def flaky_fetch(fail_on: set, calls: list):
+    """Выгрузка: запись есть всё время; для частей, начинающихся в fail_on, — обрыв связи."""
+    def fetch(req, begin, end, raw_path):
+        calls.append(begin)
+        if begin in fail_on:
+            raise OSError("обрыв выгрузки записи")
+        n = int((end - begin).total_seconds() // 4)
+        with open(raw_path, "wb") as f:
+            f.write(stream(begin, n))
+    return fetch
+
+
+def test_resume_after_connection_break(setup, db, monkeypatch):
+    """Обрыв на второй части: первая уже готова, запрос ждёт паузу и
+    продолжает со второй, первую не выгружает заново."""
+    fake_mp4(monkeypatch)
+    sent = []
+    monkeypatch.setattr(dvr.notifications, "notify", lambda user, event, subject, body, url=None: sent.append(subject))
+    begin = dt.datetime(2026, 12, 12, 21, 30)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, begin, begin + dt.timedelta(hours=2),
+                             "site", now=NOW)
+    db.commit()
+    calls, broken = [], {dt.datetime(2026, 12, 12, 22, 0)}
+    dvr.run_queue(fetch=flaky_fetch(broken, calls))
+    db.refresh(req)
+    assert req.status == "queued" and req.attempts == 1 and req.retry_at and "обрыв" in req.error
+    assert dvr.progress(req) == (1, 3) and not sent
+    assert dvr.run_queue(fetch=flaky_fetch(broken, calls)) == 0  # пауза перед повтором
+
+    req.retry_at = dt.datetime.utcnow() - dt.timedelta(seconds=1)
+    db.commit()
+    broken.clear()
+    dvr.run_queue(fetch=flaky_fetch(broken, calls))
+    db.refresh(req)
+    assert calls == [begin, dt.datetime(2026, 12, 12, 22, 0), dt.datetime(2026, 12, 12, 22, 0), dt.datetime(2026, 12, 12, 23, 0)]
+    assert req.status == "ready" and req.error is None and req.attempts == 0
+    assert len(dvr.download_parts(req)) == 3 and req.amount == Decimal("200")  # ~2 ч записи
+    assert sent == ["Видео с камеры готово"]
+
+
+def test_gives_up_after_attempts_and_bills_only_what_arrived(setup, db, monkeypatch):
+    fake_mp4(monkeypatch)
+    monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
+    begin = dt.datetime(2026, 12, 12, 21, 0)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, begin, begin + dt.timedelta(hours=3),
+                             "site", now=NOW)
+    db.commit()
+    broken = {dt.datetime(2026, 12, 12, 22, 0)}
+    for _ in range(dvr.MAX_ATTEMPTS):
+        req.retry_at = None
+        db.commit()
+        dvr.run_queue(fetch=flaky_fetch(broken, []))
+        db.refresh(req)
+    assert req.status == "ready" and "выгружено не всё" in req.error and "12.12 22:00–23:00" in req.error
+    assert req.amount == Decimal("100")  # только первый час
+    assert dvr.gaps_of(req) == []  # невыгруженное — не «записи нет»
+
+
+def test_long_disk_request_uploads_hourly_files_to_folder(setup, db, monkeypatch):
+    fake_mp4(monkeypatch)
+    monkeypatch.setattr(dvr.notifications, "notify", lambda *a, **k: None)
+    calls = []
+
+    class FakeDisk:
+        def __init__(self, token):
+            pass
+
+        def upload_file(self, path, local):
+            calls.append(("upload", path))
+
+        def publish(self, path):
+            calls.append(("publish", path))
+            return "https://yadi.sk/d/folder"
+
+        def delete(self, path):
+            calls.append(("delete", path))
+
+    from app import disk_exchange
+    monkeypatch.setattr(disk_exchange, "Disk", FakeDisk)
+    monkeypatch.setattr(disk_exchange, "token", lambda: "t")
+    begin = dt.datetime(2026, 12, 12, 2, 0)
+    req = dvr.create_request(setup["member"], False, setup["cams"][0].id, begin, begin + dt.timedelta(hours=8),
+                             "disk", now=NOW)
+    db.commit()
+    dvr.run_queue(fetch=flaky_fetch(set(), []))
+    db.refresh(req)
+    uploads = [c[1] for c in calls if c[0] == "upload"]
+    assert len(uploads) == 8 and all(u.startswith(req.disk_path + "/Камера 1 2026-12-12 ") for u in uploads)
+    assert uploads[0].endswith("02.00-03.00.mp4")
+    assert calls[-1] == ("publish", req.disk_path) and req.public_url == "https://yadi.sk/d/folder"
+    assert req.status == "ready" and dvr.os.listdir(dvr.video_dir()) == []
+
+
+def test_request_range_of_days(setup, app, db, client, monkeypatch):
+    monkeypatch.setattr(dvr.dt, "datetime", type("D", (dt.datetime,), {"now": classmethod(lambda cls: NOW)}))
+    from app import disk_exchange
+    monkeypatch.setattr(disk_exchange, "token", lambda: "t")
+    login(client, "ivanov", "pw")
+    client.post("/surveillance/videos", data={"camera_id": str(setup["cams"][0].id), "day": "2026-12-11",
+                                              "day_to": "2026-12-12", "time_from": "22:00", "time_to": "08:00",
+                                              "delivery": "disk"})
+    req = db.query(DvrVideoRequest).one()
+    assert req.begin == dt.datetime(2026, 12, 11, 22, 0) and req.end == dt.datetime(2026, 12, 12, 8, 0)
+    # конец раньше начала при разных днях — ошибка, а не «+сутки»
+    resp = client.post("/surveillance/videos", data={"camera_id": str(setup["cams"][0].id), "day": "2026-12-12",
+                                                     "day_to": "2026-12-11", "time_from": "10:00", "time_to": "11:00",
+                                                     "delivery": "site"}, follow_redirects=True)
+    assert "позже" in resp.get_data(as_text=True)

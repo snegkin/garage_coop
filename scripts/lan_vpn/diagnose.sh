@@ -10,6 +10,9 @@
 #                              председателя можно ROUTER=root@192.168.1.9 DIRECT=1
 #   COOP_DIR=/home/coop/garage_coop   каталог кооператива на сервере (instance/coop.db, logs)
 #   POWCT_AP=192.168.2.150     хотспот, через Wi-Fi которого датчики фаз выходят в облако eWeLink
+#   CODE_DIR=/home/coop/garage_coop   код сайта и venv на сервере (для RTSP-проверки)
+#   RTSP_ALL=1                 проверить RTSP всех камер, а не только с устаревшим кадром
+#   CAM_PATTERN='cam|rec|nvr|dvr|ipc'  имена устройств в DHCP роутера, которым слать RTSP OPTIONS
 #
 # Только читает: ничего не перезапускает и не меняет.
 set -u
@@ -22,6 +25,9 @@ fi
 ROUTER="${ROUTER:-root@10.77.0.2}"
 COOP_DIR="${COOP_DIR:-/home/coop/garage_coop}"
 POWCT_AP="${POWCT_AP:-192.168.2.150}"
+CODE_DIR="${CODE_DIR:-/home/coop/garage_coop}"
+RTSP_ALL="${RTSP_ALL:-}"
+CAM_PATTERN="${CAM_PATTERN:-cam|rec|nvr|dvr|ipc}"
 SSH_OPTS=(-o ConnectTimeout=10 -o BatchMode=yes -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new)
 QUIET='post-quantum|store now|openssh.com/pq|server may need'
 
@@ -73,10 +79,21 @@ elif [ "$tun" != ok ]; then
     fi
 fi
 
+# RTSP через регистратор так же, как снимает сайт (scripts/lan_vpn/rtsp_probe.py
+# уходит на stdin python в venv сайта: деплой не нужен, пароль расшифровывает
+# сам сайт). Только камеры с устаревшим кадром, RTSP_ALL=1 — все.
+if [ -n "$SRV" ] && { [ "$tun" = ok ] || [ -n "$RTSP_ALL" ]; } && { echo "$SRV" | grep -q '^CAM_STALE=1' || [ -n "$RTSP_ALL" ]; }; then
+    echo "---- RTSP камер через регистратор (до 30 с на камеру)"
+    RTSP=$(ssh "${SSH_OPTS[@]}" "$SERVER" "cd '$CODE_DIR' && u=\$(stat -c %U '$COOP_DIR/instance/coop.db') && e='$COOP_DIR/coop.env' && { [ -f \"\$e\" ] || e='$COOP_DIR/.env'; } && sudo -u \"\$u\" bash -c \"set -a; . '\$e'; set +a; RTSP_ALL='$RTSP_ALL' '$CODE_DIR/venv/bin/python' -\"" \
+        < scripts/lan_vpn/rtsp_probe.py 2>&1 | grep -vE "$QUIET")
+    echo "$RTSP" | grep -v '^RTSP_VERDICT='
+    while IFS= read -r v; do VERDICT+=("$v"); done < <(echo "$RTSP" | sed -n 's/^RTSP_VERDICT=//p')
+fi
+
 # ---------- роутер ----------
 if [ -n "${DIRECT:-}" ]; then JUMP=(); else JUMP=(-J "$SERVER"); fi
 hr "Роутер $ROUTER"
-RT=$(ssh "${SSH_OPTS[@]}" "${JUMP[@]}" "$ROUTER" sh -s 2>&1 <<'EOF' | grep -vE "$QUIET"
+RT=$(ssh "${SSH_OPTS[@]}" "${JUMP[@]}" "$ROUTER" CAM_PATTERN="'$CAM_PATTERN'" sh -s 2>&1 <<'EOF' | grep -vE "$QUIET"
 up=$(cut -d. -f1 /proc/uptime); echo "UPTIME=$up"
 echo "  работает $((up/3600)) ч $((up%3600/60)) мин; сейчас $(date '+%F %T')"
 for p in $(ls /sys/class/net/br-lan/brif 2>/dev/null); do
@@ -102,11 +119,33 @@ while uci -q get dhcp.@host[$i] >/dev/null; do
     else st="не отвечает ($(ip neigh show "$ip" | awk '{print $NF}'))"; res=DOWN; fi
     printf "  %-18s %-15s %s\n" "${name:-?}" "${ip:--}" "$st"
     echo "HOST=$res $ip"
+    [ "$res" = UP ] && echo "$name" | grep -qiE "$CAM_PATTERN" && rtsp_hosts="$rtsp_hosts $name=$ip"
     i=$((i+1))
 done
+# RTSP OPTIONS на 554 всем камерам/регистратору сразу (у busybox nc нет -w:
+# nc в фоне, ответ в файл, через 3 с — снять).
+if [ -n "${rtsp_hosts:-}" ]; then
+    echo "---- RTSP (порт 554) напрямую с роутера"
+    for h in $rtsp_hosts; do
+        ip=${h#*=}
+        (printf 'OPTIONS rtsp://%s:554/ RTSP/1.0\r\nCSeq: 1\r\n\r\n' "$ip"; sleep 2) | nc "$ip" 554 >"/tmp/diag_rtsp.$ip" 2>/dev/null &
+    done
+    sleep 3
+    for h in $rtsp_hosts; do
+        name=${h%%=*}; ip=${h#*=}
+        r=$(head -1 "/tmp/diag_rtsp.$ip" 2>/dev/null | tr -d '\r'); rm -f "/tmp/diag_rtsp.$ip"
+        case "$r" in
+            RTSP/*" 200"*|RTSP/*" 401"*) st="ok ($r)";;
+            "") st="нет ответа"; echo "RTSPDOWN=$name $ip";;
+            *) st="странный ответ: $r"; echo "RTSPDOWN=$name $ip";;
+        esac
+        printf "  %-18s %-15s %s\n" "$name" "$ip" "$st"
+    done
+    kill $(jobs -p) 2>/dev/null
+fi
 EOF
 )
-echo "$RT" | grep -vE '^(UPTIME|PORT|HOST)='
+echo "$RT" | grep -vE '^(UPTIME|PORT|HOST|RTSPDOWN)='
 phases_stale=$(echo "$SRV" | grep -c '^PHASE_STALE=1')
 if [ -z "$(echo "$RT" | grep '^UPTIME=')" ]; then
     VERDICT+=("Не зайти на роутер $ROUTER (из дома: ROUTER=root@192.168.1.9 DIRECT=1).")
@@ -122,6 +161,8 @@ else
     elif [ "$ndown" -gt 0 ]; then
         VERDICT+=("Не отвечают отдельные устройства ($ndown из $((nup+ndown))) — см. список выше.")
     fi
+    rtsp_down=$(echo "$RT" | sed -n 's/^RTSPDOWN=//p' | awk '{print $1" ("$2")"}' | paste -sd, - | sed 's/,/, /g')
+    [ -n "$rtsp_down" ] && VERDICT+=("Пингуются, но не отвечают по RTSP (порт 554): $rtsp_down — RTSP выключен в настройках или устройство зависло (перезагрузить).")
     if [ "$ap_down" -gt 0 ] && [ "$phases_stale" -gt 0 ]; then
         VERDICT+=("Датчики фаз офлайн из-за хотспота $POWCT_AP: они ходят в облако через его Wi-Fi, а он не на связи (его питание, кабель к коммутатору или сам коммутатор).")
     elif [ "$ap_down" -gt 0 ]; then

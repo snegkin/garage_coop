@@ -154,6 +154,29 @@ def test_sms_log_shown_on_settings_page_for_chairman(db, client):
     assert "insufficient funds" in body
 
 
+def test_sms_log_phone_links_to_person(db, client):
+    """Номер в журнале ведёт на карточку человека с этим телефоном; номер
+    без карточки или в нескольких карточках — без ссылки."""
+    from app.models import Phone
+    _chairman(db)
+    person = make_person(db, full_name="Телефонов Иван")
+    db.add(Phone(person_id=person.id, number="+7 (999) 123-45-67"))
+    twin1 = make_person(db, full_name="Двойник Один")
+    twin2 = make_person(db, full_name="Двойник Два")
+    db.add(Phone(person_id=twin1.id, number="89995550000"))
+    db.add(Phone(person_id=twin2.id, number="+79995550000"))
+    db.add(SmsLog(sent_at=dt.datetime.utcnow(), phone="9991234567", text="Код: 1", status=SmsLogStatus.SENT))
+    db.add(SmsLog(sent_at=dt.datetime.utcnow(), phone="9995550000", text="Код: 2", status=SmsLogStatus.SENT))
+    db.add(SmsLog(sent_at=dt.datetime.utcnow(), phone="9990000000", text="Код: 3", status=SmsLogStatus.SENT))
+    db.commit()
+    login(client, "chair1", "pass12345")
+
+    body = client.get("/sms/").get_data(as_text=True)
+    assert f'href="/persons/{person.id}"' in body
+    assert f'href="/persons/{twin1.id}"' not in body
+    assert f'href="/persons/{twin2.id}"' not in body
+
+
 def test_settings_modal_present_on_settings_page(db, client):
     """Настройки провайдера и тестовая отправка — в модальном окне по
     кнопке «Настройки», а не отдельной страницей/формой на весь экран."""

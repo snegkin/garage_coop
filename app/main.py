@@ -357,11 +357,10 @@ def pd_processing():
 
 @bp.route("/")
 def index():
-    """Главная страница сайта — общедоступна (анонимный посетитель видит
-    ровно то же самое, что и вошедший, кроме объявлений «только для
-    членов» — см. bulletin.latest_posts): новости кооператива, превью
-    видеонаблюдения и последние объявления с доски (все три и так
-    общедоступные разделы, см. их докстринги). Раньше на этом месте был
+    """Главная страница сайта — общедоступна: новости кооператива, превью
+    видеонаблюдения и (только вошедшим) последние объявления с доски.
+    Гостю объявления на главной не показываются — посторонние
+    регистрировались, чтобы подать объявление о покупке гаража. Раньше на этом месте был
     голый редирект — анонимного на auth.login, вошедшего на dashboard();
     теперь и то, и другое просто пункты меню (шапка видна всегда, см.
     base.html), а не обязательные точки входа — по прямой просьбе не
@@ -378,7 +377,7 @@ def index():
         "home.html", news_items=latest_news(),
         news_channels=news_channels() if g.get("user") else [],
         recorders=recorders, combined_updated_at=combined_updated_at,
-        bulletin_posts=latest_posts(), bulletin_category_labels=CATEGORY_LABELS,
+        bulletin_posts=latest_posts() if g.get("user") else [], bulletin_category_labels=CATEGORY_LABELS,
     )
 
 

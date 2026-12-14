@@ -3,8 +3,8 @@
 по себе (по прямому переходу) отдаёт 200 для ЛЮБОЙ роли без редиректов.
 Показывает новости (news.latest_news()), компактное превью
 видеонаблюдения (surveillance.recorders_with_combined_snapshots()) и
-последние объявления с доски (bulletin.latest_posts() — те же правила
-видимости «только для членов», что и в /bulletin/).
+последние объявления с доски (bulletin.latest_posts()) — только вошедшим:
+гостю не показываем, посторонние регистрировались ради объявлений.
 
 Но это НЕ единственная "главная": для правления/председателя рабочей
 главной остаётся дашборд (по прямой просьбе) — лого в шапке и вход по
@@ -145,7 +145,8 @@ def test_home_shows_surveillance_section_without_recorders(client):
     assert "Регистраторы видеонаблюдения ещё не добавлены." in body
 
 
-def test_home_shows_public_bulletin_post_to_anonymous(db, client):
+def test_home_hides_bulletin_from_anonymous(db, client):
+    """Даже общедоступное объявление гостю на главной не показываем."""
     db.add(BulletinPost(
         category=BulletinCategory.SELL, title="Продам гараж", description="x",
         contact="+7 900 000-00-00", is_members_only=False,
@@ -153,7 +154,13 @@ def test_home_shows_public_bulletin_post_to_anonymous(db, client):
     db.commit()
 
     body = client.get("/").get_data(as_text=True)
-    assert "Продам гараж" in body
+    assert "Продам гараж" not in body
+    assert "Последние объявления" not in body
+
+    make_user(db, "member1", "pass12345", role=RoleEnum.MEMBER)
+    db.commit()
+    login(client, "member1", "pass12345")
+    assert "Продам гараж" in client.get("/").get_data(as_text=True)
 
 
 def test_home_hides_members_only_bulletin_post_from_anonymous(db, client):

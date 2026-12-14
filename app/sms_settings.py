@@ -21,8 +21,8 @@ from . import database
 from . import progress as progress_ui
 from . import audit
 from .i18n import translate as _
-from .auth import roles_required, grant_required
-from .models import RoleEnum, SmsSettings, Counterparty, CounterpartyApiProvider, SmsLog, Cooperative
+from .auth import roles_required, grant_required, _normalize_phone_digits
+from .models import RoleEnum, SmsSettings, Counterparty, CounterpartyApiProvider, SmsLog, Cooperative, Person, Phone
 from .sms import get_sms_client, SmsError, sms_site_identifier, SMS_CAPABLE_PROVIDERS
 
 bp = Blueprint("sms_settings", __name__, url_prefix="/sms")
@@ -68,6 +68,7 @@ def view():
         .limit(500)
         .all()
     )
+    entry_persons = _entry_persons(entries)
     eligible_counterparties = (
         database.db_session.query(Counterparty)
         .filter(Counterparty.api_provider.in_(SMS_CAPABLE_PROVIDERS))
@@ -79,7 +80,31 @@ def view():
         eligible_counterparties=eligible_counterparties,
         is_configured=get_sms_client() is not None,
         entries=entries,
+        entry_persons=entry_persons,
     )
+
+
+def _entry_persons(entries) -> dict[int, Person]:
+    """SmsLog.id -> Person, на чью карточку ведёт номер в журнале.
+    person_id записан только у восстановления пароля; для остальных
+    отправок ищем карточку по номеру (как auth._person_by_phone_digits,
+    но с архивом — в журнале бывают и старые записи). Номер в нескольких
+    карточках — не угадываем, ссылки нет."""
+    by_digits: dict[str, set[int]] = {}
+    for phone in database.db_session.query(Phone).filter(Phone.person_id.isnot(None)):
+        by_digits.setdefault(_normalize_phone_digits(phone.number), set()).add(phone.person_id)
+    wanted: dict[int, int] = {}
+    for entry in entries:
+        if entry.person_id:
+            wanted[entry.id] = entry.person_id
+            continue
+        ids = by_digits.get(_normalize_phone_digits(entry.phone), set())
+        if len(ids) == 1:
+            wanted[entry.id] = next(iter(ids))
+    persons = {
+        p.id: p for p in database.db_session.query(Person).filter(Person.id.in_(set(wanted.values())))
+    } if wanted else {}
+    return {eid: persons[pid] for eid, pid in wanted.items() if pid in persons}
 
 
 @bp.route("/settings", methods=["POST"])

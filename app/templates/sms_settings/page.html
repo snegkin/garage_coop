@@ -31,9 +31,10 @@
   </thead>
   <tbody>
     {% for entry in entries %}
-    <tr data-filter-text="{{ (entry.phone ~ ' ' ~ entry.text ~ ' ' ~ (entry.error or ''))|lower }}">
+    <tr data-filter-text="{{ (entry.phone ~ ' ' ~ (entry_persons[entry.id].full_name if entry.id in entry_persons else '') ~ ' ' ~ entry.text ~ ' ' ~ (entry.error or ''))|lower }}">
       <td class="text-nowrap" data-sort-value="{{ entry.sent_at.isoformat() }}"><span data-utc-datetime="{{ entry.sent_at.isoformat() }}Z">{{ fmt_date(entry.sent_at) }} {{ entry.sent_at.strftime("%H:%M") }}</span></td>
-      <td class="text-nowrap">{{ entry.phone }}</td>
+      {% set entry_person = entry_persons.get(entry.id) %}
+      <td class="text-nowrap">{% if entry_person %}<a href="{{ url_for('persons.detail', person_id=entry_person.id) }}" title="{{ entry_person.full_name }}">{{ entry.phone }}</a>{% else %}{{ entry.phone }}{% endif %}</td>
       <td>{{ entry.text }}</td>
       <td>
         {% if entry.status.value == "sent" %}

@@ -20,7 +20,7 @@
 Цепочка: корень тестового УЦ — `testgost2012_root.cer` (SHA1 `727ab25991e3db0c6ffdf25d25820fc7ab62b8bf`, до 28.02.2027), https://testgost2012.cryptopro.ru/certsrv/certnew.cer?ReqID=CACert&Renewal=-1&Enc=bin. Без него в хранилище mRoot stunnel пишет `TrustStatus: 0x10000` (неполная цепочка), а Почта отвечает «400 The SSL certificate error». В vars.yml он добавляется в `ezp_root_certs`.
 
 Выпущен 03.12.2026 на ПК председателя, ключ — в контейнере
-`\\.\HDIMAGE\ezp-test` пользователя `sne`, экспортируемый, без пароля:
+`\\.\HDIMAGE\ezp-test` пользователя `sne`, без пароля, НЕэкспортируемый (`-ex` у cryptcp — тип ключа «обмен», а не экспорт), поэтому плейбук копирует каталог контейнера (`ezp_tls_container_dir`):
 ```bash
 cryptcp -creatcert -provtype 80 -rdn "CN=GM Voskhod EZP test, O=GM Voskhod, C=RU" \
   -cont '\\.\HDIMAGE\ezp-test' -certusage 1.3.6.1.5.5.7.3.2 -ku -du -ex \

@@ -678,6 +678,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Недостаточно прав для этого действия.": "You don't have permission to do this.",
         "Неверный логин или пароль.": "Invalid username or password.",
         "Учётная запись отключена.": "This account is disabled.",
+        "Вход закрыт после {n} неверных попыток — попросите председателя или старшего сбросить пароль.": "Sign-in is locked after {n} wrong attempts — ask the chairman or your row senior to reset the password.",
 
         # dashboard
         "Панель кооператива": "Cooperative dashboard",
@@ -1014,6 +1015,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "новый пароль": "new password",
         "доступ активен": "access active",
         "доступ отключён": "access disabled",
+        "вход закрыт": "sign-in locked",
+        "Неверный временный пароль введён 5 раз подряд — сбросьте пароль": "Wrong temporary password entered 5 times in a row — reset the password",
         "Сбросить пароль": "Reset password",
         "Отключить доступ": "Disable access",
         "Включить доступ": "Enable access",

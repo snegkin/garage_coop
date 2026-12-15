@@ -1,11 +1,13 @@
 # Ansible: tasks/lan_vpn.yml — правки руками затрёт плейбук
-# Журналы роутеров кооперативов по VPN (logd OpenWrt: log_ip {{ lan_vpn_address.split('/')[0] }}).
+# Журналы роутеров и узлов OpenWrt кооперативов по VPN (logd OpenWrt: log_ip {{ lan_vpn_address.split('/')[0] }}).
 # Порт слушается на всех адресах (wg-coop поднимается позже rsyslog), снаружи
 # закрыт ufw; сверх того принимаются только адреса туннеля.
 module(load="imudp")
 input(type="imudp" port="514" ruleset="coop_routers")
 
-template(name="CoopRouterFile" type="string" string="/var/log/coop-routers/%FROMHOST-IP%.log")
+# Файл — по роутеру и имени узла: журналы остальных OpenWrt кооператива роутер
+# пересылает со своего адреса (scripts/lan_vpn/openwrt_log.sh).
+template(name="CoopRouterFile" type="string" string="/var/log/coop-routers/%FROMHOST-IP%-%HOSTNAME:::secpath-replace%.log")
 template(name="CoopRouterLine" type="string"
          string="%timegenerated:::date-rfc3339% %HOSTNAME% %syslogfacility-text%.%syslogseverity-text% %syslogtag%%msg:::sp-if-no-1st-sp%%msg:::drop-last-lf%\n")
 

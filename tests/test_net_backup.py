@@ -208,6 +208,8 @@ def test_routes_admin_only(db, client, app, lan):
     login(client, "nb_board", "pass12345")
     assert client.post(f"/garages/map/object/{link1.id}/net-backup/connect", data={"password": "x"}).status_code == 302
     assert client.post(f"/garages/map/object/{link1.id}/net-backup/run").status_code == 302
+    assert client.get("/garages/map/net-backups").status_code == 302
+    assert client.get(f"/garages/map/object/{link1.id}/net-backup").status_code == 302
 
 
 def test_run_all_and_stale_warning(db, client, app, lan, monkeypatch):
@@ -310,3 +312,24 @@ def test_restore_script_installs_missing_packages(tmp_path, pm):
 def test_restore_script_nothing_missing_no_reboot(tmp_path):
     calls = _restore_worker(tmp_path, "opkg", installed=["kmod-wireguard", "wireguard-tools"])
     assert "reboot" not in calls and "update" not in calls
+
+
+def test_admin_page_lists_devices_with_backup_controls(db, client, app, lan, monkeypatch):
+    link0, link1, hot = _topology(db)
+    link1.net_backup = link0.net_backup = True
+    db.add(GarageMapObject(kind="lamp", x=0, y=0, title="Фонарь 1"))
+    db.commit()
+    _admin(db, client)
+    page = client.get("/garages/map/net-backups").get_data(as_text=True)
+    assert "Копии настроек сети" in page and "Фонарь 1" not in page
+    # подключённые сверху, у каждого — свои формы
+    assert page.index('id="nb-%d"' % link1.id) < page.index('id="nb-%d"' % hot.id)
+    assert f"/garages/map/object/{hot.id}/net-backup/connect" in page
+    assert f"/garages/map/object/{link1.id}/net-backup/run" in page
+    # Link0 — через Link1: ссылка ведёт к его карточке на этой же странице
+    assert 'data-object-id="%d"' % link1.id in page
+    frag = client.get(f"/garages/map/object/{link1.id}/net-backup").get_data(as_text=True)
+    assert 'id="nb-%d"' % link1.id in frag
+    assert "<html" not in frag
+    menu = client.get("/menu/admin").get_data(as_text=True)
+    assert "/garages/map/net-backups" in menu

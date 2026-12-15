@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Копии настроек сети") }}{% endblock %}
+{% block content %}
+<h1 class="h4 mb-1">{{ _("Копии настроек сети") }}</h1>
+<p class="small text-muted mb-3">{{ _("Роутеры, мосты и точки доступа на OpenWrt со схемы территории. Подключённые копируются раз в сутки ночью; новая версия сохраняется, только если настройки изменились.") }}
+  <a href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></p>
+{% if not items %}
+<p class="text-muted">{{ _("На схеме нет Wi-Fi-устройств: добавьте их на схеме территории.") }}</p>
+{% endif %}
+<div id="nbList" style="max-width: 46rem">
+  {% for obj, nb in items %}{% include "garage_map/_net_backup_item.html" %}{% endfor %}
+</div>
+<script>
+(function () {
+  var list = document.getElementById("nbList");
+  var csrf = document.querySelector('meta[name="csrf-token"]');
+  var headers = csrf ? { "X-CSRFToken": csrf.content } : {};
+  var T = { error: {{ _("Не удалось сохранить — проверьте соединение.")|tojson }}, confirmDeleteFile: {{ _("Удалить этот файл?")|tojson }} };
+  function reload(card) {
+    fetch(card.getAttribute("data-url"), { headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { return r.text(); })
+      .then(function (html) { card.outerHTML = html; });
+  }
+  function post(url, body, btn, card) {
+    if (btn) btn.disabled = true;
+    fetch(url, { method: "POST", body: body, headers: headers })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (btn) btn.disabled = false;
+        if (!res.ok) { alert(res.error || T.error); return; }
+        if (res.message) alert(res.message);
+        reload(card);
+      })
+      .catch(function () { if (btn) btn.disabled = false; alert(T.error); });
+  }
+  list.addEventListener("submit", function (evt) {
+    var form = evt.target.closest(".gm-device-form, .gm-upload-form");
+    if (!form) return;
+    evt.preventDefault();
+    var question = form.getAttribute("data-confirm");
+    if (question && !confirm(question)) return;
+    var file = form.querySelector("input[type=file]");
+    if (file && !file.files.length) return;
+    post(form.getAttribute("data-url"), new FormData(form), form.querySelector("button[type=submit]"), form.closest(".nb-card"));
+  });
+  list.addEventListener("click", function (evt) {
+    var link = evt.target.closest(".gm-object-link");
+    if (link) {
+      evt.preventDefault();
+      var target = document.getElementById("nb-" + link.getAttribute("data-object-id"));
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    var btn = evt.target.closest(".gm-file-remove");
+    if (!btn || !confirm(T.confirmDeleteFile)) return;
+    post(btn.getAttribute("data-url"), null, btn, btn.closest(".nb-card"));
+  });
+})();
+</script>
+{% endblock %}

@@ -46,7 +46,7 @@ import tarfile
 import tempfile
 from collections import deque
 
-from flask import current_app, jsonify, request
+from flask import current_app, jsonify, render_template, request
 
 from . import audit, database
 from .auth import admin_required
@@ -547,6 +547,30 @@ def run_all() -> tuple[int, int, list[str]]:
             errors.append(f"{obj.title or obj.hostname or obj.id}: {exc}")
         database.db_session.commit()
     return done, changed, errors
+
+
+# --- страница администратора -----------------------------------------------------
+
+def _device_objects() -> list[GarageMapObject]:
+    objs = database.db_session.query(GarageMapObject).filter(GarageMapObject.kind.in_(BACKUP_KINDS)).all()
+    # подключённые сверху, дальше по названию
+    return sorted(objs, key=lambda o: (not o.net_backup, (o.title or o.hostname or o.ip_address or "").lower(), o.id))
+
+
+@bp.route("/net-backups")
+@admin_required
+def net_backups_page():
+    """«Администрирование» → «Копии настроек сети»: все OpenWrt-устройства схемы."""
+    objs = _device_objects()
+    return render_template("garage_map/net_backups.html", items=[(o, card_context(o)) for o in objs])
+
+
+@bp.route("/object/<int:object_id>/net-backup")
+@admin_required
+def net_backup_fragment(object_id):
+    """Карточка одного устройства страницы копий — перерисовать после действия."""
+    obj = _get_object(object_id)
+    return render_template("garage_map/_net_backup_item.html", obj=obj, nb=card_context(obj))
 
 
 # --- маршруты карточки --------------------------------------------------------

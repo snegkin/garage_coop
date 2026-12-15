@@ -1,0 +1,13 @@
+{# Одно устройство на странице «Копии настроек сети» (garage_map/net_backups.html). #}
+{% set kind_names = {"wifi": _("Wi-Fi")} %}
+{% set role_names = {"router": _("Роутер"), "hotspot": _("Раздача Wi-Fi"), "bridge": _("Wi-Fi мост"), "repeater": _("Репитер")} %}
+{% macro obj_name(o) %}{{ o.title or o.hostname or o.ip_address or kind_names.get(o.kind, o.kind) }}{% endmacro %}
+<div class="card mb-2 nb-card" id="nb-{{ obj.id }}" data-url="{{ url_for('garage_map.net_backup_fragment', object_id=obj.id) }}">
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap align-items-baseline gap-2 mb-1">
+      <span class="fw-semibold">{{ obj_name(obj) }}</span>
+      <span class="small text-muted">{% if obj.net_role %}{{ role_names.get(obj.net_role) }}{% endif %}{% if obj.ip_address %} · {{ obj.ip_address }}{% endif %}</span>
+    </div>
+    {% include "garage_map/_net_backup.html" %}
+  </div>
+</div>

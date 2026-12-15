@@ -97,6 +97,8 @@ SECTIONS: tuple[Section, ...] = (
         Item("Разделы сайта", "features.page", "toggles", "Включить и отключить разделы"),
         Item("Связь на территории", "yadisk_probe.logs", "broadcast",
              "Обмен через Яндекс Диск, логи проверки связи", lambda: feature_on("offline")),
+        Item("Копии настроек сети", "garage_map.net_backups_page", "hdd-network",
+             "Ежесуточные копии роутеров и точек доступа", lambda: feature_on("garage_map")),
         Item("Формат лицевых счетов", "finance.account_format", "123", "Как нумеруются лицевые счета"),
         Item("Сервер", "system_logs.index", "hdd-rack", "Журналы и состояние сервера",
              lambda: shows("equipment")),

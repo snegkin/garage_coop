@@ -66,4 +66,10 @@ if [ "$(uci -q get system.@system[0].log_ip)" != "$SERVER_TUN" ]; then
     uci commit system
     /etc/init.d/log restart
 fi
+# После перезагрузки logread -r стартует раньше VPN и привязывает сокет к
+# адресу аплинка — сервер такие пакеты отбрасывает (13.12.2026 журнал не
+# приходил двое суток). При каждом подъёме wgcoop — перезапуск отправки.
+cat > /etc/hotplug.d/iface/90-coop-log <<'HOOK'
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = wgcoop ] && /etc/init.d/log restart
+HOOK
 echo "Ключ роутера: $(uci get network.wgcoop.private_key | wg pubkey)"

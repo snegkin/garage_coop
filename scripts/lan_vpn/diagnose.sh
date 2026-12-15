@@ -33,6 +33,8 @@ QUIET='post-quantum|store now|openssh.com/pq|server may need'
 
 hr() { printf '\n== %s ==\n' "$1"; }
 VERDICT=()
+RTSP_VERDICT=()
+LINK_BAD=
 
 # ---------- сервер ----------
 hr "Сервер $SERVER"
@@ -54,7 +56,7 @@ tail -n 2 "$COOP_DIR/instance/logs/poll_ewelink.log" 2>/dev/null | sed 's/^/  /'
 echo "---- камеры: последний кадр / ошибка"
 sqlite3 "$db" "select label, datetime(last_snapshot_at,'localtime'), cast((julianday('now')-julianday(last_snapshot_at))*1440 as int), coalesce(substr(last_error,1,90),'')
   from dvr_camera order by sort_order, id;" 2>&1 |
-  awk -F'|' '{printf "  %-10s %s  (%s мин назад) %s\n",$1,$2,$3,$4; if ($3>30) print "CAM_STALE=1"}'
+  awk -F'|' '{printf "  %-10s %s  (%s мин назад) %s\n",$1,$2,$3,$4; if ($3>30 || $4 != "") print "CAM_STALE=1"}'
 # Журналы роутеров (tasks/lan_vpn.yml): что было перед последней загрузкой.
 for f in /var/log/coop-routers/*.log; do
     [ -f "$f" ] || continue
@@ -87,7 +89,8 @@ if [ -n "$SRV" ] && { [ "$tun" = ok ] || [ -n "$RTSP_ALL" ]; } && { echo "$SRV" 
     RTSP=$(ssh "${SSH_OPTS[@]}" "$SERVER" "cd '$CODE_DIR' && u=\$(stat -c %U '$COOP_DIR/instance/coop.db') && e='$COOP_DIR/coop.env' && { [ -f \"\$e\" ] || e='$COOP_DIR/.env'; } && sudo -u \"\$u\" bash -c \"set -a; . '\$e'; set +a; RTSP_ALL='$RTSP_ALL' '$CODE_DIR/venv/bin/python' -\"" \
         < scripts/lan_vpn/rtsp_probe.py 2>&1 | grep -vE "$QUIET")
     echo "$RTSP" | grep -v '^RTSP_VERDICT='
-    while IFS= read -r v; do VERDICT+=("$v"); done < <(echo "$RTSP" | sed -n 's/^RTSP_VERDICT=//p')
+    # в «Вывод» — после проверки роутера: при мигающем линке выводы по RTSP недостоверны
+    while IFS= read -r v; do RTSP_VERDICT+=("$v"); done < <(echo "$RTSP" | sed -n 's/^RTSP_VERDICT=//p')
 fi
 
 # ---------- роутер ----------
@@ -101,9 +104,19 @@ for p in $(ls /sys/class/net/br-lan/brif 2>/dev/null); do
     c=$(cat /sys/class/net/$p/carrier 2>/dev/null || echo 0)
     downs=$(logread | grep -c "$p: link down")
     last=$(logread | grep "$p: link " | tail -1 | cut -c5-19)
-    echo "PORT=$p carrier=$c"
-    echo "  порт $p: $( [ "$c" = 1 ] && echo 'кабель есть' || echo 'НЕТ КАБЕЛЯ/линка'); падений в журнале: $downs; последнее событие: ${last:-нет}"
+    # падения за 10 мин — по метке ядра [секунды с загрузки], date в busybox журнал не разберёт
+    recent=$(logread | grep "kernel: .*$p: link down" | sed 's/.*\[ *\([0-9]*\)\..*/\1/' | awk -v t="$up" '$1 > t - 600' | wc -l)
+    echo "PORT=$p carrier=$c recent=$recent"
+    if [ "$recent" -ge 3 ]; then st="МИГАЕТ: $recent падений за 10 мин, сейчас $( [ "$c" = 1 ] && echo 'есть' || echo 'нет')"
+    else st=$( [ "$c" = 1 ] && echo 'кабель есть' || echo 'НЕТ КАБЕЛЯ/линка'); fi
+    echo "  порт $p: $st; падений в журнале: $downs; последнее событие: ${last:-нет}"
 done
+# Журнал на сервер: logread -r должен слать с адреса в туннеле. Запущенный
+# до подъёма VPN (после перезагрузки) он держит сокет с другого адреса —
+# сервер такие пакеты отбрасывает, журнал не доходит.
+src=$(netstat -unp 2>/dev/null | awk '/logread/ && $5 ~ /:514$/ {split($4, a, ":"); print a[1]; exit}')
+tun=$(ip -4 -o addr show wgcoop 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
+echo "LOGSRC=${src:-нет} ${tun:-нет}"
 for w in $(ls /sys/class/net | grep -E 'sta|wan'); do
     ip -4 -br a show "$w" 2>/dev/null | awk '{print "  аплинк "$1": "$2" "$3}'
 done
@@ -145,7 +158,7 @@ if [ -n "${rtsp_hosts:-}" ]; then
 fi
 EOF
 )
-echo "$RT" | grep -vE '^(UPTIME|PORT|HOST|RTSPDOWN)='
+echo "$RT" | grep -vE '^(UPTIME|PORT|HOST|RTSPDOWN|LOGSRC)='
 phases_stale=$(echo "$SRV" | grep -c '^PHASE_STALE=1')
 if [ -z "$(echo "$RT" | grep '^UPTIME=')" ]; then
     VERDICT+=("Не зайти на роутер $ROUTER (из дома: ROUTER=root@192.168.1.9 DIRECT=1).")
@@ -154,7 +167,18 @@ else
     [ "$up" -lt 21600 ] && VERDICT+=("Роутер перезагружался $((up/60)) мин назад — вероятно, пропадало питание.")
     nup=$(echo "$RT" | grep -c '^HOST=UP'); ndown=$(echo "$RT" | grep -c '^HOST=DOWN')
     ap_down=$(echo "$RT" | grep -c "^HOST=DOWN $POWCT_AP\$")
-    if echo "$RT" | grep -q '^PORT=.* carrier=0'; then
+    logsrc=$(echo "$RT" | sed -n 's/^LOGSRC=//p')
+    if [ "${logsrc%% *}" = нет ]; then
+        VERDICT+=("Журнал роутера не отправляется на сервер (нет logread -r): /etc/init.d/log restart на роутере.")
+    elif [ "${logsrc%% *}" != "${logsrc##* }" ]; then
+        VERDICT+=("Журнал роутера не доходит до сервера: отправка привязана к ${logsrc%% *}, а не к адресу туннеля ${logsrc##* } (запустилась раньше VPN). На роутере: /etc/init.d/log restart; насовсем — scripts/lan_vpn/openwrt.sh (перезапуск при подъёме wgcoop).")
+    fi
+    flap=$(echo "$RT" | sed -n 's/^PORT=\([^ ]*\) .*recent=\([0-9]*\)$/\1 \2/p' | awk '$2 >= 3' | head -1)
+    if [ -n "$flap" ]; then
+        LINK_BAD=1
+        VERDICT+=("Порт ${flap%% *} роутера мигает (${flap##* } падений линка за 10 мин): линк до коммутатора то поднимается, то падает — плохой контакт в разъёме/кабеле между PoE-инжектором и коммутатором, порт коммутатора или их питание. Камеры и датчики пропадают вместе с ним. Устройств на связи: $nup из $((nup+ndown)).")
+    elif echo "$RT" | grep -q '^PORT=.* carrier=0'; then
+        LINK_BAD=1
         VERDICT+=("На роутере нет линка по кабелю к коммутатору: коммутатор без питания/завис, или кабель от PoE-инжектора до коммутатора. Устройств на связи: $nup из $((nup+ndown)).")
     elif [ "$ndown" -gt 0 ] && [ "$nup" -eq 0 ]; then
         VERDICT+=("Кабель есть, но не отвечает ни одно устройство — коммутатор завис (переключить питание).")
@@ -173,6 +197,14 @@ else
 fi
 if echo "$SRV" | grep -q '^PHASE_STALE=1\|^CAM_STALE=1' && [ ${#VERDICT[@]} -eq 0 ]; then
     VERDICT+=("Сеть в порядке, но данные устарели — смотреть логи опроса на сервере (облако eWeLink, ffmpeg).")
+fi
+
+if [ ${#RTSP_VERDICT[@]} -gt 0 ]; then
+    if [ -n "$LINK_BAD" ]; then
+        VERDICT+=("Выводы проверки RTSP не показаны: пока линк до коммутатора нестабилен, камеры и регистратор отвечают урывками.")
+    else
+        VERDICT=("${RTSP_VERDICT[@]}" "${VERDICT[@]}")
+    fi
 fi
 
 hr "Вывод"

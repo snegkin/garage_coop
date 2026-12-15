@@ -3628,8 +3628,9 @@ document.addEventListener("submit", function (e) {
   if (!form.hasAttribute || !form.hasAttribute("data-random-password")) return;
   var input = form.querySelector('input[name="password"]');
   if (!input || input.value) return;
-  var alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-  var bytes = new Uint32Array(10);
+  // 4 цифры, как generate_password() на сервере: пароль временный, при входе его меняют
+  var alphabet = "0123456789";
+  var bytes = new Uint32Array(4);
   window.crypto.getRandomValues(bytes);
   var password = "";
   for (var i = 0; i < bytes.length; i++) password += alphabet[bytes[i] % alphabet.length];

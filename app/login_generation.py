@@ -25,11 +25,13 @@ import string
 from .translit import transliterate
 
 
-def generate_password(length: int = 10) -> str:
-    """Случайный пароль из латинских букв и цифр. В БД хранится только хеш,
-    показать его можно один раз — сразу после создания."""
-    alphabet = string.ascii_letters + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(length))
+def generate_password(length: int = 4) -> str:
+    """Временный пароль для первого входа — 4 цифры: его диктуют по телефону
+    или пишут на бумажке, а при входе человек всё равно обязан его сменить
+    (must_change_password). В БД хранится только хеш, показать его можно
+    один раз — сразу после создания. Та же длина — у пароля, который
+    генерирует JS при сбросе на карточке человека (data-random-password)."""
+    return "".join(secrets.choice(string.digits) for _ in range(length))
 
 
 def login_key(login: str) -> str:

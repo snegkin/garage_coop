@@ -69,9 +69,8 @@
           <div class="text-muted">{{ device.label }}</div>
           <div class="text-end">
             {% if load.active is not none %}
-            {% set threshold_text = fmt2(load.threshold) ~ " " ~ _("Вт") ~ (" (" ~ _("задан вручную") ~ ")" if load.fixed else "") %}
             <i class="bi bi-circle-fill align-middle me-1 {{ 'text-success' if load.active else 'text-secondary' }}"
-               title="{{ _('Есть потребление: мощность выше фона') if load.active else _('Потребления нет: только фон (счётчики, потери, фонари по расписанию)') }} — {{ _('порог') }} {{ threshold_text }}"
+               title="{{ _('Есть потребление: мощность выше фона') if load.active else _('Потребления нет: только фон (счётчики, потери, фонари)') }} — {{ _('порог') }} {{ fmt2(load.threshold) }} {{ _('Вт') }}"
                aria-label="{{ _('есть потребление') if load.active else _('нет потребления') }}"></i>
             {% endif %}
             {% if stale_since %}
@@ -243,27 +242,14 @@
               {% if map_lights and existing %}<div class="form-text text-success"><i class="bi bi-map" aria-hidden="true"></i> {{ _("по схеме:") }} {{ fmt2(map_lights[existing.id]).rstrip('0').rstrip(',') }} {{ _("Вт") }}</div>{% endif %}
             </div>
             <div class="col-md-3">
-              <label class="form-label small">{{ _("Поправка к авто-порогу, Вт") }}</label>
-              <input class="form-control form-control-sm" name="load_offset_{{ phase }}" inputmode="decimal" placeholder="0"
-                     value="{{ fmt2(existing.load_threshold_offset_w) if existing and existing.load_threshold_offset_w is not none else '' }}">
-            </div>
-            <div class="col-md-3">
-              <label class="form-label small">{{ _("Фиксированный порог, Вт") }}</label>
-              <input class="form-control form-control-sm" name="load_threshold_{{ phase }}" inputmode="decimal" placeholder="{{ _('авто') }}"
+              <label class="form-label small">{{ _("Порог потребления, Вт") }}</label>
+              <input class="form-control form-control-sm" name="load_threshold_{{ phase }}" inputmode="decimal" placeholder="{{ _('не задан') }}"
                      value="{{ fmt2(existing.load_threshold_w) if existing and existing.load_threshold_w is not none else '' }}">
-            </div>
-            <div class="col-md-3 small text-muted">
-              {% if load and load.baseline is not none %}
-              {{ _("Фон сейчас") }} {{ fmt2(load.baseline) }} {{ _("Вт") }}{% if load.profile_min is not none %}, {{ _("за сутки") }} {{ fmt2(load.profile_min) }}–{{ fmt2(load.profile_max) }} {{ _("Вт") }}{% endif %}.
-              {% if load.threshold is not none %}{{ _("Порог сейчас") }} {{ fmt2(load.threshold) }} {{ _("Вт") }}.{% endif %}
-              {% elif existing %}
-              {{ _("Фон ещё не определён — мало данных.") }}
-              {% endif %}
             </div>
           </div>
           <hr class="my-2">
           {% endfor %}
-          <p class="text-muted small mb-0">{{ _("Кружок на карточке фазы зелёный, когда мощность выше порога. Авто-порог — фон плюс запас на шум. Фон — самый низкий устойчивый уровень фазы за последние 5 дней (счётчики, потери); регулярная нагрузка — зарядка электромобиля, свет в гаражах — в фон не входит. Новые счётчики или отключённая часть ряда учитываются примерно за 3 дня. «Фонари на фазе» — суммарная мощность уличных фонарей: в то время суток, когда они обычно горят (по данным последних дней, с учётом сдвига заката), они прибавляются к фону; за 2 часа до и после этого времени (пасмурно, метель) включение фонарей тоже не считается потреблением. При добавлении фонарей исправьте цифру. Поправка (можно отрицательную) прибавляется к авто-порогу; фиксированный порог заменяет его целиком.") }}</p>
+          <p class="text-muted small mb-0">{{ _("Кружок на карточке фазы зелёный, когда мощность выше порога, серый — ниже. Порог — фон фазы ночью без нагрузки (счётчики, потери) плюс запас на шум; посмотрите его на графике и впишите. Пустой порог — кружка нет. «Фонари на фазе» — суммарная мощность уличных фонарей: уровень «порог + фонари» потреблением не считается. При добавлении фонарей или счётчиков исправьте цифры.") }}</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>

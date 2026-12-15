@@ -3576,8 +3576,8 @@ class PowerPhaseDevice(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)  # временно исключить из опроса, не удаляя историю
     # Порог «есть потребление» для индикатора на карточке фазы (см.
-    # electricity_monitor.load_threshold): фиксированный — заменяет авто-порог
-    # целиком; поправка — прибавляется к авто-порогу (может быть отрицательной).
+    # electricity_monitor.load_threshold), задаёт председатель; пусто — индикатора нет.
+    # load_threshold_offset_w — поправка к бывшему авто-порогу по статистике, не используется.
     load_threshold_w: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     load_threshold_offset_w: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     lights_w: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))  # фонари на фазе, Вт — их включение не считается потреблением

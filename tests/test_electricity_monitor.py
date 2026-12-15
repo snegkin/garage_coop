@@ -19,7 +19,7 @@ from app import database
 from app.bank_api import crypto
 from app.electricity_monitor import (
     HISTORY_FETCH_HOURS, RAW_READINGS_KEEP_DAYS, compact_old_readings, reading_from_snapshot,
-    load_profile, load_threshold, is_load,
+    load_threshold, is_load,
 )
 from app.models import RoleEnum, EWeLinkAccount, PowerPhaseDevice, PowerPhaseReading
 from app.ewelink import EWeLinkClient, EWeLinkTokens, EWeLinkApiError, EWeLinkAuthError, parse_phase_snapshot
@@ -856,95 +856,47 @@ def test_compact_old_readings_respects_batch_limit(app, db):
 
 
 # ---------------------------------------------------------------------------
-# Индикатор потребления: порог над фоном (load_threshold)
+# Индикатор потребления: ручной порог (load_threshold)
 # ---------------------------------------------------------------------------
 
-def _fill_lights_history(db, device, now, days=5, base="100", lights="200", on_hour=14, off_hour=4):
-    """Поминутная история фазы с фонарями: фон base, с on_hour до off_hour
-    (UTC, через полночь) — плюс lights. Сегодняшний день — до now."""
-    start = (now - dt.timedelta(days=days)).replace(second=0, microsecond=0)
-    ts = start
+def test_load_threshold_only_manual_no_statistics(app, db):
+    """Порог не вычисляется по истории: зимой тэн 1 кВт сутками — это
+    потребление, даже если вся история фазы на этом уровне."""
+    device = make_phase_device(db)
+    now = dt.datetime(2026, 12, 15, 12, 0)
+    ts = now - dt.timedelta(days=5)
     while ts <= now:
-        lit = ts.hour >= on_hour or ts.hour < off_hour
-        power = Decimal(base) + (Decimal(lights) if lit else 0)
-        db.add(PowerPhaseReading(device_id=device.id, ts=ts, power_w=power, is_online=True))
+        db.add(PowerPhaseReading(device_id=device.id, ts=ts, power_w=Decimal("1100"), is_online=True))
         ts += dt.timedelta(minutes=5)
     db.flush()
+    assert load_threshold(device)["threshold"] is None  # порог не задан — индикатора нет
+
+    device.load_threshold_w = Decimal("120")
+    info = load_threshold(device)
+    assert info["threshold"] == Decimal("120") and info["lights_band"] is None
+    assert is_load(Decimal("1100"), info)
+    assert not is_load(Decimal("110"), info)
 
 
-def test_lights_are_background_when_usually_on(app, db):
-    """Фонари, горящие каждую ночь, — часть фона ночью (и в ±30 минут от
-    обычного включения: фотореле срабатывает каждый день чуть по-разному),
-    днём — нет."""
-    device = make_phase_device(db, lights_w=Decimal("200"))
-    now = dt.datetime(2026, 11, 16, 21, 0)
-    _fill_lights_history(db, device, now)
-    info = load_threshold(device, now)
-    assert info["lights_on"] and info["baseline"] == Decimal("300")
-    assert info["threshold"] == Decimal("330")  # +10 % (больше минимальных 15 Вт)
-    assert not is_load(Decimal("305"), info)
-    assert is_load(Decimal("500"), info)  # свет в гараже поверх фонарей — виден
+def test_lights_level_is_not_load_at_any_time(app, db):
+    """Фонари 200 Вт при пороге 120: уровень ~320 Вт — не потребление
+    (когда бы ни включились), меньше или больше — потребление."""
+    device = make_phase_device(db, lights_w=Decimal("200"), load_threshold_w=Decimal("120"))
+    info = load_threshold(device)
+    assert info["lights_band"] == (Decimal("288.00"), Decimal("352.00"))  # ±10 % от 320
+    assert not is_load(Decimal("310"), info)
+    assert is_load(Decimal("220"), info)  # нагрузка меньше фонарей — видна
+    assert is_load(Decimal("800"), info)  # фонари + нагрузка — видна
 
-    info = load_threshold(device, dt.datetime(2026, 11, 16, 13, 40))
-    assert info["lights_on"]
-    info = load_threshold(device, dt.datetime(2026, 11, 16, 9, 0))
-    assert not info["lights_on"] and info["baseline"] == Decimal("100") and info["step_band"] is None
-    assert is_load(Decimal("300"), info)  # днём 200 Вт сверх фона — свет в гараже
+    device.lights_w = None
+    assert is_load(Decimal("310"), load_threshold(device))
 
 
-def test_regular_nightly_load_is_not_background(app, db):
-    """Электромобиль заряжается каждую ночь — это потребление, а не фон
-    (фон — нижний уровень, без привязки ко времени суток)."""
-    device = make_phase_device(db)
-    now = dt.datetime(2026, 11, 16, 23, 0)
-    _fill_lights_history(db, device, now, base="55", lights="3500", on_hour=20, off_hour=5)
-    info = load_threshold(device, now)
-    assert info["baseline"] == Decimal("55")
-    assert is_load(Decimal("3555"), info)
-
-
-def test_load_profile_median_ignores_one_off_night_load(app, db):
-    """Разовая нагрузка на всю ночь (обогреватель) в профиль не попадает."""
-    device = make_phase_device(db)
-    now = dt.datetime(2026, 11, 16, 12, 0)
-    _fill_lights_history(db, device, now, lights="0")
-    night = dt.datetime(2026, 11, 14, 0, 0)
-    for r in db.query(PowerPhaseReading).filter(
-        PowerPhaseReading.ts >= night, PowerPhaseReading.ts < night + dt.timedelta(hours=8)
-    ):
-        r.power_w = Decimal("2100")
-    db.flush()
-    assert set(load_profile(device.id, now).values()) == {Decimal("100")}
-
-
-def test_load_threshold_offset_and_fixed(app, db):
-    device = make_phase_device(db)
-    now = dt.datetime(2026, 11, 16, 18, 0)
-    _fill_lights_history(db, device, now, base="300", lights="0")
-    assert load_threshold(device, now)["threshold"] == Decimal("330")
-
-    device.load_threshold_offset_w = Decimal("-20")
-    assert load_threshold(device, now)["threshold"] == Decimal("310")
-
-    device.load_threshold_w = Decimal("50")  # фиксированный — заменяет авто вместе с поправкой
-    info = load_threshold(device, now)
-    assert info["threshold"] == Decimal("50") and info["fixed"]
-
-
-def test_load_threshold_min_margin_and_no_data(app, db):
-    device = make_phase_device(db)
-    now = dt.datetime(2026, 11, 16, 12, 0)
-    assert load_threshold(device, now)["threshold"] is None  # истории нет — порога нет
-    _fill_lights_history(db, device, now, base="35", lights="0")
-    assert load_threshold(device, now)["threshold"] == Decimal("50")  # 35 + минимальные 15 Вт
-
-
-def test_view_load_indicator_green_above_threshold_grey_at_background(app, db, client):
+def test_view_load_indicator_green_above_threshold_grey_below(app, db, client):
     now = dt.datetime.utcnow()
-    device_a = make_phase_device(db, label="Фаза A", ewelink_device_id="dev-a", sort_order=0)
-    device_b = make_phase_device(db, label="Фаза B", ewelink_device_id="dev-b", sort_order=1)
-    _fill_lights_history(db, device_a, now - dt.timedelta(minutes=1), base="35", lights="0")
-    _fill_lights_history(db, device_b, now - dt.timedelta(minutes=1), base="35", lights="0")
+    device_a = make_phase_device(db, label="Фаза A", ewelink_device_id="dev-a", sort_order=0, load_threshold_w=Decimal("50"))
+    device_b = make_phase_device(db, label="Фаза B", ewelink_device_id="dev-b", sort_order=1, load_threshold_w=Decimal("50"))
+    make_phase_device(db, label="Фаза C", ewelink_device_id="dev-c", sort_order=2)  # без порога — без кружка
     db.add(PowerPhaseReading(device_id=device_a.id, ts=now, power_w=Decimal("40"), is_online=True))
     db.add(PowerPhaseReading(device_id=device_b.id, ts=now, power_w=Decimal("1500"), is_online=True))
     make_user(db, "member_load", "pass12345", role=RoleEnum.MEMBER)
@@ -962,44 +914,15 @@ def test_save_devices_stores_load_threshold_settings(app, db, client):
     db.commit()
     login(client, "chair_load", "pass12345")
     client.post("/electricity/devices", data={
-        "device_id_a": "dev-a", "load_offset_a": "-12,5", "load_threshold_a": "",
-        "device_id_b": "dev-b", "load_offset_b": "", "load_threshold_b": "450", "lights_b": "198",
-        "device_id_c": "dev-c", "load_offset_c": "abc", "load_threshold_c": "-5",
+        "device_id_a": "dev-a", "load_threshold_a": "",
+        "device_id_b": "dev-b", "load_threshold_b": "450", "lights_b": "198",
+        "device_id_c": "dev-c", "load_threshold_c": "-5",
     })
     db.expire_all()
     a, b, c = database.db_session.query(PowerPhaseDevice).order_by(PowerPhaseDevice.sort_order).all()
-    assert a.load_threshold_offset_w == Decimal("-12.5") and a.load_threshold_w is None
-    assert b.load_threshold_offset_w is None and b.load_threshold_w == Decimal("450") and b.lights_w == Decimal("198")
-    assert a.lights_w is None
-    assert c.load_threshold_offset_w is None and c.load_threshold_w is None  # мусор/отрицательный порог — авто
-
-
-def test_lights_switched_on_early_are_not_load(app, db):
-    """Метель: фотореле включило фонари в 12:30, а обычно — в 14:00 UTC.
-    За 2 часа до обычного времени «фон + фонари ± запас» — не потребление."""
-    device = make_phase_device(db, lights_w=Decimal("200"))
-    now = dt.datetime(2026, 11, 16, 12, 30)
-    _fill_lights_history(db, device, now)
-    info = load_threshold(device, now)
-    assert not info["lights_on"] and info["step_band"] is not None
-    assert not is_load(Decimal("305"), info)
-    assert is_load(Decimal("150"), info)  # нагрузка меньше фонарей — видна
-    assert is_load(Decimal("700"), info)  # фонари + нагрузка — видна
-
-    device.lights_w = None  # без указанных фонарей раннее включение — потребление
-    assert is_load(Decimal("305"), load_threshold(device, now))
-
-
-def test_added_lights_at_night_are_not_load_once_lights_w_updated(app, db):
-    """Добавили 2×50 Вт фонарей: в профиле ещё старые (200 Вт), но после
-    исправления lights_w ночные 400 Вт — не потребление."""
-    device = make_phase_device(db, lights_w=Decimal("300"))
-    now = dt.datetime(2026, 11, 16, 22, 0)
-    _fill_lights_history(db, device, now)
-    info = load_threshold(device, now)
-    assert info["lights_on"] and info["baseline"] == Decimal("400")
-    assert not is_load(Decimal("400"), info)
-    assert is_load(Decimal("900"), info)
+    assert a.load_threshold_w is None and a.lights_w is None
+    assert b.load_threshold_w == Decimal("450") and b.lights_w == Decimal("198")
+    assert c.load_threshold_w is None  # отрицательный порог — не задан
 
 
 def test_lights_on_phase_taken_from_map(app, db):
@@ -1018,7 +941,5 @@ def test_lights_on_phase_taken_from_map(app, db):
     assert phase_lights_w(device_b) == (Decimal("166"), True)
     assert phase_lights_w(device_a) == (Decimal("0"), True)
 
-    now = dt.datetime(2026, 11, 16, 21, 0)
-    _fill_lights_history(db, device_b, now, lights="166")
-    info = load_threshold(device_b, now)
-    assert info["lights_on"] and info["baseline"] == Decimal("266")
+    device_b.load_threshold_w = Decimal("100")
+    assert load_threshold(device_b)["lights_band"] == (Decimal("239.40"), Decimal("292.60"))  # 266 ± 10 %

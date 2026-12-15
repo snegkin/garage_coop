@@ -51,33 +51,17 @@ STALE_AFTER = dt.timedelta(minutes=10)  # поллер пишет отметку
 COMPACT_BATCH_GROUPS = 200  # (~2 с на пачку) устройство-часов за один прогон поллера — первый запуск разбирает накопившееся порциями
 
 # Индикатор «на фазе есть потребление» (кружок у бейджей карточки, см.
-# load_threshold): мощность выше фона — счётчики, потери в проводах и
-# изоляции, плюс уличные фонари, если они на этой фазе.
+# load_threshold): мощность выше порога, который задаёт председатель
+# (device.load_threshold_w) — фон фазы (счётчики, потери) плюс запас.
+# Порог не вычисляется по статистике: долгая постоянная нагрузка (тэн
+# зимой сутками) по истории неотличима от фона и пряталась бы в нём.
 #
-# Фон — самый низкий устойчивый уровень фазы, без привязки ко времени
-# суток: регулярная нагрузка (зарядка электромобиля каждую ночь, свет в
-# гараже по вечерам) — это потребление, в фон она попадать не должна.
-# Считается по суточному профилю: сутки делятся на слоты по
-# LOAD_SLOT_MINUTES, в каждом слоте за каждый из LOAD_PROFILE_DAYS последних
-# дней берётся минимум мощности (то, что потреблялось весь слот без
-# перерыва), по дням — медиана; фон — минимум профиля. Новые счётчики,
-# снятая на ремонт половина ряда — подстраивается за ~половину окна.
-#
-# Фонари (lights_w у фазы — их мощность, задаёт председатель) по мощности
-# не отличить от света в гараже (~130–260 Вт), поэтому их узнаём по времени
-# — тоже из профиля, без расписания: горят там, где профиль выше фона на
-# половину их мощности (сезонный сдвиг заката профиль отслеживает сам).
-# В ±LOAD_SLOT_TOLERANCE от таких слотов фонари — часть фона (фотореле
-# каждый день срабатывает чуть в другое время); в ±LIGHTS_EARLY_SLOTS
-# (пасмурно, метель — включились на час-два раньше обычного, утром
-# выключились позже) фоном считается только уровень «фон + фонари ± запас».
-LOAD_PROFILE_DAYS = 5
-LOAD_SLOT_MINUTES = 10
-LOAD_SLOT_TOLERANCE = 3  # слотов в каждую сторону — ±30 минут
-LOAD_MIN_DAYS = 2  # меньше дней с данными в слоте — фон по нему не считаем
-LOAD_MARGIN_MIN_W = Decimal("15")  # запас над фоном на шум измерения: не меньше 15 Вт…
-LOAD_MARGIN_RATIO = Decimal("0.10")  # …и не меньше 10 % фона
-LIGHTS_EARLY_SLOTS = 12  # ±2 часа от обычного горения фонарей
+# Фонари (lights_w у фазы — их мощность) по времени тоже не угадываем:
+# уровень «порог + фонари ± запас» потреблением не считается, когда бы
+# ни включились (фотореле, метель). Нагрузка такой же мощности в это
+# время тоже не видна — по мощности фонари от света в гараже не отличить.
+LOAD_MARGIN_MIN_W = Decimal("15")  # запас на шум измерения: не меньше 15 Вт…
+LOAD_MARGIN_RATIO = Decimal("0.10")  # …и не меньше 10 % уровня
 
 
 def _parse_iso_utc(value: str | None) -> dt.datetime | None:
@@ -191,54 +175,8 @@ def compact_old_readings(now: dt.datetime, max_groups: int = COMPACT_BATCH_GROUP
     return len(groups)
 
 
-def _slot_of(ts: dt.datetime) -> int:
-    return (ts.hour * 60 + ts.minute) // LOAD_SLOT_MINUTES
-
-
-def load_profile(device_id: int, now: dt.datetime) -> dict[int, Decimal]:
-    """Суточный профиль фона устройства: {номер слота: фон, Вт} — см.
-    комментарий у LOAD_PROFILE_DAYS. Слоты, где данных меньше чем за
-    LOAD_MIN_DAYS дней, в профиль не входят."""
-    # «YYYY-MM-DD HH:M» — день + час + десятки минут, т.е. ключ 10-минутного слота дня.
-    bucket = func.substr(func.strftime("%Y-%m-%d %H:%M", PowerPhaseReading.ts), 1, 15)
-    rows = (
-        database.db_session.query(bucket, func.min(PowerPhaseReading.power_w))
-        .filter(
-            PowerPhaseReading.device_id == device_id,
-            PowerPhaseReading.ts >= now - dt.timedelta(days=LOAD_PROFILE_DAYS),
-            PowerPhaseReading.ts <= now,
-            PowerPhaseReading.is_online.is_(True),
-            # 0 Вт — фаза обесточена (авария, работы на вводе), не фон.
-            PowerPhaseReading.power_w > 0,
-        )
-        .group_by(bucket)
-        .all()
-    )
-    floors: dict[int, list[Decimal]] = {}
-    for key, floor in rows:
-        hour, tens = int(key[11:13]), int(key[14])
-        slot = (hour * 60 + tens * 10) // LOAD_SLOT_MINUTES
-        floors.setdefault(slot, []).append(Decimal(str(floor)))
-    profile = {}
-    for slot, values in floors.items():
-        if len(values) < LOAD_MIN_DAYS:
-            continue
-        values.sort()
-        n = len(values)
-        median = values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
-        profile[slot] = median.quantize(Decimal("0.01"))
-    return profile
-
-
-def _near(slots: set[int], ts: dt.datetime, tolerance: int) -> bool:
-    """Есть ли среди slots слот в ±tolerance от времени суток ts (через полночь — по кругу)."""
-    slots_per_day = 24 * 60 // LOAD_SLOT_MINUTES
-    center = _slot_of(ts)
-    return any((center + d) % slots_per_day in slots for d in range(-tolerance, tolerance + 1))
-
-
-def auto_threshold(baseline: Decimal) -> Decimal:
-    return baseline + max(LOAD_MARGIN_MIN_W, (baseline * LOAD_MARGIN_RATIO).quantize(Decimal("0.01")))
+def _margin(level: Decimal) -> Decimal:
+    return max(LOAD_MARGIN_MIN_W, (level * LOAD_MARGIN_RATIO).quantize(Decimal("0.01")))
 
 
 PHASE_LETTERS = ("A", "B", "C")  # sort_order устройства → фаза (см. save_devices)
@@ -254,45 +192,20 @@ def phase_lights_w(device: PowerPhaseDevice) -> tuple[Decimal, bool]:
     return Decimal(device.lights_w or 0), False
 
 
-def load_threshold(device: PowerPhaseDevice, now: dt.datetime) -> dict:
-    """Порог «есть потребление» для фазы на момент now — см. комментарий у
-    LOAD_PROFILE_DAYS: {"threshold": Вт | None, "baseline": фон сейчас
-    (с фонарями, если горят) | None, "lights_on": bool, "step_band": (от, до)
-    | None — уровень «фонари включились не в обычное время», "fixed": bool,
-    "profile_min"/"profile_max": разброс профиля за сутки (подсказка
-    председателю в окне «Устройства»)}. Фиксированный порог
-    (device.load_threshold_w) заменяет авто целиком; поправка
-    (load_threshold_offset_w) прибавляется к авто-порогу."""
-    profile = load_profile(device.id, now)
-    info = {
-        "baseline": None,
-        "lights_on": False,
-        "step_band": None,
-        "profile_min": min(profile.values()) if profile else None,
-        "profile_max": max(profile.values()) if profile else None,
-        "fixed": device.load_threshold_w is not None,
-        "threshold": None,
-    }
-    if device.load_threshold_w is not None:
-        info["threshold"] = Decimal(device.load_threshold_w)
+def load_threshold(device: PowerPhaseDevice) -> dict:
+    """Порог «есть потребление» для фазы — см. комментарий у
+    LOAD_MARGIN_MIN_W: {"threshold": Вт | None (не задан — индикатора нет),
+    "lights_band": (от, до) | None — уровень «горят фонари»}."""
+    info = {"threshold": None, "lights_band": None}
+    if device.load_threshold_w is None:
         return info
-    if not profile:
-        return info
-
-    floor = info["profile_min"]
+    threshold = Decimal(device.load_threshold_w)
+    info["threshold"] = threshold
     lights = phase_lights_w(device)[0]
-    baseline = floor
     if lights > 0:
-        lit_slots = {slot for slot, value in profile.items() if value >= floor + lights / 2}
-        if _near(lit_slots, now, LOAD_SLOT_TOLERANCE):
-            info["lights_on"] = True
-            baseline = floor + lights
-        elif _near(lit_slots, now, LIGHTS_EARLY_SLOTS):
-            center = floor + lights
-            margin = auto_threshold(center) - center
-            info["step_band"] = (center - margin, center + margin)
-    info["baseline"] = baseline
-    info["threshold"] = auto_threshold(baseline) + Decimal(device.load_threshold_offset_w or 0)
+        center = threshold + lights
+        margin = _margin(center)
+        info["lights_band"] = (center - margin, center + margin)
     return info
 
 
@@ -300,7 +213,7 @@ def is_load(power_w: Decimal, info: dict) -> bool:
     """Есть ли потребление сверх фона — см. load_threshold()."""
     if power_w <= info["threshold"]:
         return False
-    band = info.get("step_band")
+    band = info.get("lights_band")
     return not (band and band[0] <= power_w <= band[1])
 
 
@@ -417,10 +330,9 @@ def view():
     # Итоги — только по фазам на связи: устаревшие показания офлайн-фазы в сумме
     # выглядели бы как текущие.
     # Индикатор потребления — только для фаз на связи со свежими показаниями.
-    now = dt.datetime.utcnow()
     load_by_device = {}
     for device in devices:
-        info = load_threshold(device, now)
+        info = load_threshold(device)
         reading = latest_by_device.get(device.id)
         fresh = device.id not in offline_since_by_device and device.id not in stale_since_by_device
         info["active"] = (
@@ -731,7 +643,6 @@ def save_devices():
         existing.ewelink_device_id = device_id
         existing.is_active = True
         existing.load_threshold_w = _parse_watts(f.get(f"load_threshold_{phase}"), allow_negative=False)
-        existing.load_threshold_offset_w = _parse_watts(f.get(f"load_offset_{phase}"), allow_negative=True)
         if f"lights_{phase}" in f:  # поле выключено, когда фонари берутся со схемы, — не затирать ручное
             existing.lights_w = _parse_watts(f.get(f"lights_{phase}"), allow_negative=False)
 

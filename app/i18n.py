@@ -5027,6 +5027,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Как правлению работать с ботом: команды, показания, оплата, без сети": "How the board works with the bot: commands, readings, payments, offline",
         "Связь на территории": "Connectivity on the grounds",
         "Копии настроек сети": "Network settings backups",
+        "Введите пароль root на устройстве.": "Enter the device root password.",
         "Ежесуточные копии роутеров и точек доступа": "Daily backups of routers and access points",
         "Роутеры, мосты и точки доступа на OpenWrt со схемы территории. Подключённые копируются раз в сутки ночью; новая версия сохраняется, только если настройки изменились.": "OpenWrt routers, bridges and access points from the territory map. Connected devices are backed up nightly; a new version is kept only when the settings have changed.",
         "На схеме нет Wi-Fi-устройств: добавьте их на схеме территории.": "There are no Wi-Fi devices on the map: add them on the territory map.",

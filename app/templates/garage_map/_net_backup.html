@@ -34,7 +34,7 @@
   <details class="mt-1" {{ 'open' if not obj.net_backup }}>
     <summary>{{ _("Подключить заново") if obj.net_backup else _("Снимать копии автоматически") }}</summary>
     <form class="gm-device-form gm-reload-card mt-1" data-url="{{ url_for('garage_map.net_backup_connect', object_id=obj.id) }}">
-      <input type="password" class="form-control form-control-sm" name="password" autocomplete="off" placeholder="{{ _('Пароль root на устройстве') }}" aria-label="{{ _('Пароль root на устройстве') }}">
+      <input type="password" class="form-control form-control-sm" name="password" data-required autocomplete="off" placeholder="{{ _('Пароль root на устройстве') }}" aria-label="{{ _('Пароль root на устройстве') }}">
       <div class="form-text mt-0">{{ _("Пароль нужен один раз и не сохраняется: сайт поставит на устройство свой ключ, которым можно только снять копию настроек.") }}</div>
       {% if nb.candidates %}
       <div class="mt-1">{{ _("Через это устройство пускать к:") }}</div>

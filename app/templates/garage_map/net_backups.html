@@ -15,23 +15,33 @@
   var list = document.getElementById("nbList");
   var csrf = document.querySelector('meta[name="csrf-token"]');
   var headers = csrf ? { "X-CSRFToken": csrf.content } : {};
-  var T = { error: {{ _("Не удалось сохранить — проверьте соединение.")|tojson }}, confirmDeleteFile: {{ _("Удалить этот файл?")|tojson }} };
+  var T = { error: {{ _("Не удалось сохранить — проверьте соединение.")|tojson }}, confirmDeleteFile: {{ _("Удалить этот файл?")|tojson }},
+            needPassword: {{ _("Введите пароль root на устройстве.")|tojson }} };
+  function toast(message, kind) { if (window.siteToast) siteToast(message, kind); else alert(message); }
+  function markPassword(form) {
+    var input = form && form.querySelector("input[name=password][data-required]");
+    if (!input) return false;
+    input.classList.add("is-invalid");
+    input.focus();
+    return true;
+  }
   function reload(card) {
     fetch(card.getAttribute("data-url"), { headers: { "X-Requested-With": "fetch" } })
       .then(function (r) { return r.text(); })
       .then(function (html) { card.outerHTML = html; });
   }
-  function post(url, body, btn, card) {
+  function post(url, body, btn, card, form) {
     if (btn) btn.disabled = true;
     fetch(url, { method: "POST", body: body, headers: headers })
       .then(function (r) { return r.json(); })
       .then(function (res) {
         if (btn) btn.disabled = false;
-        if (!res.ok) { alert(res.error || T.error); return; }
-        if (res.message) alert(res.message);
+        // неверный пароль — поле остаётся с введённым, подсвечено
+        if (!res.ok) { markPassword(form); toast(res.error || T.error, "danger"); return; }
+        if (res.message) toast(res.message, "success");
         reload(card);
       })
-      .catch(function () { if (btn) btn.disabled = false; alert(T.error); });
+      .catch(function () { if (btn) btn.disabled = false; toast(T.error, "danger"); });
   }
   list.addEventListener("submit", function (evt) {
     var form = evt.target.closest(".gm-device-form, .gm-upload-form");
@@ -41,7 +51,12 @@
     if (question && !confirm(question)) return;
     var file = form.querySelector("input[type=file]");
     if (file && !file.files.length) return;
-    post(form.getAttribute("data-url"), new FormData(form), form.querySelector("button[type=submit]"), form.closest(".nb-card"));
+    var pwd = form.querySelector("input[name=password][data-required]");
+    if (pwd && !pwd.value) { markPassword(form); toast(T.needPassword, "warning"); return; }
+    post(form.getAttribute("data-url"), new FormData(form), form.querySelector("button[type=submit]"), form.closest(".nb-card"), form);
+  });
+  list.addEventListener("input", function (evt) {
+    if (evt.target.name === "password") evt.target.classList.remove("is-invalid");
   });
   list.addEventListener("click", function (evt) {
     var link = evt.target.closest(".gm-object-link");

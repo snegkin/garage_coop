@@ -320,6 +320,7 @@
     confirmDeleteObject: {{ _("Удалить этот объект со схемы вместе с фото?")|tojson }},
     confirmDeleteMany: {{ _("Удалить со схемы выделенное ({n})? Оборудование — вместе с фото.")|tojson }},
     confirmDeletePhoto: {{ _("Удалить это фото?")|tojson }}, confirmDeleteFile: {{ _("Удалить этот файл?")|tojson }},
+    needPassword: {{ _("Введите пароль root на устройстве.")|tojson }},
     saveFirst: {{ _("Фото и бэкапы можно добавить после сохранения схемы.")|tojson }},
     offline: {{ _("не в сети")|tojson }}, online: {{ _("в сети")|tojson }}, netSummary: {{ _("в сети {up} из {total}")|tojson }},
     utility: {{ _("Подземная сеть")|tojson }}, phase: {{ _("Фаза")|tojson }}, viaRelay: {{ _("через фотореле")|tojson }}, threePhase: {{ _("Три фазы")|tojson }}, noPhase: {{ _("Линия, фазы не указаны")|tojson }},
@@ -749,6 +750,13 @@
       evt.preventDefault();
       var question = dform.getAttribute("data-confirm");
       if (question && !confirm(question)) return;
+      // пароль устройства: пустой или неверный — подсветить поле, ошибка тостом
+      var pwd = dform.querySelector("input[name=password][data-required]");
+      function badPassword(message, kind) {
+        if (pwd) { pwd.classList.add("is-invalid"); pwd.focus(); }
+        if (window.siteToast) siteToast(message, kind); else alert(message);
+      }
+      if (pwd && !pwd.value) { badPassword(T.needPassword, "warning"); return; }
       var dbtn = dform.querySelector("button[type=submit]");
       dbtn.disabled = true;
       fetch(dform.getAttribute("data-url"), { method: "POST", body: new FormData(dform),
@@ -756,8 +764,8 @@
         .then(function (r) { return r.json(); })
         .then(function (res) {
           dbtn.disabled = false;
-          if (!res.ok) { alert(res.error || T.saveError); return; }
-          if (res.message) alert(res.message);
+          if (!res.ok) { badPassword(res.error || T.saveError, "danger"); return; }
+          if (res.message) { if (window.siteToast) siteToast(res.message, "success"); else alert(res.message); }
           if (dform.classList.contains("gm-reload-card")) { reloadObjectCard(dform.closest("#gmObjectCard")); return; }
           var box = dform.closest(".gm-device");
           if (box && !/reboot/.test(dform.getAttribute("data-url"))) loadDevice(box);
@@ -788,6 +796,7 @@
     }
   });
   panel.addEventListener("input", function (evt) {
+    if (evt.target.name === "password") evt.target.classList.remove("is-invalid");
     if (evt.target.classList.contains("gm-password-field")) evt.target.form.querySelector("[name=password_set]").value = "1";
   });
   panel.addEventListener("click", function (evt) {

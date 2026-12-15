@@ -2019,6 +2019,31 @@ function initToasts(root) {
     arm();
   });
 }
+// Тост из скрипта (ответ AJAX) — тот же вид, что у flash-тостов выше.
+// kind: success | danger | warning | info. Текст вставляется как текст.
+window.siteToast = function (message, kind) {
+  var box = document.querySelector(".flash-toasts");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "toast-container position-fixed top-0 end-0 p-3 flash-toasts";
+    box.style.cssText = "margin-top:3.5rem; z-index:1090";
+    document.body.appendChild(box);
+  }
+  var toast = document.createElement("div");
+  kind = kind || "info";
+  toast.className = "toast show align-items-center border-0 text-bg-" + (kind === "info" ? "primary" : kind);
+  toast.setAttribute("role", kind === "danger" ? "alert" : "status");
+  toast.setAttribute("aria-live", kind === "danger" ? "assertive" : "polite");
+  toast.dataset.autohideMs = String(Math.min(15000, 4500 + 60 * String(message).length));
+  toast.innerHTML = '<div class="d-flex"><div class="toast-body"></div>' +
+    '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>';
+  toast.querySelector(".toast-body").textContent = message;
+  var close = toast.querySelector(".btn-close");
+  close.setAttribute("aria-label", {{ _("Закрыть")|tojson }});
+  if (kind === "warning") close.classList.remove("btn-close-white");  // жёлтый фон, тёмный текст
+  box.appendChild(toast);
+  initToasts(box);
+};
 function initUtcDatetimes(root) {
   root.querySelectorAll("[data-utc-datetime]").forEach(localizeDatetime);
 }

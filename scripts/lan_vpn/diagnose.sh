@@ -58,9 +58,9 @@ sqlite3 "$db" "select label, datetime(last_snapshot_at,'localtime'), cast((julia
   from dvr_camera order by sort_order, id;" 2>&1 |
   awk -F'|' '{printf "  %-10s %s  (%s мин назад) %s\n",$1,$2,$3,$4; if ($3>30 || $4 != "") print "CAM_STALE=1"}'
 # Журналы роутеров (tasks/lan_vpn.yml): что было перед последней загрузкой.
-# Файлы <адрес>-<узел>.log; не обновлявшиеся две недели (узел снят, старое
-# имя файла) пропускаются.
-for f in $(find /var/log/coop-routers -maxdepth 1 -name '*.log' -mtime -14 2>/dev/null | sort); do
+# Файлы <кооператив>/<адрес>-<узел>.log; не обновлявшиеся две недели (узел
+# снят, старое имя файла) пропускаются.
+for f in $(find /var/log/coop-routers -maxdepth 2 -name '*.log' -mtime -14 2>/dev/null | sort); do
     n=$(grep -n 'kernel: \[ *0\.000000\] Linux version' "$f" | tail -1 | cut -d: -f1)
     if [ -z "$n" ]; then echo "---- журнал $(basename "$f" .log): загрузок не записано"; continue; fi
     echo "---- журнал $(basename "$f" .log): последние записи перед загрузкой"

@@ -62,9 +62,59 @@
 
 # Журналы роутеров: logd OpenWrt шлёт их по туннелю (openwrt.sh ставит
 # log_ip), на роутере журнал только в памяти и пропадает при перезагрузке.
-# /var/log/coop-routers/<адрес в туннеле>-<имя узла>.log (остальные OpenWrt
+# /var/log/coop-routers/<кооператив>/<адрес в туннеле>-<имя узла>.log (остальные OpenWrt
 # кооператива — через роутер, scripts/lan_vpn/openwrt_log.sh) — видно, что было перед сбросом:
 # оборвался молча — питание, сообщения ядра — сбой, «reboot» — команда.
+# Папка на кооператив (rsyslog-coop-routers.conf.j2): rsyslog пишет от
+# syslog, сайт кооператива читает через ACL — «Логи» → «Сеть кооператива».
+# Корень 0751: войти можно, перечислить папки соседей — нет.
+- name: Журналы роутеров — корневая папка
+  ansible.builtin.file:
+    path: /var/log/coop-routers
+    state: directory
+    owner: syslog
+    group: syslog
+    mode: "0751"
+
+- name: Журналы роутеров — папки кооперативов
+  ansible.builtin.file:
+    path: "/var/log/coop-routers/{{ item or app_user }}"
+    state: directory
+    owner: syslog
+    group: syslog
+    mode: "0750"
+  loop: "{{ lan_vpn | map(attribute='coop') | unique | list }}"
+
+- name: Журналы роутеров — чтение сайту кооператива (и новым файлам)
+  ansible.posix.acl:
+    path: "/var/log/coop-routers/{{ item.0 or app_user }}"
+    entity: "{{ item.0 or app_user }}"
+    etype: user
+    permissions: rx
+    default: "{{ item.1 }}"
+    state: present
+  ignore_errors: "{{ ansible_check_mode }}"  # --check: папки ещё нет
+  loop: "{{ lan_vpn | map(attribute='coop') | unique | list | product([false, true]) | list }}"
+
+# До 15.12.2026 файлы лежали в корне; уже накопленные — в папку кооператива
+# (адреса туннеля из lan_vpn_peers), права — как у новых.
+- name: Журналы роутеров — перенос в папки кооперативов
+  ansible.builtin.shell: |
+    set -e
+    dir="/var/log/coop-routers/{{ item.coop or app_user }}"
+    moved=0
+    for f in /var/log/coop-routers/{{ item.address }}-*.log* /var/log/coop-routers/{{ item.address }}.log*; do
+        [ -f "$f" ] || continue
+        mv -n "$f" "$dir/" && moved=1
+    done
+    setfacl -R -m "u:{{ item.coop or app_user }}:rX" "$dir"
+    [ $moved = 0 ] || echo moved
+  register: lan_vpn_log_move
+  changed_when: "'moved' in lan_vpn_log_move.stdout"
+  loop: "{{ lan_vpn }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: Журналы роутеров — rsyslog
   ansible.builtin.template:
     src: rsyslog-coop-routers.conf.j2

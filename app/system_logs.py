@@ -73,6 +73,12 @@ SECTIONS = {
         "logs": ("poll_messengers", "reconcile_sms_charges"),
         "api_hosts": ("smsaero.ru", "api.telegram.org", "max.ru"),
     },
+    # Журналы узлов OpenWrt пишет rsyslog, не сайт: свой каталог (folder —
+    # ключ конфига), все файлы в нём — этого раздела.
+    "network": {
+        "label": "Сеть кооператива", "back": "garage_map.net_backups_page",
+        "logs": (), "api_hosts": (), "folder": "ROUTER_LOG_FOLDER",
+    },
     SERVER_SECTION: {
         "label": "Сервер", "back": None,
         "logs": ("backup_db", "backup_offsite", "backup_pull", "repair_db", "cleanup_orphan_attachments",
@@ -101,6 +107,10 @@ _ERROR_RE = re.compile(
     r"|^[\w.]*(?:Error|Exception)\b(?::|$)"  # последняя строка трассировки: «ValueError: …»
 )
 _WARNING_RE = re.compile(r"\bWARNING\b|ПРЕДУПРЕЖДЕНИЕ")
+# Строка rsyslog узла OpenWrt (rsyslog-coop-routers.conf.j2):
+# «2026-12-15T09:45:03.125937+03:00 GM-Voshod-Link0 kern.info kernel: …».
+_SYSLOG_LINE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\S+ \S+ \w+\.(\w+) ")
+_LINK_DOWN_RE = re.compile(r"link is down|link down|Link is Down", re.IGNORECASE)
 # Без этих подстрок (в нижнем регистре) ни _ERROR_RE, ни _WARNING_RE не
 # сработают. Проверка `in` в разы быстрее регулярок, а фильтр «только ошибки»
 # прогоняет через line_level весь 20-МБ хвост (~250 тыс. строк poll_ewelink).
@@ -116,8 +126,17 @@ _ALEMBIC_NOISE_RE = re.compile(r"INFO\s+\[?alembic\.runtime\.")
 _API_LINE_RE = re.compile(r"^\S+ \S+ \[\d+\] ([→←✗]) (\d{3})?")
 
 
-def _log_dir() -> str:
+def _log_dir(section: str | None = None) -> str:
+    folder = SECTIONS[section].get("folder") if section in SECTIONS else None
+    if folder:
+        return current_app.config.get(folder) or ""
     return current_app.config["LOG_FOLDER"]
+
+
+def section_available(code: str) -> bool:
+    """Раздел со своим каталогом (folder) есть, только если каталог задан."""
+    folder = SECTIONS.get(code, {}).get("folder")
+    return not folder or bool(current_app.config.get(folder))
 
 
 def log_base(name: str) -> str:
@@ -155,13 +174,16 @@ def _host_filter(hosts):
 
 
 def _get_section(code: str) -> dict:
-    if code not in SECTIONS:
+    if code not in SECTIONS or not section_available(code):
         abort(404)
     return SECTIONS[code]
 
 
 def _list_logs(section: str | None = None) -> list[dict]:
-    directory = _log_dir()
+    directory = _log_dir(section)
+    if not directory:
+        return []
+    own_folder = section in SECTIONS and bool(SECTIONS[section].get("folder"))
     try:
         names = os.listdir(directory)
     except OSError:
@@ -171,7 +193,7 @@ def _list_logs(section: str | None = None) -> list[dict]:
         path = os.path.join(directory, name)
         if not _LOG_NAME_RE.match(name) or not os.path.isfile(path):
             continue
-        if section is not None and section not in section_of(name):
+        if section is not None and not own_folder and section not in section_of(name):
             continue
         st = os.stat(path)
         result.append({"name": name, "size": st.st_size, "mtime": st.st_mtime, "modified": dt.datetime.fromtimestamp(st.st_mtime)})
@@ -182,7 +204,7 @@ def _list_logs(section: str | None = None) -> list[dict]:
 def _resolve(section: str, name: str) -> str:
     if name not in {f["name"] for f in _list_logs(section)}:
         abort(404)
-    return os.path.join(_log_dir(), name)
+    return os.path.join(_log_dir(section), name)
 
 
 def read_tail(path: str, max_lines: int, query: str | None = None, keep=None) -> tuple[list[str], bool]:
@@ -240,6 +262,15 @@ def _read_tail_gzip(path: str, max_lines: int, query: str | None, keep) -> tuple
 
 
 def line_level(line: str) -> str | None:
+    m = _SYSLOG_LINE_RE.match(line)
+    if m:
+        # журнал узла OpenWrt: уровень — из самой строки syslog
+        severity = m.group(1)
+        if severity in ("err", "crit", "alert", "emerg"):
+            return "error"
+        if severity in ("warn", "warning") or _LINK_DOWN_RE.search(line):
+            return "warning"
+        return None
     m = _API_LINE_RE.match(line)
     if m:
         arrow, status = m.groups()

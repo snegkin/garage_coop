@@ -129,6 +129,10 @@ class Config:
     # Каталог логов — тот же, куда пишут cron-обёртки (scripts/_common.sh:
     # $INSTANCE_DIR/logs); смотреть их можно на странице /system-logs/.
     LOG_FOLDER = os.path.join(INSTANCE_DIR, "logs")
+    # Журналы роутеров и точек доступа кооператива на OpenWrt — rsyslog по VPN
+    # (deployment/ansible tasks/lan_vpn.yml); раздел логов «Сеть кооператива».
+    # Пусто — раздела нет.
+    ROUTER_LOG_FOLDER = os.environ.get("ROUTER_LOG_FOLDER", "")
 
     # Отладочный журнал обмена с внешними API (банк, eWeLink, СМС, Telegram…)
     # — см. app/api_log.py. Файл на день в LOG_FOLDER, секреты маскируются.

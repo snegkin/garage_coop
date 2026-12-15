@@ -182,3 +182,40 @@ def test_section_pages_link_to_their_logs(app, db, client, log_dir):
     assert 'href="/logs/bank/"' in html
     html = client.get("/surveillance/").get_data(as_text=True)
     assert 'href="/logs/surveillance/"' in html
+
+
+def test_network_section_shows_router_logs_from_own_folder(app, db, client, log_dir, tmp_path_factory):
+    _chairman(db, client)
+    # без ROUTER_LOG_FOLDER раздела нет
+    app.config["ROUTER_LOG_FOLDER"] = ""
+    assert client.get("/logs/network/").status_code == 404
+    routers = tmp_path_factory.mktemp("coop-routers")
+    (routers / "10.77.0.2-GM-Voschod-Link1.log").write_text(
+        "2026-12-15T09:14:39.381366+03:00 GM-Voschod-Link1 daemon.notice netifd: Network device 'eth0' link is down\n"
+        "2026-12-15T09:14:40.000000+03:00 GM-Voschod-Link1 kern.err kernel: сбой\n"
+        "2026-12-15T09:14:41.000000+03:00 GM-Voschod-Link1 daemon.info dropbear[1]: ok\n", encoding="utf-8")
+    (routers / "10.77.0.2-GM-Voschod-Link1.log.1.gz").write_bytes(__import__("gzip").compress(b"old\n"))
+    app.config["ROUTER_LOG_FOLDER"] = str(routers)
+    try:
+        html = client.get("/logs/network/").get_data(as_text=True)
+        assert "10.77.0.2-GM-Voschod-Link1.log" in html and "sync_bank_accounts.log" not in html
+        assert "10.77.0.2-GM-Voschod-Link1.log.1.gz" in html
+        page = client.get("/logs/network/10.77.0.2-GM-Voschod-Link1.log").get_data(as_text=True)
+        assert "link is down" in page
+        # файлы раздела не видны в других разделах и наоборот
+        assert client.get("/logs/server/10.77.0.2-GM-Voschod-Link1.log").status_code == 404
+        assert client.get("/logs/network/sync_bank_accounts.log").status_code == 404
+        assert client.get("/logs/network/..%2Fsecret.txt").status_code == 404
+        assert 'href="/logs/network/"' in client.get("/garages/map/net-backups").get_data(as_text=True)
+    finally:
+        app.config["ROUTER_LOG_FOLDER"] = ""
+
+
+@pytest.mark.parametrize("line, level", [
+    ("2026-12-15T09:14:39.381366+03:00 H daemon.notice netifd: Network device 'eth0' link is down", "warning"),
+    ("2026-12-15T09:14:39.381366+03:00 H kern.err kernel: x", "error"),
+    ("2026-12-15T09:14:39.381366+03:00 H daemon.warn hostapd: y", "warning"),
+    ("2026-12-15T09:14:39.381366+03:00 H daemon.info dropbear[1]: error in name only", None),
+])
+def test_router_syslog_line_level(line, level):
+    assert system_logs.line_level(line) == level

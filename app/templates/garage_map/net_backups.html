@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Копии настроек сети") }}{% endblock %}
 {% block content %}
-<h1 class="h4 mb-1">{{ _("Копии настроек сети") }}</h1>
+<div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+  <h1 class="h4 mb-0 me-auto">{{ _("Копии настроек сети") }}</h1>
+  {% if config.ROUTER_LOG_FOLDER %}{% set logs_section = "network" %}{% include "system_logs/_link.html" %}{% endif %}
+</div>
 <p class="small text-muted mb-3">{{ _("Роутеры, мосты и точки доступа на OpenWrt со схемы территории. Подключённые копируются раз в сутки ночью; новая версия сохраняется, только если настройки изменились.") }}
   <a href="{{ url_for('garage_map.view') }}">{{ _("Схема территории") }}</a></p>
 {% if not items %}

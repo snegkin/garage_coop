@@ -27,6 +27,10 @@
   <form class="gm-device-form gm-reload-card d-inline" data-url="{{ url_for('garage_map.net_backup_run', object_id=obj.id) }}">
     <button class="btn btn-sm btn-outline-secondary mt-1" type="submit"><i class="bi bi-arrow-repeat"></i> {{ _("Снять копию сейчас") }}</button>
   </form>
+  <form class="gm-device-form gm-reload-card d-inline" data-url="{{ url_for('garage_map.net_backup_disable', object_id=obj.id) }}"
+        data-confirm="{{ _('Перестать снимать копии этого устройства? Сохранённые копии останутся.') }}">
+    <button class="btn btn-sm btn-outline-secondary mt-1" type="submit"><i class="bi bi-power" aria-hidden="true"></i> {{ _("Отключить копии") }}</button>
+  </form>
   {% elif nb.route_error %}
   <div class="text-muted mb-1">{{ nb.route_error }}</div>
   {% endif %}
@@ -51,12 +55,6 @@
     </form>
   </details>
   {% endif %}
-  {% if obj.net_backup %}
-  <form class="gm-device-form gm-reload-card" data-url="{{ url_for('garage_map.net_backup_disable', object_id=obj.id) }}"
-        data-confirm="{{ _('Перестать снимать копии этого устройства? Сохранённые копии останутся.') }}">
-    <button class="btn btn-sm btn-link text-muted p-0" type="submit">{{ _("Отключить копии") }}</button>
-  </form>
-  {% endif %}
 </div>
 {% endif %}
 {% if obj.files %}
@@ -67,8 +65,9 @@
       <i class="bi {{ 'bi-hdd-network' if f.auto else 'bi-file-earmark-arrow-down' }}" title="{{ _('снята сайтом') if f.auto else _('загружена') }}"></i>
       <a href="{{ url_for('garage_map.object_file_download', file_id=f.id) }}" class="text-truncate">{{ f.original_name }}</a>
       <span class="text-muted text-nowrap">{{ f.uploaded_at.strftime("%d.%m.%Y") }}</span>
-      <button type="button" class="btn btn-sm btn-link text-danger p-0 ms-auto gm-file-remove" title="{{ _('Удалить файл') }}"
-              data-url="{{ url_for('garage_map.object_remove_file', file_id=f.id) }}">&times;</button>
+      <button type="button" class="btn btn-sm btn-link text-danger text-decoration-none p-0 ms-auto gm-file-remove"
+              title="{{ _('Удалить файл') }}" aria-label="{{ _('Удалить файл') }}"
+              data-url="{{ url_for('garage_map.object_remove_file', file_id=f.id) }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
     </div>
     {% if f.changes %}<div class="text-muted text-break ms-3">{{ f.changes }}</div>{% endif %}
   </li>

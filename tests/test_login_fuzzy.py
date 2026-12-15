@@ -113,7 +113,7 @@ def test_create_account_generates_login_and_password_when_empty(db, client):
     html = resp.get_data(as_text=True)
     assert "sistarasov" in html
     import re
-    password = re.search(r"пароль: ([A-Za-z0-9]{10})", html).group(1)
+    password = re.search(r"пароль: (\d{4})\b", html).group(1)
     assert check_password_hash(user.password_hash, password)
 
 

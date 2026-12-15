@@ -1875,6 +1875,10 @@ class User(Base):
     # где пароль генерируется автоматически и человек его не выбирал.
     # Снимается в auth.force_change_password при успешной смене.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Неверные пароли подряд, пока пароль временный (must_change_password):
+    # он из 4 цифр, поэтому после TEMP_PASSWORD_MAX_FAILURES (auth.py) вход
+    # закрыт, пока правление не сбросит пароль. Удачный вход обнуляет.
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Когда человеку при входе впервые показаны условия обработки
     # персональных данных (неактивная галочка на форме входа, см.
     # auth._complete_login и страницу main.pd_processing). Не согласие:

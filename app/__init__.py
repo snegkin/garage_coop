@@ -77,6 +77,7 @@ def create_app(config_class=Config):
     vendor.init_app(app)
     chat_emoji.init_app(app)
     theme.init_app(app)
+    app.jinja_env.globals["temp_password_locked"] = auth.temp_password_locked
     app.jinja_env.globals["audit_entity_url"] = audit.entity_url
     app.jinja_env.globals["audit_link_for"] = audit.link_for
     from . import coop_contacts

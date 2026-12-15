@@ -236,6 +236,36 @@ def _login_form_choices() -> dict:
     }
 
 
+# Временный пароль первого входа — 4 цифры (login_generation.generate_password),
+# поэтому подбор ограничен: после стольких неверных попыток подряд вход в
+# учётную запись закрыт, пока правление не сбросит пароль (persons.reset_password).
+# Своего пароля (must_change_password снят) это не касается.
+TEMP_PASSWORD_MAX_FAILURES = 5
+
+
+def temp_password_locked(user: User) -> bool:
+    return bool(user.must_change_password) and (user.failed_login_count or 0) >= TEMP_PASSWORD_MAX_FAILURES
+
+
+def _count_failed_password(user: User) -> None:
+    """Неверный пароль: пока он временный — считаем попытки; на пятой
+    вход закрывается (в журнал — одной записью)."""
+    if not user.must_change_password:
+        return
+    user.failed_login_count = (user.failed_login_count or 0) + 1
+    if user.failed_login_count == TEMP_PASSWORD_MAX_FAILURES:
+        audit.record(
+            "account.temp_password_locked", entity_type="user", entity_id=user.id,
+            summary=f"Вход в «{user.username}» закрыт: {TEMP_PASSWORD_MAX_FAILURES} неверных попыток "
+                    f"с временным паролем, нужен сброс пароля правлением", actor=user,
+        )
+
+
+def _flash_temp_password_locked() -> None:
+    flash(_("Вход закрыт после {n} неверных попыток — попросите председателя или старшего сбросить пароль.",
+            n=TEMP_PASSWORD_MAX_FAILURES), "danger")
+
+
 def _complete_login(user: User, summary: str, remember: bool = False, enable_push: bool = False,
                     next_url: str | None = None):
     """Общий хвост успешного входа — заводит сессию, пишет аудит,
@@ -268,6 +298,7 @@ def _complete_login(user: User, summary: str, remember: bool = False, enable_pus
     next_url — куда вернуть после входа, если не из ?next= текущего
     запроса: вход через Яндекс/VK (app/external_login.py) завершается на
     адресе возврата провайдера, и next к этому моменту лежит в сессии."""
+    user.failed_login_count = 0  # временный пароль подошёл — счётчик неверных попыток с нуля
     session.clear()
     session["user_id"] = user.id
     session.permanent = remember
@@ -303,7 +334,16 @@ def login():
         choices = _login_form_choices()
         user = find_user_by_login(username)
 
-        if user is None or not check_password_hash(user.password_hash, password):
+        if user is not None and temp_password_locked(user):
+            audit.record(
+                "auth.login_failed", entity_type="user", entity_id=user.id,
+                summary=f"Попытка входа в «{user.username}», вход закрыт до сброса пароля", actor=user,
+            )
+            database.db_session.commit()
+            _flash_temp_password_locked()
+        elif user is None or not check_password_hash(user.password_hash, password):
+            if user is not None:
+                _count_failed_password(user)
             summary = f"Неудачная попытка входа: логин «{username}»"
             if user is None:
                 # Похоже, человек перепутал вкладки и ввёл номер телефона в
@@ -405,7 +445,17 @@ def login_by_phone():
         database.db_session.commit()
         return render_template("auth/verify_phone_code.html", phone=phone, **choices)
 
+    if temp_password_locked(user):
+        audit.record(
+            "auth.login_failed", entity_type="user", entity_id=user.id,
+            summary=f"Попытка входа по телефону в «{user.username}», вход закрыт до сброса пароля", actor=user,
+        )
+        database.db_session.commit()
+        _flash_temp_password_locked()
+        return redirect(url_for("auth.login"))
+
     if not check_password_hash(user.password_hash, password):
+        _count_failed_password(user)
         audit.record(
             "auth.login_failed", entity_type="user", entity_id=user.id,
             summary=f"Неудачная попытка входа по телефону: «{phone}»", actor=user,
@@ -645,6 +695,7 @@ def reset_password():
             return redirect(url_for("auth.login"))
 
         user.password_hash = generate_password_hash(new_password)
+        user.failed_login_count = 0
         audit.record(
             "account.password_reset", entity_type="user", entity_id=user.id,
             summary=f"Пароль восстановлен через {'email' if _looks_like_email(target_raw) else 'СМС'}: «{user.username}»",

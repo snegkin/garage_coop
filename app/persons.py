@@ -970,6 +970,7 @@ def reset_password(person_id):
     if not password:
         password = generate_password()
     user.password_hash = generate_password_hash(password)
+    user.failed_login_count = 0  # сброс пароля снимает и закрытие входа (auth.TEMP_PASSWORD_MAX_FAILURES)
     if password_generated:
         user.must_change_password = True
     rotate_transfer_key(user)  # сброс пароля — и новый ключ обмена с телефоном

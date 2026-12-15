@@ -92,7 +92,7 @@
     dest: /etc/polkit-1/rules.d/50-ezp-agent-pcsc.rules
     mode: "0644"
     content: |
-      // {{ ansible_managed }} — агент ЭЗП: доступ к Рутокену через pcscd
+      // Ставит плейбук (tasks/local_ezp_agent.yml) — агент ЭЗП: доступ к Рутокену через pcscd
       polkit.addRule(function(action, subject) {
           if ((action.id == "org.debian.pcsc-lite.access_pcsc" ||
                action.id == "org.debian.pcsc-lite.access_card") &&

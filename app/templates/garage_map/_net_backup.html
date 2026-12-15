@@ -31,7 +31,7 @@
   <div class="text-muted mb-1">{{ nb.route_error }}</div>
   {% endif %}
   {% if not nb.route_error %}
-  <details class="mt-1" {{ 'open' if not obj.net_backup }}>
+  <details class="mt-1" {{ 'open' if not obj.net_backup or obj.backup_error or not obj.backup_ok_at }}>
     <summary>{{ _("Подключить заново") if obj.net_backup else _("Снимать копии автоматически") }}</summary>
     <form class="gm-device-form gm-reload-card mt-1" data-url="{{ url_for('garage_map.net_backup_connect', object_id=obj.id) }}">
       <input type="password" class="form-control form-control-sm" name="password" data-required autocomplete="off" placeholder="{{ _('Пароль root на устройстве') }}" aria-label="{{ _('Пароль root на устройстве') }}">

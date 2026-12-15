@@ -130,6 +130,15 @@ def known_hosts_path() -> str:
     return os.path.join(key_dir(), "known_hosts")
 
 
+def _write_key(path: str, private: bytes, public: bytes) -> None:
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(private)
+    with open(path + ".pub", "wb") as fh:
+        fh.write(public + f" {KEY_COMMENT}\n".encode())
+    os.replace(path + ".tmp", path)
+
+
 def ensure_key() -> str:
     """Путь к закрытому ключу сайта; создаёт ed25519 при первом вызове."""
     path = key_path()
@@ -139,33 +148,57 @@ def ensure_key() -> str:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     key = Ed25519PrivateKey.generate()
-    private = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
-                                serialization.NoEncryption())
-    public = key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
-    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(private)
-    with open(path + ".pub", "wb") as fh:
-        fh.write(public + f" {KEY_COMMENT}\n".encode())
-    os.replace(path + ".tmp", path)
+    _write_key(path,
+               key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                 serialization.NoEncryption()),
+               key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH))
     return path
 
 
+def ensure_rsa_key() -> str:
+    """Запасной RSA-ключ: dropbear в прошивках для малой флеш-памяти собран
+    без ed25519 (хотспот MiWiFi Nano, OpenWrt 24.10 — 15.12.2026: пароль
+    подошёл, ключ записан, а ed25519 устройство не приняло)."""
+    path = key_path() + "_rsa"
+    if os.path.exists(path):
+        return path
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    _write_key(path,
+               key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                 serialization.NoEncryption()),
+               key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH))
+    return path
+
+
+def public_keys() -> list[str]:
+    """Открытые ключи сайта: ed25519 и RSA — на устройство ставятся оба."""
+    result = []
+    for path in (ensure_key(), ensure_rsa_key()):
+        with open(path + ".pub", encoding="ascii") as fh:
+            result.append(fh.read().strip())
+    return result
+
+
 def public_key() -> str:
-    ensure_key()
-    with open(key_path() + ".pub", encoding="ascii") as fh:
-        return fh.read().strip()
+    return public_keys()[0]
 
 
-def authorized_line(forward: list[str]) -> str:
-    """Строка для /etc/dropbear/authorized_keys: только копия настроек,
+def authorized_lines(forward: list[str]) -> list[str]:
+    """Строки для /etc/dropbear/authorized_keys: только копия настроек,
     проброс — только к устройствам за этим (ip:22)."""
     opts = [f'command="{BACKUP_CMD}"', "no-pty", "no-agent-forwarding", "no-X11-forwarding"]
     if forward:
         opts += [f'permitopen="{ip}:22"' for ip in forward]
     else:
         opts.append("no-port-forwarding")
-    return ",".join(opts) + " " + public_key()
+    return [",".join(opts) + " " + pub for pub in public_keys()]
+
+
+def authorized_line(forward: list[str]) -> str:
+    return authorized_lines(forward)[0]
 
 
 # --- маршрут до устройства ----------------------------------------------------
@@ -239,7 +272,7 @@ def _common_opts(obj: GarageMapObject) -> list[str]:
             "-o", "GlobalKnownHostsFile=/dev/null", "-o", f"HostKeyAlias={_alias(obj)}",
             "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10",
             "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR",
-            "-o", "IdentitiesOnly=yes", "-i", ensure_key()]
+            "-o", "IdentitiesOnly=yes", "-i", ensure_key(), "-i", ensure_rsa_key()]
 
 
 def ssh_command(obj: GarageMapObject, ip: str, jump: GarageMapObject | None, remote: str,
@@ -464,8 +497,8 @@ INSTALL_SCRIPT = r"""set -e
 f=/etc/dropbear/authorized_keys
 touch "$f"
 chmod 600 "$f"
-grep -vF {key} "$f" > "$f.new" || true
-printf '%s\n' {line} >> "$f.new"
+grep -vF {drop} "$f" > "$f.new" || true
+printf '%s\n' {lines} >> "$f.new"
 mv "$f.new" "$f"
 . /etc/openwrt_release
 echo "FIRMWARE=$DISTRIB_ID $DISTRIB_RELEASE"
@@ -479,8 +512,10 @@ def install_key(obj: GarageMapObject, password: str, forward: list[str] | None =
     ip, jump = route(obj)
     allowed = {object_ip(o) for o in forward_candidates(obj)}
     forward = sorted({f for f in (forward or []) if f in allowed}, key=ipaddress.ip_address)
-    pub = public_key().split()
-    script = INSTALL_SCRIPT.format(key=shlex.quote(pub[1]), line=shlex.quote(authorized_line(forward)))
+    keys = [pub.split()[1] for pub in public_keys()]
+    lines = authorized_lines(forward)
+    script = INSTALL_SCRIPT.format(drop=" ".join(f"-e {shlex.quote(k)}" for k in keys),
+                                   lines=" ".join(shlex.quote(line) for line in lines))
     if not password:
         raise NetBackupError(_("Введите пароль root устройства."))
     # Устройство подключают заново (в том числе после перепрошивки) — прежний отпечаток забываем.
@@ -596,13 +631,15 @@ def net_backup_connect(object_id):
                  + (f" (проход к {obj.backup_forward})" if obj.backup_forward else ""),
                  entity_type="garage_map_object", entity_id=obj.id)
     database.db_session.commit()
+    level = "success"
     try:
         backup_object(obj)
         message = _("Устройство подключено, первая копия настроек снята.")
     except NetBackupError as exc:
         message = _("Ключ поставлен, но копию снять не удалось: {error}", error=str(exc))
+        level = "warning"
     database.db_session.commit()
-    return jsonify(ok=True, message=message)
+    return jsonify(ok=True, message=message, level=level)
 
 
 @bp.route("/object/<int:object_id>/net-backup/run", methods=["POST"])

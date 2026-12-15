@@ -38,7 +38,7 @@
         if (btn) btn.disabled = false;
         // неверный пароль — поле остаётся с введённым, подсвечено
         if (!res.ok) { markPassword(form); toast(res.error || T.error, "danger"); return; }
-        if (res.message) toast(res.message, "success");
+        if (res.message) toast(res.message, res.level || "success");
         reload(card);
       })
       .catch(function () { if (btn) btn.disabled = false; toast(T.error, "danger"); });

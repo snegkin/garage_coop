@@ -69,6 +69,13 @@ def test_key_and_authorized_line(app):
         jump = net_backup.authorized_line(["192.168.1.8"])
         assert 'permitopen="192.168.1.8:22"' in jump and "no-port-forwarding" not in jump
         assert jump.endswith(pub)
+        # запасной RSA — для dropbear без ed25519; на устройство идут оба
+        rsa_path = net_backup.ensure_rsa_key()
+        assert stat.S_IMODE(os.stat(rsa_path).st_mode) == 0o600
+        lines = net_backup.authorized_lines([])
+        assert len(lines) == 2 and " ssh-rsa " in lines[1]
+        opts = net_backup._common_opts(GarageMapObject(id=5, kind="wifi"))
+        assert opts.count("-i") == 2 and path in opts and rsa_path in opts
 
 
 def test_route_through_neighbor(db, app, lan):
@@ -151,10 +158,11 @@ def test_connect_run_disable_routes(db, client, app, lan, monkeypatch):
     # чужой адрес в forward не попадёт в ключ
     res = client.post(f"/garages/map/object/{link1.id}/net-backup/connect",
                       data={"password": "rootpw", "forward": ["192.168.1.8", "8.8.8.8"]}).get_json()
-    assert res["ok"] and "первая копия" in res["message"]
+    assert res["ok"] and "первая копия" in res["message"] and res["level"] == "success"
     cmd, script, password = calls[0]
     assert password == "rootpw" and "PubkeyAuthentication=no" in cmd
     assert b'permitopen="192.168.1.8:22"' in script and b"/etc/dropbear/authorized_keys" in script
+    assert b"ssh-ed25519 " in script and b"ssh-rsa " in script
     assert b"rootpw" not in script and b"8.8.8.8" not in script
     db.expire_all()
     link1 = db.get(GarageMapObject, link1.id)

@@ -765,7 +765,7 @@
         .then(function (res) {
           dbtn.disabled = false;
           if (!res.ok) { badPassword(res.error || T.saveError, "danger"); return; }
-          if (res.message) { if (window.siteToast) siteToast(res.message, "success"); else alert(res.message); }
+          if (res.message) { if (window.siteToast) siteToast(res.message, res.level || "success"); else alert(res.message); }
           if (dform.classList.contains("gm-reload-card")) { reloadObjectCard(dform.closest("#gmObjectCard")); return; }
           var box = dform.closest(".gm-device");
           if (box && !/reboot/.test(dform.getAttribute("data-url"))) loadDevice(box);

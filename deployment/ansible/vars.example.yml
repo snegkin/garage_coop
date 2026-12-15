@@ -65,6 +65,9 @@ app_env_extra:
 #
 # local_ezp_agent: true          # .deb КриптоПро — в agents/ezp/cryptopro/ (см. README там)
 # ezp_client_cert: gm-voshod.cer # в agents/ezp/certs/
+# ezp_container: '\\.\Aktiv Rutoken lite 00 00\…'  # если на токене несколько контейнеров
+# ezp_tls_cert: ezp-test-client.cer   # интеграционный тест: тестовый TLS (agents/ezp/certs/README.md)
+# ezp_tls_container_dir: /var/opt/cprocsp/keys/<пользователь>/ezp-test.000
 # ezp_agent_token: "…"
 # ezp_id: "…"
 # ezp_token: "…"

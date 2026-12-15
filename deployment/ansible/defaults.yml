@@ -221,6 +221,11 @@ ezp_root_certs: [Mincifry_Rossii_root_guc2022.cer]   # → хранилище mR
 ezp_ca_certs: [CA_FNS_Russia_2025_01.crt]            # → mCA
 ezp_client_cert: ""          # открытая часть КЭП в ezp_cert_dir, например gm-voshod.cer
 ezp_container: ""            # контейнер на токене; пусто — единственный найденный
+# Отдельный сертификат для TLS до Почты. На интеграционном контуре Почта
+# требует тестовый (тестовый УЦ КриптоПро, agents/ezp/certs/README.md), а
+# подпись писем остаётся на КЭП. Пусто — TLS тоже по КЭП (продуктив).
+ezp_tls_cert: ""             # открытая часть в ezp_cert_dir, например ezp-test-client.cer
+ezp_tls_container_dir: ""    # каталог контейнера HDIMAGE с ключом, например /var/opt/cprocsp/keys/sne/ezp-test.000
 ezp_site_url: "{{ ('https://' + coop_domain) if coop_domain else '' }}"
 ezp_agent_token: ""          # сайт → Заказные письма → Настройки API Почты → «Выпустить токен агента»
 ezp_id: ""                   # ID и токен отправителя от Почты

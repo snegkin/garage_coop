@@ -150,9 +150,31 @@
 
 # --- КЭП: client.cer, отпечаток, сертификат со ссылкой на ключ -----------------
 
+# Отпечаток КЭП — для подписи писем (thumbprint в ezp_agent.ini).
+- name: "[ЭЗП] Отпечаток КЭП"
+  ansible.builtin.shell: |
+    python3 - "$SRC" <<'PY'
+    import base64, hashlib, re, sys
+    raw = open(sys.argv[1], "rb").read()
+    text = raw.decode("ascii", "ignore")
+    if re.fullmatch(r"[\sA-Za-z0-9+/=-]*", text) and "MII" in text:
+        raw = base64.b64decode("".join(re.sub(r"-----[^-]+-----", "", text).split()))
+    print(hashlib.sha1(raw).hexdigest())
+    PY
+  environment:
+    SRC: "{{ ezp_cert_dir }}/{{ ezp_client_cert }}"
+  register: kep_thumb
+  changed_when: false
+  when: ezp_client_cert | length > 0 and (ezp_cert_dir + '/' + ezp_client_cert) is file
+
+- name: "[ЭЗП] Сертификат TLS"
+  ansible.builtin.set_fact:
+    ezp_thumb: "{{ kep_thumb.stdout | default('') | trim }}"
+    ezp_tls_src: "{{ ezp_tls_cert or ezp_client_cert }}"
+
 # client.cer для stunnel — PEM. Исходный файл бывает DER, PEM или голым
 # base64 (как certmgr -export без заголовков); отпечаток считаем по DER.
-- name: "[ЭЗП] Открытая часть КЭП → /etc/ezp-agent/client.cer"
+- name: "[ЭЗП] Открытая часть сертификата TLS → /etc/ezp-agent/client.cer"
   ansible.builtin.shell: |
     set -eu
     python3 - "$SRC" /etc/ezp-agent/client.cer.new <<'PY'
@@ -173,14 +195,61 @@
         echo CHANGED >&2
     fi
   environment:
-    SRC: "{{ ezp_cert_dir }}/{{ ezp_client_cert }}"
+    SRC: "{{ ezp_cert_dir }}/{{ ezp_tls_src }}"
   register: client_cert
   changed_when: "'CHANGED' in client_cert.stderr"
-  when: ezp_client_cert | length > 0 and (ezp_cert_dir + '/' + ezp_client_cert) is file
+  when: ezp_tls_src | length > 0 and (ezp_cert_dir + '/' + ezp_tls_src) is file
 
-- name: "[ЭЗП] Отпечаток КЭП"
+- name: "[ЭЗП] Отпечаток сертификата TLS"
   ansible.builtin.set_fact:
-    ezp_thumb: "{{ client_cert.stdout | default('') | trim }}"
+    ezp_tls_thumb: "{{ client_cert.stdout | default('') | trim }}"
+
+# Отдельный сертификат TLS (тестовый): ключ в контейнере HDIMAGE другого
+# пользователя — копируем контейнер в хранилище ключей ezp-agent и ставим
+# сертификат со ссылкой на него.
+- name: "[ЭЗП] Каталог ключей ezp-agent"
+  ansible.builtin.file:
+    path: /var/opt/cprocsp/keys/ezp-agent
+    state: directory
+    owner: ezp-agent
+    group: ezp-agent
+    mode: "0700"
+  when: ezp_tls_cert | length > 0 and ezp_tls_container_dir | length > 0
+
+- name: "[ЭЗП] Контейнер ключа TLS → ezp-agent"
+  ansible.builtin.copy:
+    src: "{{ ezp_tls_container_dir }}/"
+    dest: "/var/opt/cprocsp/keys/ezp-agent/{{ ezp_tls_container_dir | basename }}/"
+    remote_src: true
+    owner: ezp-agent
+    group: ezp-agent
+    mode: "0600"
+    directory_mode: "0700"
+  when: ezp_tls_cert | length > 0 and ezp_tls_container_dir | length > 0
+
+- name: "[ЭЗП] Сертификат TLS в хранилище ezp-agent"
+  ansible.builtin.shell: |
+    set -eu
+    C=/opt/cprocsp/bin/amd64/certmgr
+    if runuser -u ezp-agent -- $C -list -store uMy </dev/null 2>/dev/null | tr 'A-F' 'a-f' \
+        | grep -A12 -i "$THUMB" | grep -qi "privatekey link *: *yes"; then
+        echo "есть"
+    else
+        runuser -u ezp-agent -- $C -inst -store uMy -file "$FILE" -container "$CONT" </dev/null
+        echo "установлен"
+    fi
+  environment:
+    THUMB: "{{ ezp_tls_thumb }}"
+    FILE: /etc/ezp-agent/client.cer
+    CONT: '\\.\HDIMAGE\{{ (ezp_tls_container_dir | basename).rsplit(".", 1)[0] }}'
+  register: tls_inst
+  changed_when: "'установлен' in tls_inst.stdout"
+  failed_when: false
+  when: ezp_tls_cert | length > 0 and ezp_tls_container_dir | length > 0 and ezp_tls_thumb | length > 0
+
+- name: "[ЭЗП] Сертификат TLS со ссылкой на ключ"
+  ansible.builtin.set_fact:
+    ezp_tls_linked: "{{ ezp_tls_cert | length == 0 or (tls_inst.rc | default(1) == 0) }}"
 
 - name: "[ЭЗП] Сертификаты в хранилище ezp-agent"
   ansible.builtin.command: runuser -u ezp-agent -- /opt/cprocsp/bin/amd64/certmgr -list -store uMy
@@ -241,6 +310,7 @@
     checks:
       "ezp_client_cert (файл открытой части КЭП в {{ ezp_cert_dir }})": "{{ ezp_thumb | length > 0 }}"
       "сертификат КЭП в хранилище ezp-agent со ссылкой на ключ (вставьте Рутокен{{ '' if ezp_container else ' или задайте ezp_container' }})": "{{ ezp_cert_linked | bool }}"
+      "ezp_tls_cert / ezp_tls_container_dir (тестовый сертификат TLS с ключом)": "{{ ezp_tls_linked | bool and (ezp_tls_cert | length == 0 or ezp_tls_container_dir | length > 0) }}"
       "ezp_site_url (или coop_domain)": "{{ ezp_site_url | length > 0 }}"
       "ezp_agent_token": "{{ ezp_agent_token | length > 0 }}"
       "ezp_id / ezp_token от Почты": "{{ ezp_id | length > 0 and ezp_token | length > 0 }}"

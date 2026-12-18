@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 from flask import current_app, has_request_context, request
 
 from . import database
-from .auth import ROLE_LEVEL
+from .auth import ROLE_LEVEL, access_role
 from .i18n import translate as _
 from .mail_client import MailError, send_message
 from .models import (
@@ -730,7 +730,7 @@ def _send_to_board(group: str, event: str, subject: str, body_text: str,
     уходят, даже если их туда добавили."""
     sent = 0
     for user in group_recipients(group):
-        if min_level > ROLE_LEVEL[RoleEnum.BOARD] and ROLE_LEVEL[user.role] < min_level:
+        if min_level > ROLE_LEVEL[RoleEnum.BOARD] and ROLE_LEVEL[access_role(user)] < min_level:
             continue
         if exclude_user_id is not None and user.id == exclude_user_id:
             continue

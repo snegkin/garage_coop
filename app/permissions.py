@@ -12,20 +12,20 @@ _is_board() — одно и то же; _is_owner_or_board() была скопи�
 """
 from flask import g
 
-from .auth import ROLE_LEVEL
+from .auth import ROLE_LEVEL, access_role
 from .models import RoleEnum
 
 
 def is_board() -> bool:
     """Правление, бухгалтер или председатель — роль не ниже BOARD (см. auth.ROLE_LEVEL)."""
     # Без входа (g.user is None — общедоступные страницы) — нет.
-    return g.user is not None and ROLE_LEVEL[g.user.role] >= ROLE_LEVEL[RoleEnum.BOARD]
+    return g.user is not None and ROLE_LEVEL[access_role(g.user)] >= ROLE_LEVEL[RoleEnum.BOARD]
 
 
 def is_chairman() -> bool:
-    """Только председатель — самая узкая проверка, для действий вроде правки чужих
+    """Только председатель (и старшие по гаражам, если так настроено, — auth.access_role) — самая узкая проверка, для действий вроде правки чужих
     ошибок (последнее показание счётчика) или назначения нового председателя."""
-    return g.user is not None and g.user.role == RoleEnum.CHAIRMAN
+    return g.user is not None and access_role(g.user) == RoleEnum.CHAIRMAN
 
 
 def can_manage_board_terms() -> bool:
@@ -43,7 +43,7 @@ def is_privileged() -> bool:
     набор ролей, используется там, где обычному члену правления видеть
     что-то ещё не положено (например, строки «пеня» на некоторых экранах).
     """
-    return g.user is not None and g.user.role in (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
+    return g.user is not None and access_role(g.user) in (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
 
 
 def is_admin() -> bool:

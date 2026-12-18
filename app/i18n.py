@@ -5043,6 +5043,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Меню обновлено.": "Menu updated.",
         "Разделы сайта": "Site sections",
         "Старшие по гаражам": "Garage supervisors",
+        "Старшие с правами председателя": "Supervisors have the chairman's rights",
+        "Старшие могут на сайте всё, что может председатель: массовое начисление, удаление начислений и платежей, настройки.": "Supervisors can do everything on the site that the chairman can: mass charges, deleting charges and payments, settings.",
         "Гаражи старшего": "Supervisor's garages",
         "Все старшие": "All supervisors",
         "Нажмите на гараж, чтобы выбрать его или снять. Несколько сразу — протяните рамку мышью; на телефоне — включите «Рамкой». Рамка вокруг уже выбранных гаражей снимает их.": "Tap a garage to select or unselect it. To pick several at once, drag a frame with the mouse; on a phone, turn on “Frame”. A frame around already selected garages unselects them.",

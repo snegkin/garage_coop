@@ -12,7 +12,7 @@ from . import audit
 from . import notifications
 from . import person_revisions
 from .i18n import translate as _
-from .auth import admin_required, login_required, roles_required, is_safe_next_url, login_taken, grant_required
+from .auth import access_role, admin_required, has_supervisor_access, login_required, roles_required, is_safe_next_url, login_taken, grant_required
 from .login_generation import generate_password, generate_unique_login
 from .person_names import same_name_persons
 from .offline_transfer import rotate_transfer_key
@@ -938,8 +938,8 @@ def _account_forbidden(user: User | None, person: Person | None = None) -> str |
     if user is not None and user.is_admin:
         return _("Учётную запись администратора меняет только администратор.")
     privileged = (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
-    if (user is not None and user.role in privileged) or (
-            person is not None and (person.is_chairman or person.is_accountant)):
+    if (user is not None and access_role(user) in privileged) or (
+            person is not None and (person.is_chairman or person.is_accountant or has_supervisor_access(person.id))):
         return _("Учётные записи председателя и бухгалтера меняет только администратор.")
     if user is not None and user.id == g.user.id:
         return _("Свою учётную запись меняет администратор.")

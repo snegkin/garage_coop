@@ -338,8 +338,8 @@ def detail(garage_id):
     # электросчёт
     account = garage.account
     acc_balance = balance(account.garage) if account else None
-    charges = sorted(account.garage.charges, key=lambda c: c.year, reverse=True) if account else []
-    payments = sorted(account.garage.payments, key=lambda p: p.date, reverse=True) if account else []
+    charges = sorted(account.garage.charges, key=lambda c: c.display_order, reverse=True) if account else []
+    payments = sorted(account.garage.payments, key=lambda p: (p.date, p.id), reverse=True) if account else []
     fee_types_list = database.db_session.query(FeeType).order_by(FeeType.name).all()
 
     # Лицевые счета гаража — сводка балансов для вкладки «Информация»: и

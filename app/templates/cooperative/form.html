@@ -136,6 +136,16 @@
       <div class="form-text">{{ _("Выключено — вес голоса равен сумме долей владения гаражами (1 гараж — 1 голос, совладельцы делят голос по долям). Включено — у каждого собственника не больше одного голоса, сколько бы гаражей у него ни было; совладельцы одного гаража делят его голос по долям (иначе, вписав в гараж много совладельцев, можно было бы набрать голоса). Режим фиксируется в голосовании при его открытии: уже открытые и закрытые голосования не пересчитываются.") }}</div>
     </div>
 
+    <div class="col-12"><hr></div>
+    <div class="col-12"><h5>{{ _("Старшие по гаражам") }}</h5></div>
+    <div class="col-12">
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="supervisors_full_access" id="supervisorsFullAccess" {{ "checked" if coop.supervisors_full_access }}>
+        <label class="form-check-label" for="supervisorsFullAccess">{{ _("Старшие с правами председателя") }}</label>
+      </div>
+      <div class="form-text">{{ _("Старшие могут на сайте всё, что может председатель: массовое начисление, удаление начислений и платежей, настройки.") }}</div>
+    </div>
+
     <div class="col-12">
       <label class="form-label">{{ _("Комментарий") }}</label>
       <textarea class="form-control" name="comment">{{ coop.comment or '' }}</textarea>

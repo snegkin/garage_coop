@@ -2,7 +2,11 @@
 Старшие по гаражам (app/supervisors.py): председатель назначает, у старшего
 списки гаражей и людей по умолчанию — только его, выбор охвата запоминается.
 """
-from app.models import GarageSupervisor, RoleEnum, User
+import datetime as dt
+
+from app.models import (
+    Charge, Cooperative, FeeType, GarageSupervisor, MemberAccount, Payment, RoleEnum, User,
+)
 from app.models import GarageMapShape
 from app.supervisors import format_spec
 
@@ -76,3 +80,72 @@ def test_delete_supervisor(client, db):
     assert "Старший Ряда" in client.get("/garages/supervisors/").get_data(as_text=True)
     client.post(f"/garages/supervisors/{senior.id}/delete")
     assert db.query(GarageSupervisor).count() == 0
+
+
+def _account_with_charges(db, garage, person):
+    fee = FeeType(code="member", name="Членский взнос")
+    db.add(fee)
+    db.flush()
+    account = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee.id, account_number="20230")
+    db.add(account)
+    db.flush()
+    # заведённое на сайте внесено раньше импорта тетради — всё равно выше
+    site = Charge(account_id=account.id, year=2026, amount=700, comment="С сайта", created_on=dt.date(2026, 12, 18))
+    db.add(site)
+    db.flush()
+    db.add(Charge(account_id=account.id, year=2026, amount=1000, comment="По тетради"))
+    db.add(Payment(account_id=account.id, date=dt.date(2026, 12, 18), amount=1, comment="Первый платёж"))
+    db.flush()
+    db.add(Payment(account_id=account.id, date=dt.date(2026, 12, 18), amount=2, comment="Второй платёж"))
+    db.commit()
+    return account, site
+
+
+def test_supervisor_full_access_setting(client, db):
+    senior, garages = _setup(db)
+    other = make_person(db, "Обычный Правленец")
+    other_user = make_user(db, "board", "pass12345", role=RoleEnum.BOARD, person=other)
+    coop = Cooperative(full_name="ГСК", inn="1", kpp="1", ogrn="1")
+    db.add(coop)
+    db.add(GarageSupervisor(person_id=senior.id, garage_id=garages[0].id))
+    account, charge = _account_with_charges(db, garages[0], senior)
+    url = f"/finance/member-accounts/{account.id}"
+    delete = f"{url}/charges/{charge.id}/delete"
+
+    # выключено — как раньше
+    login(client, "senior", "pass12345")
+    body = client.get(url).get_data(as_text=True)
+    assert delete not in body
+    assert body.index("С сайта") < body.index("По тетради")
+    assert body.index("Второй платёж") < body.index("Первый платёж")
+    client.post(delete)
+    assert db.query(Charge).filter_by(id=charge.id).count() == 1
+    assert client.get("/finance/mass-charge").status_code == 302
+    client.get("/auth/logout")
+
+    login(client, "chair", "pass12345")
+    form = {"full_name": "ГСК", "inn": "1", "kpp": "1", "ogrn": "1", "supervisors_full_access": "on"}
+    client.post("/cooperative/edit", data=form)
+    db.refresh(coop)
+    assert coop.supervisors_full_access
+    client.get("/auth/logout")
+
+    # правление без гаражей прав не получает и пароль старшего не сбрасывает
+    login(client, "board", "pass12345")
+    assert client.get("/finance/mass-charge").status_code == 302
+    senior_user = db.query(User).filter_by(username="senior").one()
+    old_hash = senior_user.password_hash
+    client.post(f"/persons/{senior.id}/account/reset-password")
+    db.refresh(senior_user)
+    assert senior_user.password_hash == old_hash
+    client.get("/auth/logout")
+
+    login(client, "senior", "pass12345")
+    assert client.get("/finance/mass-charge").status_code == 200
+    assert delete in client.get(url).get_data(as_text=True)
+    client.post(delete)
+    assert db.query(Charge).filter_by(id=charge.id).count() == 0
+    # сама роль не меняется, технические разделы админа закрыты
+    db.refresh(senior_user)
+    assert senior_user.role == RoleEnum.BOARD and other_user.role == RoleEnum.BOARD
+    assert client.get("/admin/features/").status_code == 302

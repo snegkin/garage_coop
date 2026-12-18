@@ -28,7 +28,7 @@ from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageMath, ImageOp
 
 from . import audit
 from . import database
-from .auth import roles_required
+from .auth import access_role, roles_required
 from .i18n import translate as _
 from .models import Cooperative, Person, RoleEnum
 
@@ -178,7 +178,7 @@ def _coop() -> Cooperative | None:
 
 def _is_chairman() -> bool:
     user = getattr(g, "user", None)
-    return user is not None and user.role == RoleEnum.CHAIRMAN
+    return user is not None and access_role(user) == RoleEnum.CHAIRMAN
 
 
 def _own_person() -> Person | None:

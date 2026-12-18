@@ -54,7 +54,7 @@ from flask_wtf.csrf import generate_csrf
 
 from . import audit, database
 from .accounting import reallocate_garage_charges, reallocate_member_charges
-from .auth import roles_required
+from .auth import access_role, roles_required
 from .i18n import translate as _, parse_decimal
 from .images import shrink_image
 from .person_names import same_name_persons
@@ -325,7 +325,7 @@ def _apply_payment(entry: FieldEntry, p: dict, confirm: bool = False) -> tuple[s
         raise EntryProblem("Сумма оплаты должна быть больше нуля.")
     day = _date(p.get("date"), "дата оплаты")
     target = p.get("target")
-    allowed = entry.user is not None and entry.user.role in (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
+    allowed = entry.user is not None and access_role(entry.user) in (RoleEnum.CHAIRMAN, RoleEnum.ACCOUNTANT)
     if not (allowed or confirm):
         raise EntryProblem(
             f"Принято {amount} ₽ (квитанция №{entry.receipt_number}). Проводит председатель или бухгалтер.",

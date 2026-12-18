@@ -113,6 +113,10 @@ class Cooperative(Base):
     # настройки не меняет веса в уже идущих/закрытых голосованиях.
     one_member_one_vote: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
+    # Старшие по гаражам (GarageSupervisor) работают с правами председателя:
+    # сама роль в учётной записи не меняется, см. auth.access_role.
+    supervisors_full_access: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
     # Отключённые администратором разделы сайта — коды через запятую
     # (app/features.py: FEATURES). Пусто — включено всё.
     disabled_features: Mapped[str | None] = mapped_column(String(500))
@@ -3224,6 +3228,14 @@ class Charge(Base):
             name="ck_charge_target",
         ),
     )
+
+    @property
+    def display_order(self) -> tuple:
+        """Порядок в списках начислений: по году, внутри года — по дню
+        показания или заведения (без даты — старые и перенесённые из тетрадей,
+        они раньше заведённых на сайте), затем по порядку внесения."""
+        day = self.reading.reading_date if self.reading is not None else self.created_on
+        return (self.year, day or dt.date.min, self.id)
 
 
 class Payment(Base):

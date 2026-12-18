@@ -39,7 +39,7 @@ import requests
 from flask import current_app, g, has_request_context
 
 from . import database
-from .auth import ROLE_LEVEL
+from .auth import ROLE_LEVEL, access_role
 from .models import (
     Cooperative, FieldEntry, Garage, MemberAccount, MeterPhoto, Person, RoleEnum, User,
 )
@@ -117,7 +117,7 @@ def _user_for(max_user_id) -> tuple[Person | None, User | None]:
 
 
 def _is_board(user: User | None) -> bool:
-    return bool(user and getattr(user, "is_active", True) and ROLE_LEVEL[user.role] >= ROLE_LEVEL[RoleEnum.BOARD])
+    return bool(user and getattr(user, "is_active", True) and ROLE_LEVEL[access_role(user)] >= ROLE_LEVEL[RoleEnum.BOARD])
 
 
 @contextmanager

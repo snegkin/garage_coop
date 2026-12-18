@@ -18,6 +18,7 @@ import datetime as dt
 from flask import url_for
 
 from . import database
+from .auth import access_role
 from .i18n import translate as _
 from .models import (
     PersonDataRevision, PersonDataRevisionStatus, Vote, VoteQuestion, VoteBallot, VoteStatus, RoleEnum,
@@ -42,7 +43,7 @@ def counts(user) -> dict[str, int]:
     from .features import enabled
 
     # председателю — ожидающие одобрения изменения ПД
-    if user.role == RoleEnum.CHAIRMAN:
+    if access_role(user) == RoleEnum.CHAIRMAN:
         result["pd"] = session.query(PersonDataRevision).filter(
             PersonDataRevision.status == PersonDataRevisionStatus.PENDING
         ).count()

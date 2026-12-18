@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from functools import wraps
 
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, g
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, g, has_request_context
 from werkzeug.security import check_password_hash, generate_password_hash
 from sqlalchemy import func
 
@@ -19,7 +19,7 @@ from .mail_client import MailError
 from .rate_limit import limiter
 from .i18n import translate as _
 from .models import (
-    User, RoleEnum, Person, Phone, MailboxSettings, Cooperative, VerificationCode, VerificationCodePurpose,
+    User, RoleEnum, Person, Phone, GarageSupervisor, MailboxSettings, Cooperative, VerificationCode, VerificationCodePurpose,
 )
 from .login_generation import generate_unique_login, login_key
 from .sms import get_sms_client, SmsError, sms_site_identifier
@@ -148,6 +148,32 @@ def is_safe_next_url(next_url: str | None) -> bool:
 ROLE_LEVEL = {RoleEnum.MEMBER: 0, RoleEnum.BOARD: 1, RoleEnum.ACCOUNTANT: 1, RoleEnum.CHAIRMAN: 2}
 
 
+def has_supervisor_access(person_id: int | None) -> bool:
+    """Старший по гаражам, которому настройка кооператива «Старшие с правами
+    председателя» (Cooperative.supervisors_full_access) даёт эти права.
+    Считается раз за запрос (кеш — в environ, как permissions.section_ready)."""
+    if person_id is None:
+        return False
+    cache = request.environ.setdefault("coop.supervisor_access", {}) if has_request_context() else {}
+    if person_id not in cache:
+        s = database.db_session
+        with s.no_autoflush:
+            cache[person_id] = (
+                s.query(Cooperative.id).filter(Cooperative.supervisors_full_access.is_(True)).first() is not None
+                and s.query(GarageSupervisor.id).filter(GarageSupervisor.person_id == person_id).first() is not None
+            )
+    return cache[person_id]
+
+
+def access_role(user: User) -> RoleEnum:
+    """Роль для проверки прав. Обычно User.role; у старшего по гаражам при
+    включённой настройке — председатель. Должность (подписи, бланки, шапка,
+    журнал) остаётся прежней — там по-прежнему User.role."""
+    if user.role != RoleEnum.CHAIRMAN and has_supervisor_access(user.person_id):
+        return RoleEnum.CHAIRMAN
+    return user.role
+
+
 def load_logged_in_user():
     """Вызывается перед каждым запросом (см. app/__init__.py) — кладёт текущего пользователя в g.user."""
     user_id = session.get("user_id")
@@ -177,7 +203,7 @@ def roles_required(*roles: RoleEnum):
         @wraps(view)
         @login_required
         def wrapped(*args, **kwargs):
-            if ROLE_LEVEL[g.user.role] < min_level:
+            if ROLE_LEVEL[access_role(g.user)] < min_level:
                 flash(_("Недостаточно прав для этого действия."), "danger")
                 return redirect(url_for("main.dashboard"))
             return view(*args, **kwargs)
@@ -203,7 +229,7 @@ def board_terms_required(view):
     @wraps(view)
     @login_required
     def wrapped(*args, **kwargs):
-        if not (g.user.role == RoleEnum.CHAIRMAN or g.user.is_admin):
+        if not (access_role(g.user) == RoleEnum.CHAIRMAN or g.user.is_admin):
             flash(_("Недостаточно прав для этого действия."), "danger")
             return redirect(url_for("main.dashboard"))
         return view(*args, **kwargs)

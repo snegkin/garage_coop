@@ -64,7 +64,7 @@
 <div class="row g-4">
   <div class="col-md-6">
     <h5>{{ _("Начисления") }}</h5>
-    {% set charges = account.charges|sort(attribute="year", reverse=True) %}
+    {% set charges = account.charges|sort(attribute="display_order", reverse=True) %}
     <table class="table table-sm bg-body sortable">
       <thead>
         <tr>
@@ -125,7 +125,7 @@
         </tr>
       </thead>
       <tbody>
-        {% for p in account.payments|sort(attribute="date", reverse=True) %}
+        {% for p in account.payments|sort(attribute="date,id", reverse=True) %}
         <tr>
           <td data-sort-value="{{ p.date }}">{{ fmt_date(p.date) }}</td>
           <td data-sort-value="{{ p.amount }}">{{ fmt2(p.amount) }} ₽</td>

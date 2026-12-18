@@ -187,3 +187,43 @@ def test_person_card_hides_accounts_of_other_rows(client, db):
     login(client, "chair", "pass12345")  # председателю — всё
     html = client.get(url).get_data(as_text=True)
     assert 'id="personAccountsOwnOnly"' not in html and not hidden_rows(html)
+
+
+def test_coverage_orphans_and_overlaps(client, db):
+    senior, (g1, g2, g3) = _setup(db)
+    other = make_person(db, "Второй Старший")
+    chair = db.query(User).filter_by(username="chair").one().person
+    chair.is_chairman = True
+    db.commit()
+    login(client, "chair", "pass12345")
+    page = "/garages/supervisors/"
+
+    # никто не назначен — не предупреждаем, отвечает председатель
+    html = client.get(page).get_data(as_text=True)
+    assert "Без старшего" not in html and "За все гаражи отвечает председатель — Председатель." in html
+    client.post("/garages/supervisors/orphans-to-chairman")
+    assert db.query(GarageSupervisor).count() == 0
+
+    db.add_all([GarageSupervisor(person_id=senior.id, garage_id=g1.id),
+                GarageSupervisor(person_id=other.id, garage_id=g1.id)])
+    db.commit()
+    for url in (page, f"/garages/supervisors/edit?person_id={senior.id}"):
+        html = client.get(url).get_data(as_text=True)
+        assert "Без старшего (2): 2, 3" in html
+        assert "У нескольких старших: 1 — " in html
+
+    client.post("/garages/supervisors/orphans-to-chairman")
+    assert {s.garage_id for s in db.query(GarageSupervisor).filter_by(person_id=chair.id)} == {g2.id, g3.id}
+    db.query(GarageSupervisor).filter_by(person_id=other.id).delete()
+    db.commit()
+    html = client.get(page).get_data(as_text=True)
+    assert "Все гаражи распределены, пересечений нет." in html and "alert-warning py-2" not in html
+
+
+def test_orphans_to_chairman_forbidden_for_senior(client, db):
+    senior, garages = _setup(db)
+    db.add(GarageSupervisor(person_id=senior.id, garage_id=garages[0].id))
+    db.commit()
+    login(client, "senior", "pass12345")
+    client.post("/garages/supervisors/orphans-to-chairman")
+    assert db.query(GarageSupervisor).count() == 1

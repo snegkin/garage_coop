@@ -124,6 +124,36 @@ def manage_required(view):
     return wrapped
 
 
+def _chairman() -> Person | None:
+    return database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first()
+
+
+def coverage() -> dict | None:
+    """Все ли гаражи распределены между старшими: без старшего и
+    закреплённые сразу за несколькими. None — старших нет вовсе: тогда за
+    все гаражи отвечает председатель, проверять нечего."""
+    s = database.db_session
+    by_garage: dict[int, list[int]] = {}
+    for garage_id, person_id in s.query(GarageSupervisor.garage_id, GarageSupervisor.person_id):
+        by_garage.setdefault(garage_id, []).append(person_id)
+    if not by_garage:
+        return None
+    garages = s.query(Garage).all()
+    orphans = [x for x in garages if x.id not in by_garage]
+    shared: dict[tuple[int, ...], list[Garage]] = {}
+    for x in garages:
+        people = by_garage.get(x.id, [])
+        if len(people) > 1:
+            shared.setdefault(tuple(sorted(people)), []).append(x)
+    ids = {pid for key in shared for pid in key}
+    names = {p.id: p.short_name for p in s.query(Person).filter(Person.id.in_(ids))} if ids else {}
+    return {
+        "orphans": format_spec(orphans), "orphan_count": len(orphans), "chairman": _chairman(),
+        "overlaps": sorted((format_spec(xs), ", ".join(sorted(names[pid] for pid in key)))
+                           for key, xs in shared.items()),
+    }
+
+
 bp = Blueprint("supervisors", __name__, url_prefix="/garages/supervisors")
 
 
@@ -148,7 +178,28 @@ def page():
         for p in s.query(Person).filter(Person.is_archived.is_(False)).order_by(Person.full_name)
         if p.id not in rows
     ]
-    return render_template("supervisors/page.html", supervisors=supervisors, candidates=candidates)
+    return render_template("supervisors/page.html", supervisors=supervisors, candidates=candidates,
+                           coverage=coverage(), chairman=_chairman())
+
+
+@bp.route("/orphans-to-chairman", methods=["POST"])
+@manage_required
+def orphans_to_chairman():
+    """Гаражи без старшего — за председателем."""
+    s = database.db_session
+    person = _chairman()
+    # Старших нет вовсе — за всё и так отвечает председатель, записи не нужны.
+    orphans = s.query(Garage).filter(Garage.id.notin_(s.query(GarageSupervisor.garage_id))).all() \
+        if s.query(GarageSupervisor.id).first() else []
+    if person is None:
+        flash(_("Председатель в правлении не указан."), "danger")
+    elif orphans:
+        s.add_all(GarageSupervisor(person_id=person.id, garage_id=x.id) for x in orphans)
+        audit.record("supervisor.save", f"Гаражи без старшего — за председателем {person.full_name}: {format_spec(orphans)}",
+                     "person", person.id)
+        s.commit()
+        flash(_("Сохранено: {name} — {count} гаражей.", name=person.short_name, count=len(orphans)), "success")
+    return redirect(url_for("supervisors.page"))
 
 
 @bp.route("/edit", methods=["GET", "POST"])
@@ -173,7 +224,7 @@ def edit():
     placed = {shape.garage_id for shape in shapes if shape.garage_id}
     settings = s.query(GarageMapSettings).first()
     return render_template(
-        "supervisors/edit.html", person=person,
+        "supervisors/edit.html", person=person, coverage=coverage(),
         selected=sorted(supervised_garage_ids(person.id)),
         unplaced=[x for x in garages if x.id not in placed],
         map_data={

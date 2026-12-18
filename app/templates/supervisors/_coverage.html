@@ -1,0 +1,24 @@
+{# Проверка распределения (app/supervisors.py: coverage): гаражи без старшего
+   и закреплённые за несколькими. Старших нет вовсе — coverage пуст, молчим. #}
+{% if coverage %}
+{% if coverage.orphans or coverage.overlaps %}
+<div class="alert alert-warning py-2">
+  {% if coverage.orphans %}
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ _("Без старшего") }} ({{ coverage.orphan_count }}): {{ coverage.orphans }}</div>
+    {% if coverage.chairman %}
+    <form method="post" action="{{ url_for('supervisors.orphans_to_chairman') }}" data-ajax
+          onsubmit="return confirm('{{ _('Закрепить гаражи без старшего за председателем?') }}')">
+      <button class="btn btn-sm btn-outline-primary text-nowrap" title="{{ coverage.chairman.full_name }}">{{ _("Закрепить за председателем") }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% for spec, names in coverage.overlaps %}
+  <div><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ _("У нескольких старших") }}: {{ spec }} — {{ names }}</div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="small text-muted"><i class="bi bi-check-circle text-success" aria-hidden="true"></i> {{ _("Все гаражи распределены, пересечений нет.") }}</p>
+{% endif %}
+{% endif %}

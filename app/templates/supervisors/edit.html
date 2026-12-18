@@ -23,6 +23,7 @@
 </div>
 <p class="text-muted small mb-2">{{ _("Нажмите на гараж, чтобы выбрать его или снять. Несколько сразу — протяните рамку мышью; на телефоне — включите «Рамкой». Рамка вокруг уже выбранных гаражей снимает их.") }}</p>
 
+{% include "supervisors/_coverage.html" %}
 <form method="post" action="{{ url_for('supervisors.edit', person_id=person.id) }}" data-ajax id="supForm">
   <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
     <button class="btn btn-primary btn-sm">{{ _("Сохранить") }}</button>

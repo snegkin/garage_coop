@@ -197,6 +197,13 @@
   </div>
   {% endif %}
 </div>
+{% if own_garage_ids is not none %}
+<div class="form-check mb-1">
+  <input class="form-check-input" type="checkbox" id="personAccountsOwnOnly" checked
+         data-foreign-accounts-toggle="#personAccountsTable tbody tr[data-foreign]">
+  <label class="form-check-label" for="personAccountsOwnOnly">{{ _("Только мои гаражи") }}</label>
+</div>
+{% endif %}
 <div class="form-check mb-2">
   <input class="form-check-input" type="checkbox" id="personAccountsActiveOnly" checked
          data-active-accounts-toggle="#personAccountsTable tbody tr[data-account-row]">
@@ -208,7 +215,7 @@
     {% for garage in electricity_garages %}
     {% set bal = balance(garage) %}
     {% set garage_url = url_for('garages.detail', garage_id=garage.id) %}
-    <tr data-electricity-row="{{ garage.id }}" onclick="window.location='{{ garage_url }}'" style="cursor:pointer"
+    <tr data-electricity-row="{{ garage.id }}"{% if own_garage_ids is not none and garage.id not in own_garage_ids %} data-foreign hidden{% endif %} onclick="window.location='{{ garage_url }}'" style="cursor:pointer"
         title="{{ _('Общий счёт гаража — один на всех собственников') }}">
       <td data-sort-value="{{ garage.number }}">№{{ garage.number }}</td>
       <td>{{ _("Электроэнергия") }} <span class="text-muted small">({{ _("общий счёт гаража") }})</span></td>
@@ -219,7 +226,7 @@
     {% endfor %}
     {% for acc in member_accounts %}
     {% set bal = balance(acc) %}
-    <tr data-account-row="{{ acc.id }}" data-archived="{{ 1 if acc.is_archived else 0 }}" data-zero-noncore="{{ 1 if acc.fee_type.code not in CORE_FEE_TYPE_CODES and bal == 0 else 0 }}">
+    <tr data-account-row="{{ acc.id }}"{% if own_garage_ids is not none and acc.garage_id and acc.garage_id not in own_garage_ids %} data-foreign hidden{% endif %} data-archived="{{ 1 if acc.is_archived else 0 }}" data-zero-noncore="{{ 1 if acc.fee_type.code not in CORE_FEE_TYPE_CODES and bal == 0 else 0 }}">
       <td onclick="window.location='{{ url_for('finance.member_account_detail', account_id=acc.id) }}'" style="cursor:pointer" data-sort-value="{{ acc.garage.number if acc.garage else '' }}">{{ "№" ~ acc.garage.number if acc.garage else "—" }}{% if acc.is_archived %} <span class="badge bg-secondary">{{ _("архив") }}</span>{% endif %}</td>
       <td onclick="window.location='{{ url_for('finance.member_account_detail', account_id=acc.id) }}'" style="cursor:pointer">{{ acc.fee_type.name }}</td>
       <td onclick="window.location='{{ url_for('finance.member_account_detail', account_id=acc.id) }}'" style="cursor:pointer" class="text-end">{{ acc.account_number }}</td>

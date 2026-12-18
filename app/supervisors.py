@@ -21,7 +21,7 @@ from . import audit, database
 from .auth import login_required
 from .i18n import translate as _
 from .models import (
-    Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person,
+    Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person, RoleEnum,
     garage_number_key, garage_sort_key,
 )
 from .permissions import is_admin, is_chairman
@@ -79,6 +79,18 @@ def persons_of_garages(garage_ids: set[int]) -> set[int]:
     owners = {pid for (pid,) in s.query(GarageOwnership.person_id).filter(GarageOwnership.garage_id.in_(garage_ids))}
     contacts = {pid for (pid,) in s.query(GarageContact.person_id).filter(GarageContact.garage_id.in_(garage_ids))}
     return owners | contacts
+
+
+def own_garage_filter(person_id: int, garage_ids: set[int]) -> set[int] | None:
+    """Карточка чужого человека у старшего: гаражи, счета по которым
+    показывать сразу (остальные — снятием галочки «Только мои гаражи»).
+    У человека бывают гаражи в рядах разных старших. None — не сужать:
+    смотрит председатель или не старший, это он сам, либо среди гаражей
+    человека (garage_ids) нет своих или нет чужих."""
+    if g.user.role == RoleEnum.CHAIRMAN or g.user.person_id == person_id:
+        return None
+    own = supervised_garage_ids(g.user.person_id)
+    return own if garage_ids & own and garage_ids - own else None
 
 
 def resolve_scope(kind: str, available: list[str]) -> str:

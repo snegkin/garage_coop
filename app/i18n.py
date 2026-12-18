@@ -5066,6 +5066,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Гаражи на схеме": "Garages on the map",
         "Выбрать гаражи": "Choose garages",
         "Мои гаражи": "My garages",
+        "Только мои гаражи": "My garages only",
         "Старшие": "Supervisors",
         "гаражей": "garages",
         "Снять старшего со всех гаражей?": "Remove the supervisor from all garages?",

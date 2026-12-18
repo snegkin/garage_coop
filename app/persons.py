@@ -92,6 +92,13 @@ def list_persons():
         if scope != "all":
             only = by_scope[scope]
             persons = [p for p in persons if p.id in only]
+        if scope == "mine":
+            # Баланс — только по своим гаражам (и счетам без гаража): у
+            # человека бывают гаражи и в рядах других старших.
+            own_ids = supervised_garage_ids(g.user.person_id)
+            for p in persons:
+                own = [a for a in accounts_by_person.get(p.id, []) if a.garage_id is None or a.garage_id in own_ids]
+                balances[p.id] = sum((balance(a) for a in own), Decimal("0")) if own else None
     stats, person_groups = _person_stats(len(only) if only is not None else active_count, only)
 
     return render_template(
@@ -439,6 +446,10 @@ def detail(person_id):
     # них, чтобы долг/переплату по электричеству было видно, не переходя
     # на карточку гаража.
     electricity_garages = [o.garage for o in ownerships if o.garage.account is not None]
+    # Старшему — счета только по его гаражам, остальные под галочкой.
+    from .supervisors import own_garage_filter
+    own_garage_ids = own_garage_filter(
+        person.id, {ma.garage_id for ma in member_accounts if ma.garage_id} | {x.id for x in electricity_garages})
     contact_links = sorted(
         (c for c in database.db_session.query(GarageContact).filter_by(person_id=person.id).all()
          if c.garage_id not in owned_ids),
@@ -468,7 +479,7 @@ def detail(person_id):
         ),
         has_unpaid_penalty=has_unpaid_penalty, ownerships=ownerships, contact_links=contact_links,
         offset_creditors=offset_creditors, offset_debts=offset_debts,
-        electricity_garages=electricity_garages, garage_suggestions=garage_suggestions,
+        electricity_garages=electricity_garages, own_garage_ids=own_garage_ids, garage_suggestions=garage_suggestions,
         revision_rows=revision_rows, revertable_revision_id=revertable_revision_id, court_sections=court_sections, today=dt.date.today(),
         applications=visible_applications(person_id=person.id),
         documents=visible_documents(person_id=person.id),

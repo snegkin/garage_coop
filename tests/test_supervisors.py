@@ -149,3 +149,41 @@ def test_supervisor_full_access_setting(client, db):
     db.refresh(senior_user)
     assert senior_user.role == RoleEnum.BOARD and other_user.role == RoleEnum.BOARD
     assert client.get("/admin/features/").status_code == 302
+
+
+def test_person_card_hides_accounts_of_other_rows(client, db):
+    """У человека гаражи в рядах разных старших: старшему — счета и баланс
+    по своим гаражам, остальные строки скрыты до снятия галочки."""
+    import re
+    senior, (g1, g2, g3) = _setup(db)
+    person = make_person(db, "Сидоров Сидор")
+    make_ownership(db, g1, person)
+    make_ownership(db, g2, person)
+    db.add(GarageSupervisor(person_id=senior.id, garage_id=g1.id))
+    fee = FeeType(code="member", name="Членский взнос")
+    db.add(fee)
+    db.flush()
+    accounts = [MemberAccount(person_id=person.id, garage_id=x.id, fee_type_id=fee.id, account_number=f"2000{x.id}")
+                for x in (g1, g2)]
+    db.add_all(accounts)
+    db.flush()
+    db.add_all([Charge(account_id=accounts[0].id, year=2026, amount=111),
+                Charge(account_id=accounts[1].id, year=2026, amount=222)])
+    db.commit()
+    url = f"/persons/{person.id}"
+
+    def hidden_rows(html):
+        return set(re.findall(r'<tr data-account-row="(\d+)" data-foreign hidden', html))
+
+    login(client, "senior", "pass12345")
+    html = client.get(url).get_data(as_text=True)
+    assert 'id="personAccountsOwnOnly"' in html
+    assert hidden_rows(html) == {str(accounts[1].id)}
+    html = client.get("/persons/").get_data(as_text=True)
+    assert 'data-sort-value="-111' in html and "333" not in re.findall(r'data-sort-value="(-[\d.]+)"', html)
+    assert 'data-sort-value="-333' in client.get("/persons/?scope=all").get_data(as_text=True)
+    client.get("/auth/logout")
+
+    login(client, "chair", "pass12345")  # председателю — всё
+    html = client.get(url).get_data(as_text=True)
+    assert 'id="personAccountsOwnOnly"' not in html and not hidden_rows(html)

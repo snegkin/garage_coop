@@ -3042,6 +3042,15 @@ function initActiveAccountsToggle(root) {
     checkbox.addEventListener("change", apply);
     apply();
   });
+  // «Только мои гаражи» у старшего на карточке человека — отдельно от
+  // «Актуальных»: свой признак скрытия (hidden, а не d-none), поэтому
+  // галочки складываются, а не перебивают друг друга.
+  root.querySelectorAll("[data-foreign-accounts-toggle]").forEach(function (checkbox) {
+    var rows = root.querySelectorAll(checkbox.getAttribute("data-foreign-accounts-toggle"));
+    function apply() { rows.forEach(function (row) { row.hidden = checkbox.checked; }); }
+    checkbox.addEventListener("change", apply);
+    apply();
+  });
 }
 document.addEventListener("DOMContentLoaded", function () { initActiveAccountsToggle(document); });
 

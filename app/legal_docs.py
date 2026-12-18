@@ -88,8 +88,11 @@ def legal_paragraphs(text: str | None) -> Markup:
 # Общее: список должников, судебный участок
 # ---------------------------------------------------------------------------
 
-def list_debtor_persons() -> list[dict]:
+def list_debtor_persons(garage_ids: set[int] | None = None) -> list[dict]:
     """
+    garage_ids — только долги по этим гаражам (старшему — по своим, см.
+    supervisors.data_scope), None — все.
+
     Все люди с отрицательным балансом хотя бы по одному лицевому счёту —
     взносы/налог (MemberAccount, свой) или электричество (PersonalAccount,
     через владение гаражом, как в pd4._collect_member_debts) — с суммой
@@ -117,6 +120,7 @@ def list_debtor_persons() -> list[dict]:
     из недавних, ещё не просроченных так сильно начислений — такое
     возможно, если частичные оплаты по FIFO закрыли самые старые целиком).
     """
+    own_accounts = [] if garage_ids is None else [MemberAccount.garage_id.in_(garage_ids)]
     debt_by_category: dict[int, dict[str, Decimal]] = {}
     oldest_unpaid_year_by_category: dict[int, dict[str, int]] = {}
 
@@ -129,7 +133,7 @@ def list_debtor_persons() -> list[dict]:
     member_accounts = (
         database.db_session.query(MemberAccount)
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
-        .filter(FeeType.is_penalty.is_(False))
+        .filter(FeeType.is_penalty.is_(False), *own_accounts)
         .all()
     )
     for ma in member_accounts:
@@ -146,7 +150,7 @@ def list_debtor_persons() -> list[dict]:
     penalty_accounts = (
         database.db_session.query(MemberAccount)
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
-        .filter(FeeType.is_penalty.is_(True))
+        .filter(FeeType.is_penalty.is_(True), *own_accounts)
         .all()
     )
     for ma in penalty_accounts:
@@ -158,6 +162,8 @@ def list_debtor_persons() -> list[dict]:
 
     ownerships = database.db_session.query(GarageOwnership).all()
     for o in ownerships:
+        if garage_ids is not None and o.garage_id not in garage_ids:
+            continue
         garage = o.garage
         if garage.account is not None:
             b = balance(garage)
@@ -879,8 +885,11 @@ def build_debt_notice_doc(person: Person, categories: set[str]) -> dict:
 @bp.route("/debtors")
 @roles_required(RoleEnum.BOARD)
 def debtors():
+    from .supervisors import data_scope
+    own = data_scope()
     return render_template(
-        "legal_docs/debtors.html", debtors=list_debtor_persons(), categories=debt_categories(),
+        "legal_docs/debtors.html", scopes=own["scopes"], scope=own["scope"],
+        debtors=list_debtor_persons(own["garage_ids"]), categories=debt_categories(),
     )
 
 

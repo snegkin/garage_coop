@@ -93,10 +93,10 @@ def own_garage_filter(person_id: int, garage_ids: set[int]) -> set[int] | None:
     return own if garage_ids & own and garage_ids - own else None
 
 
-def resolve_scope(kind: str, available: list[str]) -> str:
+def resolve_scope(kind: str, available: list[str], default: str = "mine") -> str:
     """Охват списка kind ("garages"/"persons") из доступных: явный выбор в
-    адресе (?scope=) — запоминается; иначе запомненный; иначе «мои», если
-    они есть, иначе «все»."""
+    адресе (?scope=) — запоминается; иначе запомненный; иначе default
+    (обычно «мои»), если он доступен, иначе «все»."""
     field = f"{kind}_scope"
     asked = request.args.get("scope")
     if asked in available:
@@ -107,7 +107,21 @@ def resolve_scope(kind: str, available: list[str]) -> str:
     saved = getattr(g.user, field)
     if saved in available:
         return saved
-    return "mine" if "mine" in available else "all"
+    return default if default in available else "all"
+
+
+def data_scope() -> dict:
+    """Сводки по гаражам и взносам (статистика, оплата по гаражам, должники,
+    панель): по своим гаражам или по всему кооперативу. Выбор — общий со
+    списком гаражей (User.garages_scope). Председателю без выбора — всё.
+    -> scopes (для _scope_tabs.html; у не старшего — одна вкладка, то есть
+    переключателя нет), scope, garage_ids — чьи данные считать, None — все."""
+    s = database.db_session
+    mine = supervised_garage_ids(g.user.person_id)
+    scopes = ([("mine", SCOPES["mine"], len(mine))] if mine else []) + [("all", SCOPES["all"], s.query(Garage).count())]
+    scope = resolve_scope("garages", [code for code, _l, _c in scopes],
+                          default="all" if g.user.role == RoleEnum.CHAIRMAN else "mine")
+    return {"scopes": scopes, "scope": scope, "garage_ids": mine if scope == "mine" else None}
 
 
 def can_manage() -> bool:

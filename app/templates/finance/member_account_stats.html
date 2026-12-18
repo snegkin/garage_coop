@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Статистика взносов") }}{% endblock %}
 {% block content %}
+{% from "_scope_tabs.html" import scope_tabs %}
 {# Обе таблицы разворачиваются по строке вида взноса: под ней — лицевые
    счета с ненулевым итогом (долг/переплата наверху, долг за год внизу).
    Чекбоксы над таблицей — и легенда цветов, и фильтр развёрнутых строк.
@@ -24,11 +25,12 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="mb-0">{{ _("Статистика взносов") }}</h3>
   {% if account_stats.by_type or collection_years %}
-  <a class="btn btn-outline-secondary" id="statsPrintLink" href="{{ url_for('finance.member_account_stats_print', year=collection_year) }}"
+  <a class="btn btn-outline-secondary" id="statsPrintLink" href="{{ url_for('finance.member_account_stats_print', year=collection_year, scope=scope) }}"
      title="{{ _('Печатная версия с пояснениями: списки счетов — по отмеченным галочкам, собираемость — за выбранный год') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
   {% endif %}
 </div>
 
+{{ scope_tabs(scopes, scope, "finance.member_account_stats", {"collection_year": collection_year}) }}
 {% if not account_stats.by_type and not collection_years %}
 <p class="text-muted">{{ _("Счетов пока нет.") }}</p>
 {% endif %}
@@ -237,7 +239,7 @@ statTables.init(document.getElementById("accountStats"));
   var breakdown = document.getElementById("collectionBreakdown");
   if (!yearSelect || !canvas) return;
 
-  var dataUrl = {{ url_for("finance.collection_progress_data") | tojson }};
+  var dataUrl = {{ url_for("finance.collection_progress_data", scope=scope) | tojson }};
   var duePrefix = {{ _("Пунктиром — крайний срок оплаты взносов по уставу в этом году") | tojson }};
   var noDueText = {{ _("Крайний срок оплаты взносов не задан в реквизитах кооператива.") | tojson }};
   var noChargesText = {{ _("За этот год не было начислений.") | tojson }};
@@ -403,7 +405,7 @@ statTables.init(document.getElementById("accountStats"));
   {% endif %}
 
   yearSelect.addEventListener("change", function () {
-    fetch(dataUrl + "?year=" + encodeURIComponent(yearSelect.value))
+    fetch(dataUrl + "&year=" + encodeURIComponent(yearSelect.value))
       .then(function (r) { return r.json(); })
       .then(renderProgress)
       .catch(function () {});

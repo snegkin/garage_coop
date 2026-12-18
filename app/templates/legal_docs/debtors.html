@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Должники") }}{% endblock %}
 {% block content %}
+{% from "_scope_tabs.html" import scope_tabs %}
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <h3 class="mb-0">{{ _("Должники") }}</h3>
   <div class="d-flex gap-2">
@@ -9,5 +10,7 @@
   </div>
 </div>
 <p class="text-muted">{{ _("Выберите должников один раз и сформируйте нужные документы кнопками внизу — на каждого выбранного человека отдельный документ.") }}</p>
+{{ scope_tabs(scopes, scope, "legal_docs.debtors") }}
+{% if scope == "mine" %}<p class="text-muted small">{{ _("Суммы — по вашим гаражам. Документы составляются на весь долг человека, включая его гаражи у других старших.") }}</p>{% endif %}
 {% include "legal_docs/_debtor_picker.html" %}
 {% endblock %}

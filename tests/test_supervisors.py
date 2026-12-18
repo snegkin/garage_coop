@@ -255,3 +255,70 @@ def test_orphans_to_chairman_forbidden_for_senior(client, db):
     client.post("/persons/accounts/supervisor-rights", data={"supervisors_full_access": "1"})
     assert db.query(GarageSupervisor).count() == 1
     assert not db.query(Cooperative).filter(Cooperative.supervisors_full_access.is_(True)).count()
+
+
+def test_statistics_scope_switch(client, db):
+    """Статистика, оплата по гаражам, должники, панель: старшему — по своим
+    гаражам, переключатель «Все» — по кооперативу; выбор общий для страниц."""
+    import re
+    senior, (g1, g2, g3) = _setup(db)
+    person = make_person(db, "Сидоров Сидор")
+    make_ownership(db, g1, person)
+    make_ownership(db, g2, person)
+    db.add(GarageSupervisor(person_id=senior.id, garage_id=g1.id))
+    db.add(Cooperative(full_name="ГСК", inn="1", kpp="1", ogrn="1"))
+    fee = FeeType(code="member", name="Членский взнос")
+    db.add(fee)
+    db.flush()
+    owner3 = g3.ownerships[0].person
+    year = dt.date.today().year
+    for garage, who, amount in ((g1, person, 111), (g2, person, 222), (g3, owner3, 444)):
+        account = MemberAccount(person_id=who.id, garage_id=garage.id, fee_type_id=fee.id, account_number=f"2000{garage.id}")
+        db.add(account)
+        db.flush()
+        db.add(Charge(account_id=account.id, fee_type_id=fee.id, year=year, amount=amount))
+    db.commit()
+
+    stats, data, dues = "/finance/member-accounts/stats", "/finance/member-accounts/collection-progress", "/finance/dues-by-garage"
+
+    def total():
+        return client.get(f"{data}?year={year}").get_json()["total_charged"]
+
+    def debts(html):
+        return sorted(re.findall(r'class="debtor-debt-amount">([\d,.\s]+)<', html))
+
+    login(client, "senior", "pass12345")
+    html = client.get(stats).get_data(as_text=True)
+    assert "Мои гаражи (1)" in html and "111,00" in html and "777,00" not in html
+    assert total() == 111
+    printed = client.get(stats + "/print").get_data(as_text=True)
+    assert "по гаражам 1" in printed and "777,00" not in printed
+    html = client.get(dues).get_data(as_text=True)
+    assert "Сидоров" in html and "444,00" not in html
+    html = client.get("/legal-docs/debtors").get_data(as_text=True)
+    assert debts(html) == ["111,00"] and "Петров Пётр" not in html
+    assert "111,00" in client.get("/dashboard").get_data(as_text=True)
+
+    html = client.get(f"{stats}?scope=all&collection_year={year}").get_data(as_text=True)
+    assert "777,00" in html
+    assert total() == 777  # выбор запомнен и общий
+    assert "по гаражам 1" not in client.get(stats + "/print").get_data(as_text=True)
+    assert debts(client.get("/legal-docs/debtors").get_data(as_text=True)) == ["333,00", "444,00"]
+    assert "777,00" in client.get("/dashboard").get_data(as_text=True)
+    client.get("/auth/logout")
+
+    # председатель и сам старший — по умолчанию весь кооператив, но переключить может
+    chair = db.query(User).filter_by(username="chair").one()
+    db.add(GarageSupervisor(person_id=chair.person_id, garage_id=g3.id))
+    db.commit()
+    login(client, "chair", "pass12345")
+    assert "777,00" in client.get(stats).get_data(as_text=True)
+    assert "777,00" not in client.get(stats + "?scope=mine").get_data(as_text=True)
+    client.get("/auth/logout")
+
+    # не старший — переключателя нет
+    make_user(db, "board", "pass12345", role=RoleEnum.BOARD, person=make_person(db, "Обычный Правленец"))
+    db.commit()
+    login(client, "board", "pass12345")
+    html = client.get(stats).get_data(as_text=True)
+    assert "777,00" in html and "Мои гаражи" not in html

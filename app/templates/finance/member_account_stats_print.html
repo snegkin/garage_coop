@@ -61,7 +61,7 @@
 <div class="legal-print">
   {% include "legal_docs/_letterhead.html" %}
   <p class="print-title mt-4">{{ _("Статистика взносов") }}</p>
-  <p class="print-meta">{{ _("по состоянию на") }} {{ fmt_date(today) }}</p>
+  <p class="print-meta">{{ _("по состоянию на") }} {{ fmt_date(today) }}{% if own_garages %}, {{ _("по гаражам") }} {{ own_garages }}{% endif %}</p>
 
   {% if stats.by_type %}
   <h2 class="print-section">1. {{ _("Балансы лицевых счетов") }}</h2>

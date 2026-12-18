@@ -5067,6 +5067,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Выбрать гаражи": "Choose garages",
         "Мои гаражи": "My garages",
         "Только мои гаражи": "My garages only",
+        "Суммы — по вашим гаражам. Документы составляются на весь долг человека, включая его гаражи у других старших.": "Amounts are for your garages. Documents cover the person's whole debt, including garages under other supervisors.",
+        "по гаражам": "for garages",
         "Старшие": "Supervisors",
         "гаражей": "garages",
         "Снять старшего со всех гаражей?": "Remove the supervisor from all garages?",

@@ -14,7 +14,7 @@ from . import offsets
 from .i18n import translate as _, fmt2, parse_decimal, format_date
 from .auth import admin_required, login_required, roles_required
 from .permissions import can_view_member_account, is_board, is_chairman, is_privileged
-from .supervisors import supervised_garage_ids
+from .supervisors import data_scope, format_spec, supervised_garage_ids
 from .models import garage_sort_key
 from .models import (
     GarageOwnership, Charge, Payment, ChargeAllocation, Garage, PersonalAccount,
@@ -153,15 +153,21 @@ def _account_stats(rows: list[tuple[MemberAccount, Decimal]]) -> dict:
     }
 
 
-def account_stats_now() -> dict:
-    """_account_stats по всем действующим счетам на сегодня — для
-    «Статистики взносов» и годового отчёта председателя."""
+def _own_accounts(garage_ids: set[int] | None) -> list:
+    """Условие «счета этих гаражей» (supervisors.data_scope); None — все."""
+    return [] if garage_ids is None else [MemberAccount.garage_id.in_(garage_ids)]
+
+
+def account_stats_now(garage_ids: set[int] | None = None) -> dict:
+    """_account_stats по всем действующим счетам (или только счетам гаражей
+    garage_ids) на сегодня — для «Статистики взносов» и годового отчёта
+    председателя."""
     accs = (
         database.db_session.query(MemberAccount)
         .options(selectinload(MemberAccount.person), selectinload(MemberAccount.garage),
                  selectinload(MemberAccount.fee_type), selectinload(MemberAccount.charges),
                  selectinload(MemberAccount.payments))
-        .filter(MemberAccount.is_archived.is_(False))
+        .filter(MemberAccount.is_archived.is_(False), *_own_accounts(garage_ids))
         .all()
     )
     return _account_stats([(a, _balance(a)) for a in accs])
@@ -191,7 +197,7 @@ def _collection_years() -> list[int]:
     ]
 
 
-def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
+def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[int] | None = None) -> dict | None:
     """
     Собираемость взносов ВНУТРИ одного выбранного года — по активным
     счетам членов (без пени), нарастающим итогом ПО ДНЯМ: какая доля
@@ -240,7 +246,8 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
         database.db_session.query(MemberAccount.id, func.sum(Charge.amount))
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
         .join(Charge, Charge.account_id == MemberAccount.id)
-        .filter(MemberAccount.is_archived.is_(False), FeeType.is_penalty.is_(False), Charge.year == year)
+        .filter(MemberAccount.is_archived.is_(False), FeeType.is_penalty.is_(False), Charge.year == year,
+                *_own_accounts(garage_ids))
         .group_by(MemberAccount.id)
         .all()
     )
@@ -271,6 +278,7 @@ def _collection_progress(coop: Cooperative | None, year: int) -> dict | None:
         .filter(
             MemberAccount.is_archived.is_(False), FeeType.is_penalty.is_(False),
             Charge.year == year, Payment.date >= year_start, Payment.date <= year_end,
+            *_own_accounts(garage_ids),
         )
         .all()
     )
@@ -362,11 +370,12 @@ def member_account_stats():
     if collection_year not in collection_years:
         collection_year = collection_years[-1] if collection_years else dt.date.today().year
 
+    own = data_scope()
     return render_template(
-        "finance/member_account_stats.html",
-        account_stats=account_stats_now(),
+        "finance/member_account_stats.html", scopes=own["scopes"], scope=own["scope"],
+        account_stats=account_stats_now(own["garage_ids"]),
         collection_years=collection_years, collection_year=collection_year,
-        collection_progress=_collection_progress(coop, collection_year),
+        collection_progress=_collection_progress(coop, collection_year, own["garage_ids"]),
     )
 
 
@@ -394,13 +403,14 @@ def member_account_stats_print():
     что на странице (debt/over — балансы, unpaid/partial — долги за год),
     кнопка «Печать» на странице передаёт их текущее состояние.
     """
-    stats = account_stats_now()
+    own = data_scope()
+    stats = account_stats_now(own["garage_ids"])
     coop = database.db_session.query(Cooperative).first()
     collection_years = _collection_years()
     year = request.args.get("year", type=int)
     if year not in collection_years:
         year = collection_years[-1] if collection_years else dt.date.today().year
-    progress = _collection_progress(coop, year)
+    progress = _collection_progress(coop, year, own["garage_ids"])
 
     rate_at_due = collection_rate_at_due(progress)
 
@@ -419,6 +429,8 @@ def member_account_stats_print():
     ], "debt")
     return render_template(
         "finance/member_account_stats_print.html",
+        own_garages=format_spec(database.db_session.query(Garage).filter(Garage.id.in_(own["garage_ids"])).all())
+        if own["garage_ids"] is not None else None,
         stats=stats, coop=coop, today=dt.date.today(),
         collection_years=collection_years, year=year, progress=progress, rate_at_due=rate_at_due,
         shown=shown, debt_accounts=debt_accounts if shown["debt"] else [],
@@ -440,7 +452,7 @@ def collection_progress_data():
     if year is None or year not in _collection_years():
         abort(404)
     coop = database.db_session.query(Cooperative).first()
-    return jsonify(_collection_progress(coop, year))
+    return jsonify(_collection_progress(coop, year, data_scope()["garage_ids"]))
 
 
 def _dues_years() -> list[int]:
@@ -458,7 +470,7 @@ def _dues_years() -> list[int]:
     ]
 
 
-def _dues_by_garage(year: int) -> dict:
+def _dues_by_garage(year: int, garage_ids: set[int] | None = None) -> dict:
     """
     Сводка «Оплата взносов по гаражам» за один год: для каждой пары (гараж,
     вид взноса) — начислено за этот год и сколько из этого уже погашено
@@ -484,7 +496,8 @@ def _dues_by_garage(year: int) -> dict:
         .join(MemberAccount, Charge.account_id == MemberAccount.id)
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
         .outerjoin(allocated, allocated.c.charge_id == Charge.id)
-        .filter(MemberAccount.garage_id.is_not(None), FeeType.is_penalty.is_(False), Charge.year == year)
+        .filter(MemberAccount.garage_id.is_not(None), FeeType.is_penalty.is_(False), Charge.year == year,
+                *_own_accounts(garage_ids))
         .group_by(MemberAccount.garage_id, FeeType.id)
     )
 
@@ -505,6 +518,7 @@ def _dues_by_garage(year: int) -> dict:
     garages = (
         database.db_session.query(Garage)
         .options(selectinload(Garage.ownerships).selectinload(GarageOwnership.person).selectinload(Person.phones))
+        .filter(*([] if garage_ids is None else [Garage.id.in_(garage_ids)]))
         .all()
     )
     garages.sort(key=garage_sort_key)
@@ -573,9 +587,10 @@ def dues_by_garage():
     if year not in years:
         year = years[-1] if years else dt.date.today().year
 
+    own = data_scope()
     return render_template(
-        "finance/dues_by_garage.html",
-        years=years, summary=_dues_by_garage(year),
+        "finance/dues_by_garage.html", scopes=own["scopes"], scope=own["scope"],
+        years=years, summary=_dues_by_garage(year, own["garage_ids"]),
         unmatched_lines=_unmatched_statement_credits(),
     )
 

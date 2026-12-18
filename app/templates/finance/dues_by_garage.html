@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Оплата взносов по гаражам") }}{% endblock %}
 {% block content %}
+{% from "_scope_tabs.html" import scope_tabs %}
 {# Пара колонок «Начислено | Оплачено» по одному виду взноса (или итого).
    Статус — цветом текста суммы «Оплачено» (dues-paid/partial/unpaid, см.
    <style> ниже), не фоном: штатные table-success/warning/danger у
@@ -44,6 +45,8 @@
   </form>
 </div>
 <p class="text-muted small">{{ _("По каждому гаражу и виду взноса — сколько начислено за выбранный год и сколько из этого уже оплачено (платежом любой даты). Включая счета прежних собственников: вопрос «оплачен ли гараж за год», а не «кем». Пеня не учитывается.") }}</p>
+
+{{ scope_tabs(scopes, scope, "finance.dues_by_garage", {"year": summary.year}) }}
 
 {% if unmatched_lines %}
 <div class="card mb-4 border-warning">

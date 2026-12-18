@@ -22,7 +22,7 @@
             </div>
             {% endfor %}
           </div>
-          <p class="text-muted small mb-0 mt-1"><span id="garagePickerCount">0</span> {{ _("гаражей выбрано — если ни один не выбран, начисление пойдёт на все гаражи") }}</p>
+          <p class="text-muted small mb-0 mt-1"><span id="garagePickerCount">0</span> {{ _("гаражей выбрано — если ни один не выбран, начисление пойдёт на все ваши гаражи") if own_only else _("гаражей выбрано — если ни один не выбран, начисление пойдёт на все гаражи") }}</p>
         </div>
 
         <div class="col-md-6" id="feeTypeField">
@@ -44,6 +44,14 @@
             <option value="100">{{ _("100") }}</option>
           </select>
           <div class="form-text">{{ _("Сумма начисления на каждого собственника округляется вверх до указанного значения.") }}</div>
+        </div>
+
+        <div class="col-12">
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="charge_again" id="chargeAgain">
+            <label class="form-check-label" for="chargeAgain">{{ _("Начислить и тем, кому за этот год уже начислено") }}</label>
+          </div>
+          <div class="form-text">{{ _("Обычно такие счета пропускаются, чтобы взнос не начислился дважды. Отметьте, если это ещё один сбор за тот же год.") }}</div>
         </div>
 
         <div class="col-12"><hr></div>
@@ -82,7 +90,7 @@
           <div class="form-check">
             <input class="form-check-input" type="radio" name="strategy" value="total_area" id="strategyArea">
             <label class="form-check-label" for="strategyArea"><strong>{{ _("От общей суммы, по площади") }}</strong></label>
-            <div class="form-text">{{ _("Указанная общая сумма делится между гаражами пропорционально их площади, а внутри гаража — между собственниками по их доле.") }}</div>
+            <div class="form-text">{{ _("Указанная общая сумма делится между гаражами пропорционально их площади, а внутри гаража — между собственниками по их доле.") }}{% if own_only %} {{ _("Укажите сумму на весь кооператив: вашим гаражам начислится их доля.") }}{% endif %}</div>
           </div>
           <input class="form-control mt-2 strategy-field strategy-field-total_area" inputmode="decimal" name="total_amount" placeholder="{{ _('общая сумма, напр. 100000') }}">
         </div>
@@ -120,8 +128,10 @@
 
 <script>
 // Preview calculation data
+// Все гаражи кооператива; начислять можно тем, у кого есть галочка
+// (старшему — только свои, см. ownGarages).
 var garageData = [
-{% for g in garages %}
+{% for g in all_garages %}
   { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, excluded: {{ g.excluded_fee_types | map(attribute="id") | list | tojson }} },
 {% endfor %}
 ];
@@ -135,6 +145,17 @@ var coopData = {
   bank_fee_percent: {{ primary_bank_account.bank_fee_percent if primary_bank_account and primary_bank_account.bank_fee_percent else 'null' }},
   standard_garage_land_area: {{ coop.standard_garage_land_area if coop and coop.standard_garage_land_area else '30' }},
 };
+
+var ownOnly = {{ own_only|tojson }};
+// Кому начисляется: отмеченные, а без отметок — все доступные.
+function chargedGarages() {
+  var available = garageData.filter(function (g) { return document.getElementById("garageCheck" + g.id); });
+  var picked = available.filter(function (g) { return document.getElementById("garageCheck" + g.id).checked; });
+  return picked.length ? picked : available;
+}
+// Между кем делится общая сумма: у старшего — между всеми гаражами
+// кооператива, у председателя — между отмеченными (как finance.mass_charge).
+function shareGarages() { return ownOnly ? garageData : chargedGarages(); }
 
 (function () {
   const feeTypeField = document.getElementById("feeTypeField");
@@ -183,13 +204,7 @@ function updatePreview() {
   var container = document.getElementById("previewContainer");
   if (!container) return;
   var strategy = document.querySelector("input[name='strategy']:checked").value;
-  var selectedGarages = garageData.filter(function(g) {
-    var cb = document.getElementById("garageCheck" + g.id);
-    return cb && cb.checked;
-  });
-  if (selectedGarages.length === 0) {
-    selectedGarages = garageData;
-  }
+  var selectedGarages = chargedGarages();
   // Гаражи за территорией, которым выбранный взнос не начисляется
   // (Garage.excluded_fee_types) — как на бэкенде, выпадают из расчёта.
   var previewFeeTypeId = strategy === "land_tax" ? landTaxFeeTypeId : parseInt(document.getElementById("feeTypeSelect").value, 10);
@@ -228,7 +243,7 @@ function updatePreview() {
     }
   } else if (strategy === "total_area") {
     var totalAmount = parseDecimalInput(document.querySelector("input[name='total_amount']").value) || 0;
-    var totalArea = selectedGarages.reduce(function(sum, g) { return sum + g.area; }, 0);
+    var totalArea = shareGarages().filter(isCharged).reduce(function(sum, g) { return sum + g.area; }, 0);
     description = "<strong>Методика:</strong> общая сумма делится пропорционально площади гаражей.<br>";
     description += "<em>Общая сумма: " + totalAmount + " ₽, общая площадь: " + totalArea.toFixed(2) + " м²</em><br><br>";
     rows += "<thead><tr><th>Гараж</th><th>Площадь</th><th>Сумма</th></tr></thead><tbody>";
@@ -395,12 +410,7 @@ function updatePreview() {
       // По коэффициенту: сумма на гараж = сумма сметы / Σ коэффициентов
       // гаражей, которым этот взнос начисляется (как в предпросмотре).
       var feeId = parseInt(feeSelect.value, 10);
-      var picked = garageData.filter(function (g) {
-        var cb = document.getElementById("garageCheck" + g.id);
-        return cb && cb.checked;
-      });
-      if (!picked.length) picked = garageData;
-      var coefficients = picked.filter(function (g) { return g.excluded.indexOf(feeId) === -1; })
+      var coefficients = shareGarages().filter(function (g) { return g.excluded.indexOf(feeId) === -1; })
         .reduce(function (sum, g) { return sum + g.coefficient; }, 0);
       var baseField = document.querySelector("input[name='base_amount']");
       baseField.value = coefficients ? (amount / coefficients).toFixed(2) : "";
@@ -423,12 +433,7 @@ function updatePreview() {
   var labelSqm = {{ _("{name}: {amount} ₽ за м²")|tojson }};
 
   function pickedGarages(feeId) {
-    var picked = garageData.filter(function (g) {
-      var cb = document.getElementById("garageCheck" + g.id);
-      return cb && cb.checked;
-    });
-    if (!picked.length) picked = garageData;
-    return picked.filter(function (g) { return g.excluded.indexOf(feeId) === -1; });
+    return shareGarages().filter(function (g) { return g.excluded.indexOf(feeId) === -1; });
   }
 
   function refreshApproved() {
@@ -489,6 +494,18 @@ function updatePreview() {
   <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Гараж") }}</th><th>{{ _("Сумма") }}</th></tr></thead>
   <tbody>
     {% for name, garage_number, amount in results.charged_rows %}
+    <tr><td>{{ name }}</td><td data-sort-value="{{ garage_number }}">№{{ garage_number }}</td><td data-sort-value="{{ amount }}">{{ fmt2(amount) }} ₽</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if results.already_rows %}
+<h6 class="mt-3">{{ _("Пропущено, за этот год уже начислено") }}</h6>
+<table class="table table-sm bg-body sortable">
+  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Гараж") }}</th><th>{{ _("Уже начислено") }}</th></tr></thead>
+  <tbody>
+    {% for name, garage_number, amount in results.already_rows %}
     <tr><td>{{ name }}</td><td data-sort-value="{{ garage_number }}">№{{ garage_number }}</td><td data-sort-value="{{ amount }}">{{ fmt2(amount) }} ₽</td></tr>
     {% endfor %}
   </tbody>

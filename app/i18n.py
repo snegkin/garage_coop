@@ -771,6 +771,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Результат": "Result",
         "Итого начислено": "Total charged",
         "Пропущено (нет лицевого счёта)": "Skipped (no account)",
+        "Пропущено, за этот год уже начислено": "Skipped, already charged for this year",
+        "Пропущено, за этот год уже начислено: {n}.": "Skipped, already charged for this year: {n}.",
+        "Уже начислено": "Already charged",
+        "Начислить и тем, кому за этот год уже начислено": "Also charge those already charged for this year",
+        "Обычно такие счета пропускаются, чтобы взнос не начислился дважды. Отметьте, если это ещё один сбор за тот же год.": "Such accounts are normally skipped so the fee is not charged twice. Tick this if it is another levy for the same year.",
+        "гаражей выбрано — если ни один не выбран, начисление пойдёт на все ваши гаражи": "garages selected — if none are selected, the charge goes to all your garages",
+        "Укажите сумму на весь кооператив: вашим гаражам начислится их доля.": "Enter the amount for the whole cooperative: your garages are charged their share.",
         "Начислено счетов: {n}.": "Charged accounts: {n}.",
         "Пропущено (нет лицевого счёта на этот вид взноса): {n}. Счета заводятся автоматически при добавлении собственника — проверьте вид взноса и код счёта.":
             "Skipped (no account for this fee type): {n}. Accounts are created automatically when an owner is added — check the fee type's account code.",

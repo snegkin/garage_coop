@@ -14,6 +14,7 @@ from . import offsets
 from .i18n import translate as _, fmt2, parse_decimal, format_date
 from .auth import admin_required, login_required, roles_required
 from .permissions import can_view_member_account, is_board, is_chairman, is_privileged
+from .supervisors import supervised_garage_ids
 from .models import garage_sort_key
 from .models import (
     GarageOwnership, Charge, Payment, ChargeAllocation, Garage, PersonalAccount,
@@ -2023,6 +2024,24 @@ def account_format_update_fee_types():
 # Массовое начисление на лицевые счета членов кооператива
 # ---------------------------------------------------------------------------
 
+def _charged_for_year(fee_type: FeeType, year: int) -> dict[int, Decimal]:
+    """{account_id: сумма} — счета вида взноса, которым за год уже начислено
+    (массово, вручную или из тетради). Перенос долга от другого собственника
+    (related_person_id) и начисление-источник зачёта между счетами — не взнос
+    за год, не считаются."""
+    rows = (
+        database.db_session.query(Charge.account_id, func.sum(Charge.amount))
+        .join(MemberAccount, Charge.account_id == MemberAccount.id)
+        .filter(
+            MemberAccount.fee_type_id == fee_type.id, Charge.year == year,
+            Charge.related_person_id.is_(None),
+            ~database.db_session.query(Payment.id).filter(Payment.offset_charge_id == Charge.id).exists(),
+        )
+        .group_by(Charge.account_id)
+    )
+    return {account_id: Decimal(amount) for account_id, amount in rows}
+
+
 @bp.route("/mass-charge", methods=["GET", "POST"])
 @roles_required(RoleEnum.CHAIRMAN)
 def mass_charge():
@@ -2035,6 +2054,13 @@ def mass_charge():
     дублировала эту страницу, но без вариантов расчёта. Объединили: выбор
     гаражей теперь прямо здесь (необязательный — если ничего не отмечено,
     начисление идёт на все гаражи, как и раньше).
+
+    Старший по гаражам (права председателя по настройке кооператива, см.
+    auth.access_role) начисляет только на свои гаражи; общая сумма по
+    площади при этом — на весь кооператив, он начисляет своим их долю.
+    Счета, которым за этот год взнос уже начислен, пропускаются: начисления
+    старших и председателя не складываются. Второй сбор того же вида за год —
+    отметкой charge_again.
     """
     fee_types_list = database.db_session.query(FeeType).filter(
         FeeType.type_code.isnot(None), FeeType.is_penalty.is_(False), FeeType.per_garage.is_(True)
@@ -2048,6 +2074,17 @@ def mass_charge():
         garage.id: ", ".join(o.person.full_name for o in garage.ownerships)
         for garage in all_garages
     }
+    own_ids = supervised_garage_ids(g.user.person_id) if g.user.role != RoleEnum.CHAIRMAN else None
+    own_garages = all_garages if own_ids is None else [x for x in all_garages if x.id in own_ids]
+
+    def render(results=None):
+        return render_template(
+            "finance/mass_charge.html", fee_types=fee_types_list, results=results, coop=coop,
+            garages=own_garages, all_garages=all_garages, own_only=own_ids is not None,
+            person_names=person_names, primary_bank_account=primary_bank_account,
+            budget_hints=budget_hints, approved_fees=approved_fees,
+        )
+
     results = None
     # Суммы смет по годам (членские / целевые разделы) — кнопки «сумма из
     # сметы» над полями суммы, см. finance/mass_charge.html.
@@ -2063,12 +2100,12 @@ def mass_charge():
         strategy = f["strategy"]
 
         selected_ids = [int(x) for x in f.getlist("garage_id")]
-        garages = [g for g in all_garages if g.id in set(selected_ids)] if selected_ids else all_garages
-        total_area = sum((garage.area_sqm for garage in garages), Decimal("0"))
+        garages = [x for x in own_garages if x.id in set(selected_ids)] if selected_ids else own_garages
 
         charged_rows = []   # (person_name, garage_number, amount)
         charged_accounts = []  # (account, amount) — для уведомлений после commit (нужен account.person)
         skipped_rows = []   # (person_name, garage_number) — нет лицевого счёта на этот вид взноса
+        already_rows = []   # (person_name, garage_number, amount) — за этот год уже начислено
 
         round_up_raw = f.get("round_up", "0")
         round_up = int(round_up_raw) if round_up_raw else 0
@@ -2077,14 +2114,14 @@ def mass_charge():
             fee_type = database.db_session.query(FeeType).filter_by(code="land_tax").first()
             if fee_type is None:
                 flash(_("Не найден вид взноса «land_tax» — проверьте справочник видов взносов."), "danger")
-                return render_template("finance/mass_charge.html", fee_types=fee_types_list, results=None, coop=coop, garages=all_garages, person_names=person_names, primary_bank_account=primary_bank_account, budget_hints=budget_hints, approved_fees=approved_fees)
+                return render()
 
             garage_amounts = compute_land_tax(year)
             if garage_amounts is None:
                 flash(_(
                     "Недостаточно данных для расчёта: заполните текущую площадь и кадастровую стоимость кооператива в его карточке.",
                 ), "danger")
-                return render_template("finance/mass_charge.html", fee_types=fee_types_list, results=None, coop=coop, garages=all_garages, person_names=person_names, primary_bank_account=primary_bank_account, budget_hints=budget_hints, approved_fees=approved_fees)
+                return render()
         elif strategy == "coefficient":
             fee_type_id = int(f["fee_type_id"])
             fee_type = database.db_session.get(FeeType, fee_type_id)
@@ -2110,7 +2147,7 @@ def mass_charge():
             # Гаражи, которым этот взнос не начисляется (за территорией),
             # не участвуют и в делении общей суммы.
             total_area = sum(
-                (garage.area_sqm for garage in garages if not garage_fee_excluded(garage, fee_type)), Decimal("0"),
+                (garage.area_sqm for garage in (garages if own_ids is None else all_garages) if not garage_fee_excluded(garage, fee_type)), Decimal("0"),
             )
             if total_area > 0:
                 garage_amounts = {garage.id: total_amount * (garage.area_sqm / total_area) for garage in garages}
@@ -2128,6 +2165,7 @@ def mass_charge():
 
         excluded_numbers = [g.number for g in garages if garage_fee_excluded(g, fee_type)]
         garages = [g for g in garages if not garage_fee_excluded(g, fee_type)]
+        already = {} if f.get("charge_again") else _charged_for_year(fee_type, year)
         for garage in garages:
             garage_amount = garage_amounts.get(garage.id)
             if garage_amount is None:
@@ -2139,6 +2177,9 @@ def mass_charge():
                 owner_amount = (garage_amount * ownership.share).quantize(Decimal("0.01"))
                 if account is None:
                     skipped_rows.append((ownership.person.full_name, garage.number))
+                    continue
+                if account.id in already:
+                    already_rows.append((ownership.person.full_name, garage.number, already[account.id]))
                     continue
                 owner_amount = _round_up(owner_amount, round_up)
                 database.db_session.add(Charge(
@@ -2193,10 +2234,13 @@ def mass_charge():
             "year": year,
             "charged_rows": charged_rows,
             "skipped_rows": skipped_rows,
+            "already_rows": already_rows,
             "total": sum((amount for _n, _g, amount in charged_rows), Decimal("0")),
         }
         if charged_rows:
             flash(_("Начислено счетов: {n}.", n=len(charged_rows)), "success")
+        if already_rows:
+            flash(_("Пропущено, за этот год уже начислено: {n}.", n=len(already_rows)), "info")
         if excluded_numbers:
             flash(_(
                 "Не начислялось гаражам за территорией, которым этот взнос не начисляется: {list}.",
@@ -2208,4 +2252,4 @@ def mass_charge():
                 n=len(skipped_rows),
             ), "warning")
 
-    return render_template("finance/mass_charge.html", fee_types=fee_types_list, results=results, coop=coop, garages=all_garages, person_names=person_names, primary_bank_account=primary_bank_account, budget_hints=budget_hints, approved_fees=approved_fees)
+    return render(results)

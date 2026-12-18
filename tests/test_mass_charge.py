@@ -9,7 +9,9 @@ base_amount — для гаражей с неприватизированной 
 from decimal import Decimal
 
 from app import database
-from app.models import RoleEnum, FeeType, Garage, GarageOwnership, MemberAccount, Charge
+from app.models import (
+    RoleEnum, FeeType, Garage, GarageOwnership, GarageSupervisor, MemberAccount, Charge, Cooperative,
+)
 
 from tests.conftest import make_person, make_garage, make_ownership, make_user, login
 
@@ -85,3 +87,54 @@ def test_mass_charge_coefficient_non_land_tax_uses_single_amount(app, db, client
     charge_regular = db.query(Charge).filter_by(account_id=account_regular.id).one()
     assert charge_privatized.amount == Decimal("500.00")
     assert charge_regular.amount == Decimal("500.00")
+
+
+def test_supervisor_charges_own_garages_and_chairman_does_not_double(app, db, client):
+    """Старший начисляет только на свои гаражи (чужой из формы не проходит),
+    председатель потом — только тем, кому за год ещё не начислено."""
+    fee = FeeType(code="membership", name="Членский взнос", type_code="2")
+    db.add_all([fee, Cooperative(full_name="ГСК", inn="1", kpp="1", ogrn="1", supervisors_full_access=True)])
+    db.flush()
+    garages, accounts = [], []
+    for n in ("1", "2", "3"):
+        garage, person = make_garage(db, number=n), make_person(db, f"Владелец Гаража{n}")
+        make_ownership(db, garage, person)
+        account = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee.id, account_number=f"200{n}")
+        db.add(account)
+        garages.append(garage)
+        accounts.append(account)
+    db.flush()
+    # перенесённый долг прежнего собственника — не взнос за год
+    db.add(Charge(account_id=accounts[2].id, year=2026, amount=50, related_person_id=accounts[0].person_id))
+    senior = make_person(db, "Старший Ряда")
+    make_user(db, "senior", "pass12345", role=RoleEnum.BOARD, person=senior)
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    db.add(GarageSupervisor(person_id=senior.id, garage_id=garages[0].id))
+    db.commit()
+
+    def amounts():
+        db.expire_all()
+        return [sorted(c.amount for c in db.query(Charge).filter_by(account_id=a.id)) for a in accounts]
+
+    data = {"strategy": "total_area", "fee_type_id": str(fee.id), "total_amount": "3000", "round_up": "0"}
+    login(client, "senior", "pass12345")
+    body = client.get("/finance/mass-charge").get_data(as_text=True)
+    assert f'id="garageCheck{garages[0].id}"' in body and f'id="garageCheck{garages[1].id}"' not in body
+    client.post("/finance/mass-charge", data={**data, "year": "2026", "garage_id": str(garages[1].id)})
+    assert amounts() == [[], [], [50]]
+    # сумма — на весь кооператив, своему гаражу — треть
+    client.post("/finance/mass-charge", data={**data, "year": "2026"})
+    assert amounts() == [[1000], [], [50]]
+    client.get("/auth/logout")
+
+    login(client, "chair", "pass12345")
+    body = client.post("/finance/mass-charge", data={**data, "year": "2026"}).get_data(as_text=True)
+    assert "Пропущено, за этот год уже начислено" in body
+    assert amounts() == [[1000], [1000], [50, 1000]]
+    # повторно — никому; отдельный сбор — отметкой; другой год — как обычно
+    client.post("/finance/mass-charge", data={**data, "year": "2026"})
+    assert amounts() == [[1000], [1000], [50, 1000]]
+    client.post("/finance/mass-charge", data={**data, "year": "2026", "charge_again": "on"})
+    assert amounts() == [[1000, 1000], [1000, 1000], [50, 1000, 1000]]
+    client.post("/finance/mass-charge", data={**data, "year": "2027"})
+    assert [len(x) for x in amounts()] == [3, 3, 4]

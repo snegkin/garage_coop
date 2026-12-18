@@ -144,7 +144,12 @@ sudo -u ezp-agent python3 /opt/ezp-agent/ezp_agent.py --config /etc/ezp-agent/ez
 Перед продуктивом Почта просит три тестовых письма (п. 6.12.1.8).
 1. Скачать комплект на сайте: «Настройки API Почты» → «Скачать тестовый
    комплект». В нём три папки `testN/` с `letter.pdf` и `commonInfo.json`.
-2. Отправить каждое письмо:
+2. Перенести комплект туда, откуда его прочитает пользователь `ezp-agent` (домашняя папка ему закрыта, иначе `PermissionError`):
+   ```bash
+   sudo install -d -m 0755 /tmp/ezp-test && sudo cp -r test1 test2 test3 /tmp/ezp-test/ \
+     && sudo chmod -R a+rX /tmp/ezp-test && cd /tmp/ezp-test
+   ```
+   Отправить каждое письмо:
    ```bash
    sudo -u ezp-agent python3 /opt/ezp-agent/ezp_agent.py --config /etc/ezp-agent/ezp_agent.ini \
      send-file --common-info test1/commonInfo.json --pdf test1/letter.pdf

@@ -1091,7 +1091,25 @@ def accounts_list():
         .all()
     )
     return render_template("persons/accounts.html", users=users, unlinked_persons=unlinked_persons,
-                           admin_count=_admin_count())
+                           admin_count=_admin_count(), coop=database.db_session.query(Cooperative).first())
+
+
+@bp.route("/accounts/supervisor-rights", methods=["POST"])
+@grant_required("accounts_bank")
+def supervisor_rights():
+    """«Старшие с правами председателя» (Cooperative.supervisors_full_access,
+    auth.access_role) — раздача прав, поэтому здесь и только админу."""
+    coop = database.db_session.query(Cooperative).first()
+    if coop is None:
+        flash(_("Сначала заполните сведения о кооперативе."), "warning")
+        return redirect(url_for("persons.accounts_list"))
+    on = bool(request.form.get("supervisors_full_access"))
+    if bool(coop.supervisors_full_access) != on:
+        coop.supervisors_full_access = on
+        audit.record("cooperative.settings_edit",
+                     "Старшие по гаражам: " + ("с правами председателя" if on else "без прав председателя"))
+        database.db_session.commit()
+    return redirect(url_for("persons.accounts_list"))
 
 
 @bp.route("/accounts/<int:user_id>/link", methods=["POST"])

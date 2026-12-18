@@ -124,7 +124,15 @@ def test_supervisor_full_access_setting(client, db):
     client.get("/auth/logout")
 
     login(client, "chair", "pass12345")
-    client.post("/garages/supervisors/rights", data={"supervisors_full_access": "1"})
+    # включает только админ, председателю без этой отметки — нет
+    rights = "/persons/accounts/supervisor-rights"
+    client.post(rights, data={"supervisors_full_access": "1"})
+    db.refresh(coop)
+    assert not coop.supervisors_full_access
+    db.query(User).filter_by(username="chair").one().is_admin = True
+    db.commit()
+    assert "supervisorsFullAccess" in client.get("/persons/accounts").get_data(as_text=True)
+    client.post(rights, data={"supervisors_full_access": "1"})
     db.refresh(coop)
     assert coop.supervisors_full_access
     # правка реквизитов галочку не сбрасывает
@@ -152,6 +160,10 @@ def test_supervisor_full_access_setting(client, db):
     db.refresh(senior_user)
     assert senior_user.role == RoleEnum.BOARD and other_user.role == RoleEnum.BOARD
     assert client.get("/admin/features/").status_code == 302
+    assert client.get("/persons/accounts").status_code == 302
+    client.post(rights, data={})
+    db.refresh(coop)
+    assert coop.supervisors_full_access
 
 
 def test_person_card_hides_accounts_of_other_rows(client, db):
@@ -240,6 +252,6 @@ def test_orphans_to_chairman_forbidden_for_senior(client, db):
     db.commit()
     login(client, "senior", "pass12345")
     client.post("/garages/supervisors/orphans", data={"action": "chairman", "garage_id": [garages[1].id]})
-    client.post("/garages/supervisors/rights", data={"supervisors_full_access": "1"})
+    client.post("/persons/accounts/supervisor-rights", data={"supervisors_full_access": "1"})
     assert db.query(GarageSupervisor).count() == 1
     assert not db.query(Cooperative).filter(Cooperative.supervisors_full_access.is_(True)).count()

@@ -21,7 +21,7 @@ from . import audit, database
 from .auth import login_required
 from .i18n import translate as _
 from .models import (
-    Cooperative, Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person, RoleEnum,
+    Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person, RoleEnum,
     garage_number_key, garage_sort_key,
 )
 from .permissions import is_admin, is_chairman
@@ -181,7 +181,7 @@ def page():
         if p.id not in rows
     ]
     return render_template("supervisors/page.html", supervisors=supervisors, candidates=candidates,
-                           coverage=coverage(), chairman=_chairman(), coop=s.query(Cooperative).first())
+                           coverage=coverage(), chairman=_chairman())
 
 
 @bp.route("/orphans", methods=["POST"])
@@ -222,24 +222,6 @@ def orphans():
                      "person", person.id)
         s.commit()
         flash(_("Сохранено: {name} — {count} гаражей.", name=person.short_name, count=len(garages)), "success")
-    return redirect(url_for("supervisors.page"))
-
-
-@bp.route("/rights", methods=["POST"])
-@manage_required
-def rights():
-    """«Старшие с правами председателя» (Cooperative.supervisors_full_access, auth.access_role)."""
-    s = database.db_session
-    coop = s.query(Cooperative).first()
-    if coop is None:
-        flash(_("Сначала заполните сведения о кооперативе."), "warning")
-        return redirect(url_for("supervisors.page"))
-    on = bool(request.form.get("supervisors_full_access"))
-    if bool(coop.supervisors_full_access) != on:
-        coop.supervisors_full_access = on
-        audit.record("cooperative.settings_edit",
-                     "Старшие по гаражам: " + ("с правами председателя" if on else "без прав председателя"))
-        s.commit()
     return redirect(url_for("supervisors.page"))
 
 

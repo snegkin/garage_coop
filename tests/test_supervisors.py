@@ -124,8 +124,11 @@ def test_supervisor_full_access_setting(client, db):
     client.get("/auth/logout")
 
     login(client, "chair", "pass12345")
-    form = {"full_name": "ГСК", "inn": "1", "kpp": "1", "ogrn": "1", "supervisors_full_access": "on"}
-    client.post("/cooperative/edit", data=form)
+    client.post("/garages/supervisors/rights", data={"supervisors_full_access": "1"})
+    db.refresh(coop)
+    assert coop.supervisors_full_access
+    # правка реквизитов галочку не сбрасывает
+    client.post("/cooperative/edit", data={"full_name": "ГСК", "inn": "1", "kpp": "1", "ogrn": "1"})
     db.refresh(coop)
     assert coop.supervisors_full_access
     client.get("/auth/logout")
@@ -201,7 +204,7 @@ def test_coverage_orphans_and_overlaps(client, db):
     # никто не назначен — не предупреждаем, отвечает председатель
     html = client.get(page).get_data(as_text=True)
     assert "Без старшего" not in html and "За все гаражи отвечает председатель — Председатель." in html
-    client.post("/garages/supervisors/orphans-to-chairman")
+    client.post("/garages/supervisors/orphans", data={"action": "chairman", "garage_id": [g1.id]})
     assert db.query(GarageSupervisor).count() == 0
 
     db.add_all([GarageSupervisor(person_id=senior.id, garage_id=g1.id),
@@ -212,7 +215,17 @@ def test_coverage_orphans_and_overlaps(client, db):
         assert "Без старшего (2): 2, 3" in html
         assert "У нескольких старших: 1 — " in html
 
-    client.post("/garages/supervisors/orphans-to-chairman")
+    # 2 — не наш: больше не напоминаем, можно вернуть; закреплённый (1) не трогается
+    orphans = "/garages/supervisors/orphans"
+    client.post(orphans, data={"action": "not_ours", "garage_id": [g1.id, g2.id]})
+    db.expire_all()
+    assert g2.not_ours and not g1.not_ours
+    html = client.get(page).get_data(as_text=True)
+    assert "Без старшего (1): 3" in html and "Не нашего кооператива: 2" in html
+    client.post(orphans, data={"action": "ours"})
+    assert "Без старшего (2): 2, 3" in client.get(page).get_data(as_text=True)
+
+    client.post(orphans, data={"action": "chairman", "garage_id": [g2.id, g3.id]})
     assert {s.garage_id for s in db.query(GarageSupervisor).filter_by(person_id=chair.id)} == {g2.id, g3.id}
     db.query(GarageSupervisor).filter_by(person_id=other.id).delete()
     db.commit()
@@ -223,7 +236,10 @@ def test_coverage_orphans_and_overlaps(client, db):
 def test_orphans_to_chairman_forbidden_for_senior(client, db):
     senior, garages = _setup(db)
     db.add(GarageSupervisor(person_id=senior.id, garage_id=garages[0].id))
+    db.add(Cooperative(full_name="ГСК", inn="1", kpp="1", ogrn="1"))
     db.commit()
     login(client, "senior", "pass12345")
-    client.post("/garages/supervisors/orphans-to-chairman")
+    client.post("/garages/supervisors/orphans", data={"action": "chairman", "garage_id": [garages[1].id]})
+    client.post("/garages/supervisors/rights", data={"supervisors_full_access": "1"})
     assert db.query(GarageSupervisor).count() == 1
+    assert not db.query(Cooperative).filter(Cooperative.supervisors_full_access.is_(True)).count()

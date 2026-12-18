@@ -2409,6 +2409,9 @@ class Garage(Base):
     # accounting.garage_electricity_rate), а какие взносы ему начислять —
     # решается по каждому виду отдельно (excluded_fee_types).
     outside_territory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Гараж другого кооператива, попавший в реестр и на схему: проверка
+    # старших о нём не напоминает (supervisors.coverage). На начисления не влияет.
+    not_ours: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cadastral_number: Mapped[str | None] = mapped_column(String(50))       # кадастровый номер гаража
     land_cadastral_number: Mapped[str | None] = mapped_column(String(50))  # кадастровый номер участка (если приватизирован)
     privatized_land_area: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))  # площадь приватизированного участка, м²

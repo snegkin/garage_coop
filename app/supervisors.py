@@ -21,7 +21,7 @@ from . import audit, database
 from .auth import login_required
 from .i18n import translate as _
 from .models import (
-    Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person, RoleEnum,
+    Cooperative, Garage, GarageContact, GarageMapSettings, GarageMapShape, GarageOwnership, GarageSupervisor, Person, RoleEnum,
     garage_number_key, garage_sort_key,
 )
 from .permissions import is_admin, is_chairman
@@ -139,7 +139,8 @@ def coverage() -> dict | None:
     if not by_garage:
         return None
     garages = s.query(Garage).all()
-    orphans = [x for x in garages if x.id not in by_garage]
+    unassigned = [x for x in garages if x.id not in by_garage]
+    orphans = sorted((x for x in unassigned if not x.not_ours), key=garage_sort_key)
     shared: dict[tuple[int, ...], list[Garage]] = {}
     for x in garages:
         people = by_garage.get(x.id, [])
@@ -148,7 +149,8 @@ def coverage() -> dict | None:
     ids = {pid for key in shared for pid in key}
     names = {p.id: p.short_name for p in s.query(Person).filter(Person.id.in_(ids))} if ids else {}
     return {
-        "orphans": format_spec(orphans), "orphan_count": len(orphans), "chairman": _chairman(),
+        "orphans": orphans, "orphan_spec": format_spec(orphans), "chairman": _chairman(),
+        "not_ours": format_spec([x for x in unassigned if x.not_ours]),
         "overlaps": sorted((format_spec(xs), ", ".join(sorted(names[pid] for pid in key)))
                            for key, xs in shared.items()),
     }
@@ -179,26 +181,65 @@ def page():
         if p.id not in rows
     ]
     return render_template("supervisors/page.html", supervisors=supervisors, candidates=candidates,
-                           coverage=coverage(), chairman=_chairman())
+                           coverage=coverage(), chairman=_chairman(), coop=s.query(Cooperative).first())
 
 
-@bp.route("/orphans-to-chairman", methods=["POST"])
+@bp.route("/orphans", methods=["POST"])
 @manage_required
-def orphans_to_chairman():
-    """Гаражи без старшего — за председателем."""
+def orphans():
+    """Гаражи без старшего: action=chairman — за председателем, not_ours —
+    не нашего кооператива (больше не напоминать), ours — снять эту отметку
+    со всех. Гаражи — garage_id; уже закреплённые пропускаются."""
     s = database.db_session
-    person = _chairman()
+    action = request.form.get("action")
+    if action == "ours":
+        garages = s.query(Garage).filter(Garage.not_ours.is_(True)).all()
+        for x in garages:
+            x.not_ours = False
+        if garages:
+            audit.record("supervisor.save", f"Снова в проверке старших: {format_spec(garages)}")
+            s.commit()
+        return redirect(url_for("supervisors.page"))
+
+    wanted = request.form.getlist("garage_id", type=int)
     # Старших нет вовсе — за всё и так отвечает председатель, записи не нужны.
-    orphans = s.query(Garage).filter(Garage.id.notin_(s.query(GarageSupervisor.garage_id))).all() \
-        if s.query(GarageSupervisor.id).first() else []
-    if person is None:
+    garages = s.query(Garage).filter(
+        Garage.id.in_(wanted), Garage.id.notin_(s.query(GarageSupervisor.garage_id))).all() \
+        if wanted and s.query(GarageSupervisor.id).first() else []
+    person = _chairman()
+    if not garages:
+        flash(_("Гаражи не выбраны."), "warning")
+    elif action == "not_ours":
+        for x in garages:
+            x.not_ours = True
+        audit.record("supervisor.save", f"Гаражи не нашего кооператива: {format_spec(garages)}")
+        s.commit()
+    elif action == "chairman" and person is None:
         flash(_("Председатель в правлении не указан."), "danger")
-    elif orphans:
-        s.add_all(GarageSupervisor(person_id=person.id, garage_id=x.id) for x in orphans)
-        audit.record("supervisor.save", f"Гаражи без старшего — за председателем {person.full_name}: {format_spec(orphans)}",
+    elif action == "chairman":
+        s.add_all(GarageSupervisor(person_id=person.id, garage_id=x.id) for x in garages)
+        audit.record("supervisor.save", f"Гаражи без старшего — за председателем {person.full_name}: {format_spec(garages)}",
                      "person", person.id)
         s.commit()
-        flash(_("Сохранено: {name} — {count} гаражей.", name=person.short_name, count=len(orphans)), "success")
+        flash(_("Сохранено: {name} — {count} гаражей.", name=person.short_name, count=len(garages)), "success")
+    return redirect(url_for("supervisors.page"))
+
+
+@bp.route("/rights", methods=["POST"])
+@manage_required
+def rights():
+    """«Старшие с правами председателя» (Cooperative.supervisors_full_access, auth.access_role)."""
+    s = database.db_session
+    coop = s.query(Cooperative).first()
+    if coop is None:
+        flash(_("Сначала заполните сведения о кооперативе."), "warning")
+        return redirect(url_for("supervisors.page"))
+    on = bool(request.form.get("supervisors_full_access"))
+    if bool(coop.supervisors_full_access) != on:
+        coop.supervisors_full_access = on
+        audit.record("cooperative.settings_edit",
+                     "Старшие по гаражам: " + ("с правами председателя" if on else "без прав председателя"))
+        s.commit()
     return redirect(url_for("supervisors.page"))
 
 

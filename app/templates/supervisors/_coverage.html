@@ -4,21 +4,44 @@
 {% if coverage.orphans or coverage.overlaps %}
 <div class="alert alert-warning py-2">
   {% if coverage.orphans %}
-  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <div><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ _("Без старшего") }} ({{ coverage.orphan_count }}): {{ coverage.orphans }}</div>
-    {% if coverage.chairman %}
-    <form method="post" action="{{ url_for('supervisors.orphans_to_chairman') }}" data-ajax
-          onsubmit="return confirm('{{ _('Закрепить гаражи без старшего за председателем?') }}')">
-      <button class="btn btn-sm btn-outline-primary text-nowrap" title="{{ coverage.chairman.full_name }}">{{ _("Закрепить за председателем") }}</button>
-    </form>
+  <form method="post" action="{{ url_for('supervisors.orphans') }}" data-ajax>
+    <input type="hidden" name="action" value="">
+    <div class="mb-2"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ _("Без старшего") }} ({{ coverage.orphans|length }}): {{ coverage.orphan_spec }}</div>
+    {% if coverage.orphans|length > 1 %}
+    <details class="mb-2 small">
+      <summary>{{ _("Выбрать отдельные гаражи") }}</summary>
+      <div class="d-flex flex-wrap gap-3 mt-2" style="max-height:12rem;overflow:auto">
+        {% for garage in coverage.orphans %}
+        <div class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" name="garage_id" value="{{ garage.id }}" id="orphan{{ garage.id }}" checked>
+          <label class="form-check-label" for="orphan{{ garage.id }}">{{ garage.number }}</label>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% else %}
+    <input type="hidden" name="garage_id" value="{{ coverage.orphans[0].id }}">
     {% endif %}
-  </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% if coverage.chairman %}
+      <button class="btn btn-sm btn-outline-primary" onclick="this.form.elements.action.value='chairman'" title="{{ coverage.chairman.full_name }}">{{ _("Закрепить за председателем") }}</button>
+      {% endif %}
+      <button class="btn btn-sm btn-outline-secondary" onclick="this.form.elements.action.value='not_ours'" title="{{ _('Гаражи другого кооператива: больше о них не напоминать') }}">{{ _("Не наши — не напоминать") }}</button>
+    </div>
+  </form>
   {% endif %}
   {% for spec, names in coverage.overlaps %}
   <div><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ _("У нескольких старших") }}: {{ spec }} — {{ names }}</div>
   {% endfor %}
 </div>
 {% else %}
-<p class="small text-muted"><i class="bi bi-check-circle text-success" aria-hidden="true"></i> {{ _("Все гаражи распределены, пересечений нет.") }}</p>
+<p class="small text-muted mb-2"><i class="bi bi-check-circle text-success" aria-hidden="true"></i> {{ _("Все гаражи распределены, пересечений нет.") }}</p>
+{% endif %}
+{% if coverage.not_ours %}
+<form method="post" action="{{ url_for('supervisors.orphans') }}" data-ajax class="small text-muted mb-3">
+  <input type="hidden" name="action" value="ours">
+  {{ _("Не нашего кооператива") }}: {{ coverage.not_ours }}
+  <button class="btn btn-sm btn-link p-0 ms-2 align-baseline">{{ _("Вернуть в проверку") }}</button>
+</form>
 {% endif %}
 {% endif %}

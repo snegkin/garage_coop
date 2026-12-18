@@ -163,15 +163,11 @@ def edit():
         coop.comment = f.get("comment") or None
         voting_mode_changed = coop.one_member_one_vote != bool(f.get("one_member_one_vote"))
         coop.one_member_one_vote = bool(f.get("one_member_one_vote"))
-        supervisors_changed = bool(coop.supervisors_full_access) != bool(f.get("supervisors_full_access"))
-        coop.supervisors_full_access = bool(f.get("supervisors_full_access"))
         audit.record(
             "cooperative.settings_edit",
             f"Изменены реквизиты/настройки кооператива: ставка налога — {coop.land_tax_rate_percent}%"
             + ((", голосования: " + ("один член — один голос" if coop.one_member_one_vote else "по долям владения"))
-               if voting_mode_changed else "")
-            + ((", старшие по гаражам: " + ("с правами председателя" if coop.supervisors_full_access
-                                             else "без прав председателя")) if supervisors_changed else ""),
+               if voting_mode_changed else ""),
         )
         database.db_session.commit()
         flash(_("Информация о кооперативе сохранена."), "success")

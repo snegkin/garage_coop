@@ -208,7 +208,8 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
     ступеньку (см. историю в context.md — так график выглядел раньше).
 
     Точки — только на дни, когда реально был хоть один платёж (плюс
-    искусственные первая точка 1 января с 0% и последняя точка на конец
+    искусственные первая точка 1 января (0% или доля, оплаченная авансом
+    ещё до начала года) и последняя точка на конец
     года/сегодня — с последним достигнутым значением, чтобы линия
     визуально доходила до края графика, а не обрывалась на последнем
     платеже); между точками Chart.js рисует "ступеньку" (stepped: true в
@@ -222,7 +223,9 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
     года, а не этого; итог на конец года поэтому может быть меньше
     итоговой собираемости "на сегодня" из более ранних версий этого
     графика, если часть долга гасится уже после Нового года — это
-    ожидаемо, а не баг.
+    ожидаемо, а не баг. Оплата же ЗАРАНЕЕ (в декабре за следующий год) —
+    собрано: она учитывается на 1 января, иначе у заплатившего числился бы
+    долг.
 
     Разнесение — через ChargeAllocation (точное FIFO), группировка по дню
     — в Python, не SQL (нет `func.strftime` — не используется больше нигде
@@ -230,7 +233,7 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
     приложения, как и everywhere else, напр. main._collection_rate).
 
     by_type — та же сумма, разбитая по видам взноса (таблица под графиком):
-    начислено за год, собрано (теми же платежами в пределах года, что и
+    начислено за год, собрано (теми же платежами по конец года, что и
     кривая — итог таблицы совпадает с последней точкой графика), долг =
     начислено − собрано и процент собранного. accounts — счета этого вида
     с долгом за год (status: unpaid — ничего не собрано, partial — часть)
@@ -277,7 +280,7 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
         .join(Payment, ChargeAllocation.payment_id == Payment.id)
         .filter(
             MemberAccount.is_archived.is_(False), FeeType.is_penalty.is_(False),
-            Charge.year == year, Payment.date >= year_start, Payment.date <= year_end,
+            Charge.year == year, Payment.date <= year_end,
             *_own_accounts(garage_ids),
         )
         .all()
@@ -286,6 +289,7 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
     paid_by_type: dict[int, Decimal] = {}
     paid_by_account: dict[int, Decimal] = {}
     for amount, payment_date, fee_type_id, account_id in allocations:
+        payment_date = max(payment_date, year_start)  # аванс с прошлых лет — собрано на 1 января
         paid_by_day[payment_date] = paid_by_day.get(payment_date, Decimal("0")) + amount
         paid_by_type[fee_type_id] = paid_by_type.get(fee_type_id, Decimal("0")) + amount
         paid_by_account[account_id] = paid_by_account.get(account_id, Decimal("0")) + amount
@@ -320,8 +324,8 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
     )
     total_collected = sum(paid_by_type.values(), Decimal("0"))
 
-    points = [{"date": year_start.isoformat(), "rate": 0.0}]
-    running = Decimal("0")
+    running = paid_by_day.pop(year_start, Decimal("0"))
+    points = [{"date": year_start.isoformat(), "rate": _rate(running)}]
     for day in sorted(paid_by_day):
         running += paid_by_day[day]
         points.append({"date": day.isoformat(), "rate": _rate(running)})

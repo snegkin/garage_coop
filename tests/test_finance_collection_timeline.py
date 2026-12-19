@@ -119,6 +119,29 @@ def test_collection_progress_ignores_payments_from_other_years(db):
     assert all(p["rate"] == 0.0 for p in progress["points"])
 
 
+def test_collection_progress_counts_advance_payment(db):
+    """Заплачено в декабре за следующий год — собрано на 1 января, а не долг."""
+    coop = _make_coop(db)
+    person = make_person(db, full_name="Аванс В Декабре")
+    garage = make_garage(db, number="97")
+    make_ownership(db, garage, person)
+    account = _make_account(db, person, garage, "col7")
+    db.add(Charge(account_id=account.id, year=2025, amount=Decimal("1000.00")))
+    db.add(Payment(account_id=account.id, date=dt.date(2024, 12, 21), amount=Decimal("300.00")))
+    db.add(Payment(account_id=account.id, date=dt.date(2025, 3, 1), amount=Decimal("700.00")))
+    db.flush()
+    reallocate_member_charges(account)
+    db.commit()
+
+    progress = _collection_progress(coop, 2025)
+    assert progress["points"] == [
+        {"date": "2025-01-01", "rate": 30.0},
+        {"date": "2025-03-01", "rate": 100.0},
+        {"date": "2025-12-31", "rate": 100.0},
+    ]
+    assert progress["total"]["debt"] == 0 and progress["by_type"][0]["accounts"] == []
+
+
 def test_collection_progress_no_due_date_when_not_configured(db):
     coop = _make_coop(db)  # dues_due_day/month не заданы
     person = make_person(db, full_name="Без Срока Оплаты")

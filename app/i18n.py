@@ -3213,8 +3213,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Суммы в рублях. Цвет суммы «Оплачено» — оплачено полностью/частично/не оплачено, «—» — начислений не было. Наведите на «Оплачено», чтобы увидеть остаток долга.":
             "Amounts in rubles. The “Paid” amount color — fully/partially/not paid, “—” — nothing was charged. Hover “Paid” to see the remaining debt.",
         "Собрано": "Collected",
-        "Без пени. Собрано — платежи, сделанные в этом году; долг — остаток начисленного за год на конец года (для текущего года — на сегодня). Строка вида взноса раскрывает счета с долгом за год, «Итого» — все сразу.":
-            "Penalties excluded. Collected — payments made within this year; debt — the year's charges left unpaid at year end (today, for the current year). A fee type row expands accounts with a debt for the year, “Total” expands all.",
+        "Без пени. Собрано — платежи по конец года, включая внесённые заранее; долг — остаток начисленного за год на конец года (для текущего года — на сегодня). Строка вида взноса раскрывает счета с долгом за год, «Итого» — все сразу.":
+            "Penalties excluded. Collected — payments up to the year's end, including advance ones; debt — the year's charges left unpaid at year end (today, for the current year). A fee type row expands accounts with a debt for the year, “Total” expands all.",
 
         # garages/list.html, persons/list.html — подсветка строк + легенда
         "Нет счётчика электричества": "No electricity meter",
@@ -4852,7 +4852,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Итоговый баланс, ₽": "Net balance, ₽",
         "К крайнему сроку оплаты по уставу ({date}) было собрано {rate}%.": "By the payment deadline set by the charter ({date}), {rate}% had been collected.",
         "Крайний срок оплаты по уставу — {date}, он ещё не наступил.": "The payment deadline set by the charter is {date}; it has not come yet.",
-        "Начислено — начисления за {year} год по действующим счетам, без пени. Собрано — платежи, сделанные в {year} году и погасившие начисления этого года; погашение долгов прошлых лет и платежи следующего года сюда не входят. Долг — неоплаченный остаток начисленного за год на конец года (для текущего года — на дату документа).": "Charged — charges for {year} on active accounts, penalties excluded. Collected — payments made in {year} that paid this year's charges; prior-year debt repayments and next year's payments are not included. Debt — the unpaid remainder of the year's charges at year end (for the current year — as of the document date).",
+        "Начислено — начисления за {year} год по действующим счетам, без пени. Собрано — платежи по конец {year} года, погасившие начисления этого года, включая внесённые заранее; погашение долгов прошлых лет и платежи следующего года сюда не входят. Долг — неоплаченный остаток начисленного за год на конец года (для текущего года — на дату документа).": "Charged — charges for {year} on active accounts, penalties excluded. Collected — payments up to the end of {year} that paid this year's charges, including advance payments; prior-year debt repayments and next year's payments are not included. Debt — the unpaid remainder of the year's charges at year end (for the current year — as of the document date).",
         "оплачено частично": "partially paid",
         "Переплата, ₽": "Overpayment, ₽",
         "с долгом": "in debt",

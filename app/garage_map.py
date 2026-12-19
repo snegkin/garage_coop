@@ -94,7 +94,7 @@ def _garage_states(garages: list[Garage]) -> dict[int, dict]:
         last_reading = None
         if meter is not None and meter.readings:
             last_reading = max(r.reading_date for r in meter.readings)
-        if meter is None:
+        if meter is None or garage.power_off:
             reading_state = "nometer"
         elif last_reading is None or (today - last_reading).days > STALE_READING_DAYS:
             reading_state = "stale"

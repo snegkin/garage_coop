@@ -115,7 +115,7 @@
     var total = g.electricity_balance == null ? 0 : cents(g.electricity_balance);
     (idx.accountsByGarage[id] || []).forEach(function (a) { total += cents(a.balance); });
     var power = "nometer";
-    if (g.meter) {
+    if (g.meter && !g.power_off) {
       var last = g.meter.last_date ? new Date(g.meter.last_date + "T00:00:00") : null;
       power = last && (Date.now() - last.getTime()) / 86400000 <= STALE_READING_DAYS ? "fresh" : "stale";
     }
@@ -413,6 +413,7 @@
     html += '<div class="card mb-3"><div class="card-header">Электричество</div><ul class="list-group list-group-flush">';
     html += '<li class="list-group-item d-flex justify-content-between"><span>Баланс</span>' +
       (g.electricity_balance == null ? '<span class="text-body-secondary">нет начислений</span>' : balanceHtml(cents(g.electricity_balance))) + "</li>";
+    if (g.power_off) html += '<li class="list-group-item text-body-secondary">Отключён от сети</li>';
     if (g.meter) {
       html += '<li class="list-group-item d-flex justify-content-between"><span>Счётчик</span><span>' + esc(g.meter.number) + "</span></li>";
       html += '<li class="list-group-item d-flex justify-content-between"><span>Последнее показание</span><span>' +
@@ -938,6 +939,11 @@
   function renderReadingForm(gid) {
     var g = idx.garage[gid];
     if (!g) return renderGarage(gid);
+    if (g.power_off) {
+      view.innerHTML = formShell("Показания, гараж №" + esc(g.number), "<p>Гараж отключён от сети — показания не принимаются.</p>",
+        "#g/" + g.id).replace(/<button type="submit"[^<]*<\/button>/, "");
+      return;
+    }
     var m = meterState(g);
     if (!m) {
       view.innerHTML = formShell("Показания, гараж №" + esc(g.number),

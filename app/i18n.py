@@ -352,7 +352,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "не привязан к реестру": "not linked to the registry",
         "Нет данных схемы.": "No map data.",
         "Нет на схеме": "Not on the map",
-        "нет счётчика": "no meter",
+        "нет счётчика или отключён": "no meter or disconnected",
         "Не удалось сохранить схему.": "Could not save the map.",
         "Нужен снимок в формате jpg, png или webp.": "The image must be jpg, png or webp.",
         "Окраска": "Colouring",
@@ -719,7 +719,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Площадь общего пользования, м²": "Common area, m²",
         "Личный кабинет": "Personal cabinet",
         "Коэффициент начисления": "Charge multiplier",
-        "Не начислялось гаражам за территорией, которым этот взнос не начисляется: {list}.": "Not charged to garages outside the territory exempt from this fee: {list}.",
+        "Не начислялось гаражам, которым этот взнос не начисляется (отключены от сети, за территорией): {list}.": "Not charged to garages exempt from this fee (disconnected, outside the territory): {list}.",
         "Процент потерь сохранён.": "Loss percentage saved.",
         "Потери в сетях до кооператива, которые поставщик выставляет сверх показаний. Этот же процент задаёт минимальный тариф для членов кооператива: тариф поставщика плюс потери.": "Grid losses up to the cooperative that the supplier bills on top of the meter readings. The same percentage sets the minimum member tariff: the supplier tariff plus losses.",
         "Тариф для членов кооператива ({member} ₽) ниже тарифа поставщика с потерями в сетях ({floor} ₽): потери, которые поставщик выставляет сверх показаний, кооператив будет оплачивать из взносов.": "The member tariff ({member} ₽) is below the supplier tariff plus grid losses ({floor} ₽): the cooperative will pay the losses the supplier bills on top of the meter readings out of member fees.",
@@ -2936,6 +2936,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "всего гаражей": "garages in total",
         "заброшено": "abandoned",
         "заброшен": "abandoned",
+        "отключён от сети": "disconnected",
+        "Отключён от сети": "Disconnected from power",
+        "Снова подключён": "Connected again",
+        "Отключённому от сети гаражу не начисляются взносы (кроме земельного налога), показания не принимаются. Счётчик, прежние начисления и оплаты остаются.": "A disconnected garage is not charged dues (except land tax) and readings are not accepted. The meter, past charges and payments stay.",
+        "Гараж №{number} отключён от сети — сначала отметьте, что он снова подключён.": "Garage No. {number} is disconnected — first mark it as connected again.",
         "Заброшен": "Abandoned",
         "Снять отметку «заброшен»": "Not abandoned any more",
         "Заброшенному гаражу не начисляются взносы и налог, в сводках и ведомостях его нет. Прежние начисления и оплаты остаются.": "An abandoned garage is not charged dues or tax and is left out of summaries and sheets. Past charges and payments stay.",
@@ -3225,7 +3230,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Penalties excluded. Collected — payments up to the year's end, including advance ones; debt — the year's charges left unpaid at year end (today, for the current year). A fee type row expands accounts with a debt for the year, “Total” expands all.",
 
         # garages/list.html, persons/list.html — подсветка строк + легенда
-        "Нет счётчика электричества": "No electricity meter",
+        "Нет счётчика электричества или отключён от сети": "No electricity meter or disconnected",
         "Есть комментарий": "Has a comment",
         "Ожидает одобрения изменений": "Awaiting approval of changes",
 

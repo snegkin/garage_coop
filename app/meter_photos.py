@@ -66,7 +66,7 @@ def _warning_text(code):
 
 
 def available_garages():
-    """Гаражи с текущим счётчиком, по которым человек может вносить
+    """Гаражи с текущим счётчиком (кроме отключённых от сети), по которым человек может вносить
     показания (те же права, что permissions.is_owner_or_board)."""
     session = database.db_session
     if is_board():
@@ -77,7 +77,7 @@ def available_garages():
         ids = {o.garage_id for o in session.query(GarageOwnership).filter_by(person_id=g.user.person_id)}
         ids |= {c.garage_id for c in session.query(GarageContact).filter_by(person_id=g.user.person_id)}
         garages = session.query(Garage).filter(Garage.id.in_(ids)).all() if ids else []
-    result = [garage for garage in garages if _current_meter(garage) is not None]
+    result = [garage for garage in garages if _current_meter(garage) is not None and not garage.power_off]
     return sorted(result, key=garage_sort_key)
 
 

@@ -2235,6 +2235,7 @@ def mass_charge():
     Счета, которым за этот год взнос уже начислен, пропускаются: начисления
     старших и председателя не складываются. Второй сбор того же вида за год —
     отметкой charge_again. Отметка only_with_meter — только гаражам со счётчиком.
+    Отключённым от сети (Garage.power_off) не начисляется и без неё.
     """
     fee_types_list = database.db_session.query(FeeType).filter(
         FeeType.type_code.isnot(None), FeeType.is_penalty.is_(False), FeeType.per_garage.is_(True)
@@ -2281,8 +2282,8 @@ def mass_charge():
         # «Не начислять на гаражи без счётчика» — их нет и в делении общей
         # суммы. Земельный налог по кадастру от электричества не зависит.
         if f.get("only_with_meter") and strategy != "land_tax":
-            own_garages = [x for x in own_garages if x.meters]
-            all_garages = [x for x in all_garages if x.meters]
+            own_garages = [x for x in own_garages if x.meters and not x.power_off]
+            all_garages = [x for x in all_garages if x.meters and not x.power_off]
 
         selected_ids = [int(x) for x in f.getlist("garage_id")]
         garages = [x for x in own_garages if x.id in set(selected_ids)] if selected_ids else own_garages

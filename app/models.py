@@ -2417,6 +2417,10 @@ class Garage(Base):
     # ведомостей и проверку старших не попадает. Прежние начисления и оплаты
     # остаются как были — отметку можно снять.
     abandoned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Отключён от электросети (счётчик остаётся — подключат снова): взносы не
+    # начисляются, кроме земельного налога (accounting.garage_fee_excluded),
+    # показания не принимаются. В реестре, сводках и ведомостях гараж есть.
+    power_off: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cadastral_number: Mapped[str | None] = mapped_column(String(50))       # кадастровый номер гаража
     land_cadastral_number: Mapped[str | None] = mapped_column(String(50))  # кадастровый номер участка (если приватизирован)
     privatized_land_area: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))  # площадь приватизированного участка, м²

@@ -139,7 +139,7 @@
 // (старшему — только свои, см. ownGarages).
 var garageData = [
 {% for g in all_garages %}
-  { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, meter: {{ "true" if g.meters else "false" }}, excluded: {{ g.excluded_fee_types | map(attribute="id") | list | tojson }} },
+  { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, meter: {{ "true" if g.meters else "false" }}, excluded: {{ ((fee_types | rejectattr("code", "equalto", "land_tax") if g.power_off else g.excluded_fee_types) | map(attribute="id") | list) | tojson }} },
 {% endfor %}
 ];
 {% set land_tax_ft = fee_types | selectattr("code", "equalto", "land_tax") | first %}
@@ -561,7 +561,7 @@ function updatePreview() {
         {{ result_table(results.skipped_rows, _("Сумма"), _("Пропущено (нет лицевого счёта)")) }}
         {% endif %}
         {% if results.excluded_numbers %}
-        <p class="text-muted small mt-4 mb-0">{{ _("Не начислялось гаражам за территорией, которым этот взнос не начисляется: {list}.", list="№" ~ results.excluded_numbers|join(", №")) }}</p>
+        <p class="text-muted small mt-4 mb-0">{{ _("Не начислялось гаражам, которым этот взнос не начисляется (отключены от сети, за территорией): {list}.", list="№" ~ results.excluded_numbers|join(", №")) }}</p>
         {% endif %}
       </div>
       <div class="modal-footer">

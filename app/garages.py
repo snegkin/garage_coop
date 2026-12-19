@@ -190,10 +190,10 @@ def list_garages():
     balances = {garage.id: (balance(garage) if garage else None) for garage in garages}
     # Подсветка строки в списке (см. garages/list.html) — не отдельная
     # колонка, чтобы не занимать место под то, что нужно только иногда.
-    has_meter = {garage.id: (_current_meter(garage) is not None) for garage in garages}
+    has_meter = {garage.id: (_current_meter(garage) is not None and not garage.power_off) for garage in garages}
     # Сводка над списком — по всем показанным гаражам (с учётом «Мои гаражи»),
     # независимо от фильтра плашками на странице.
-    # «С электричеством» — есть действующий счётчик (как и подсветка строк).
+    # «С электричеством» — есть действующий счётчик и гараж не отключён (как и подсветка строк).
     # Заброшенные — отдельной плашкой, в остальные числа не входят.
     live = [x for x in garages if not x.abandoned]
     stats = {
@@ -985,6 +985,25 @@ def set_abandoned(garage_id):
     return redirect(url_for("garages.detail", garage_id=garage_id))
 
 
+@bp.route("/<int:garage_id>/power-off", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def set_power_off(garage_id):
+    """Отметить гараж отключённым от сети (power_off=1) или снова
+    подключённым. Счётчик, показания и прежние начисления не меняются."""
+    garage = database.db_session.get(Garage, garage_id)
+    if garage is None:
+        abort(404)
+    wanted = request.form.get("power_off") == "1"
+    if garage.power_off != wanted:
+        garage.power_off = wanted
+        audit.record("garage.power_off", f"Гараж №{garage.number} " + (
+            "отключён от сети — взносы не начисляются" if wanted else "снова подключён к сети"),
+            entity_type="garage", entity_id=garage.id)
+        database.db_session.commit()
+    flash(_("Изменения сохранены."), "success")
+    return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
+
+
 @bp.route("/<int:garage_id>/comment", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def update_comment(garage_id):
@@ -1349,6 +1368,8 @@ def record_electricity_reading(garage, current, reading_value, reading_date, com
     app/meter_photos.py). Возвращает (reading, amount); при ошибке проверки —
     ReadingError. Не коммитит: коммит — за вызывающим (вместе со своими
     изменениями, например привязкой фото)."""
+    if garage.power_off:
+        raise ReadingError(_("Гараж №{number} отключён от сети — сначала отметьте, что он снова подключён.", number=garage.number))
     # предыдущее показание этого счётчика (по дате) — или начальные показания счётчика, если это первая запись
     previous = latest_reading(current)
     baseline = previous.reading if previous else current.initial_reading

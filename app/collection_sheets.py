@@ -81,7 +81,7 @@ def _electricity_cells(garage: Garage, since: dt.date | None) -> dict:
     charged = [c.amount for c in garage.charges if is_new(c.reading)]
     before, paid = _paid(garage.payments, since)
     result = {
-        "meter": bool(garage.meters), "reading": None, "date": None, "fact": None, "fact_date": None,
+        "meter": bool(garage.meters) and not garage.power_off, "reading": None, "date": None, "fact": None, "fact_date": None,
         "balance": before - sum((c.amount for c in garage.charges if not is_new(c.reading)), Decimal("0")),
         "charged": sum(charged, Decimal("0")) if charged else None, "paid": paid,
     }

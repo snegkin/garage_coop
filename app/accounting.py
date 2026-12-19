@@ -1142,8 +1142,11 @@ def night_hours(latitude: Decimal | float, start: dt.date, end: dt.date) -> Deci
 
 
 def garage_fee_excluded(garage: Garage, fee_type: FeeType | None) -> bool:
-    """Вид взноса не начисляется этому гаражу: он заброшен либо взнос у него
-    исключён (Garage.excluded_fee_types — у гаражей за территорией)."""
+    """Вид взноса не начисляется этому гаражу: он заброшен, отключён от сети
+    (кроме земельного налога — он от электричества не зависит) либо взнос у
+    него исключён (Garage.excluded_fee_types — у гаражей за территорией)."""
+    if garage.power_off and (fee_type is None or fee_type.code != "land_tax"):
+        return True
     return garage.abandoned or fee_type is not None and any(ft.id == fee_type.id for ft in garage.excluded_fee_types)
 
 

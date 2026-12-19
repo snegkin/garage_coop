@@ -236,6 +236,8 @@ def garage_text(garage: Garage) -> str:
         last = latest_reading(meter)
         lines.append(f"Счётчик {meter.meter_number}: " + (
             f"{_fmt(last.reading)} от {last.reading_date.strftime('%d.%m.%Y')}" if last else "показаний нет"))
+    if garage.power_off:
+        lines.append("Отключён от сети")
     owner_ids = [o.person_id for o in garage.ownerships]
     accounts = database.db_session.query(MemberAccount).filter(
         MemberAccount.is_archived.is_(False),
@@ -288,6 +290,9 @@ def ask_reading(settings, max_user_id, user: User, garage: Garage, value: Decima
     meter = _current_meter(garage)
     if meter is None:
         _send(settings, max_user_id, f"У гаража №{garage.number} нет счётчика — внесите его на сайте.")
+        return
+    if garage.power_off:
+        _send(settings, max_user_id, f"Гараж №{garage.number} отключён от сети — показания не принимаются.")
         return
     last = latest_reading(meter)
     baseline = last.reading if last else meter.initial_reading

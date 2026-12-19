@@ -23,13 +23,14 @@
   <div class="d-flex gap-2 align-items-center flex-wrap">
     {{ legal.facsimile_toggle() }}
     <button class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</button>
-    <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('finance.member_account_stats', collection_year=year) }}">{{ _("Назад") }}</a>
+    <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('finance.member_account_stats', collection_year=year, fees=flt.param) }}">{{ _("Назад") }}</a>
   </div>
+  <div class="w-100">{% from "finance/_fee_filter.html" import fee_filter with context %}{{ fee_filter(flt) }}</div>
   <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
+    {% if flt.param is not none %}<input type="hidden" name="fees" value="{{ flt.param }}">{% endif %}
     <span class="text-muted">{{ _("Списки счетов:") }}</span>
     {{ filter_box("debt", _("с долгом")) }}
     {{ filter_box("over", _("с переплатой")) }}
-    {{ filter_box("electricity", _("электроэнергия")) }}
     {% if collection_years %}
     <span class="text-muted ms-2">{{ _("Собираемость за") }}</span>
     <select class="form-select form-select-sm" style="width:auto" name="year" onchange="this.form.submit()" aria-label="{{ _('Год') }}">

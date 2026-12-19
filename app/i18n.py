@@ -3743,6 +3743,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Причина списания": "Write-off reason",
         "например: мировое соглашение от 01.09.2026, отказ от взыскания": "e.g. settlement agreement dated 01.09.2026, waiver of recovery",
         "Изменить начисление": "Edit charge",
+        "Виды взноса": "Fee types",
         "Исправить платёж": "Correct a payment",
         "Платёж разнесён из банка: дата и сумма — как в выписке.": "The payment came from the bank: date and amount are as in the statement.",
         "Это зачёт, подарок или списание, а не оплата — его можно только отменить.": "This is an offset, gift or write-off, not a payment — it can only be cancelled.",

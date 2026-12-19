@@ -36,10 +36,7 @@
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <h3 class="mb-0">{{ _("Оплата взносов по гаражам") }}</h3>
   <form method="get" class="d-flex align-items-center gap-2">
-    <div class="form-check mb-0 small me-2">
-      <input class="form-check-input" type="checkbox" id="withElectricity" name="electricity" value="1" {{ "checked" if electricity }} onchange="this.form.submit()">
-      <label class="form-check-label" for="withElectricity">{{ _("Электроэнергия") }}</label>
-    </div>
+    {% if flt.param is not none %}<input type="hidden" name="fees" value="{{ flt.param }}">{% endif %}
     <label class="form-label mb-0 small text-muted" for="duesYear">{{ _("Год") }}</label>
     <select class="form-select form-select-sm" style="width:auto" id="duesYear" name="year" onchange="this.form.submit()">
       {% for y in years %}
@@ -50,7 +47,9 @@
 </div>
 <p class="text-muted small">{{ _("По каждому гаражу и виду взноса — сколько начислено за выбранный год и сколько из этого уже оплачено (платежом любой даты). Включая счета прежних собственников: вопрос «оплачен ли гараж за год», а не «кем». Пеня не учитывается.") }}</p>
 
-{{ scope_tabs(scopes, scope, "finance.dues_by_garage", {"year": summary.year, "electricity": electricity|int}) }}
+{{ scope_tabs(scopes, scope, "finance.dues_by_garage", {"year": summary.year, "fees": flt.param}) }}
+{% from "finance/_fee_filter.html" import fee_filter with context %}
+{{ fee_filter(flt) }}
 
 {% if unmatched_lines %}
 <div class="card mb-4 border-warning">

@@ -1,0 +1,23 @@
+{# Галочки «какие виды взноса показывать» в отчётах (finance._fee_filter).
+   Отмеченные пишутся в адрес (?fees=…), страница пересчитывается на сервере;
+   остальное в адресе (год, охват) сохраняется. #}
+{% macro fee_filter(flt) %}
+{% if flt.types|length > 1 %}
+<div class="d-flex flex-wrap gap-3 mb-3 small" id="feeFilter" role="group" aria-label="{{ _('Виды взноса') }}">
+  {% for t in flt.types %}
+  <div class="form-check mb-0">
+    <input class="form-check-input" type="checkbox" id="feeFilter-{{ t.key }}" value="{{ t.key }}" {{ "checked" if t.checked }}>
+    <label class="form-check-label" for="feeFilter-{{ t.key }}"{% if t.key == "electricity" %} title="{{ _('Счёт за электроэнергию — один на гараж; между несколькими собственниками делится по их долям') }}"{% endif %}>{{ t.name }}</label>
+  </div>
+  {% endfor %}
+</div>
+<script>
+document.getElementById("feeFilter").addEventListener("change", function () {
+  var url = new URL(location.href), year = document.getElementById("collectionYearSelect");
+  url.searchParams.set("fees", Array.from(this.querySelectorAll("input:checked")).map(function (c) { return c.value; }).join(","));
+  if (year) url.searchParams.set("collection_year", year.value);
+  location.href = url.toString();
+});
+</script>
+{% endif %}
+{% endmacro %}

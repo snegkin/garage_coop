@@ -799,6 +799,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Пропущено, за этот год уже начислено": "Skipped, already charged for this year",
         "Пропущено, за этот год уже начислено: {n}.": "Skipped, already charged for this year: {n}.",
         "Уже начислено": "Already charged",
+        "Не начислять на гаражи без счётчика": "Do not charge garages without a meter",
         "Начислить и тем, кому за этот год уже начислено": "Also charge those already charged for this year",
         "Обычно такие счета пропускаются, чтобы взнос не начислился дважды. Отметьте, если это ещё один сбор за тот же год.": "Such accounts are normally skipped so the fee is not charged twice. Tick this if it is another levy for the same year.",
         "гаражей выбрано — если ни один не выбран, начисление пойдёт на все ваши гаражи": "garages selected — if none are selected, the charge goes to all your garages",

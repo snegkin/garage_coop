@@ -2081,7 +2081,7 @@ def mass_charge():
     площади при этом — на весь кооператив, он начисляет своим их долю.
     Счета, которым за этот год взнос уже начислен, пропускаются: начисления
     старших и председателя не складываются. Второй сбор того же вида за год —
-    отметкой charge_again.
+    отметкой charge_again. Отметка only_with_meter — только гаражам со счётчиком.
     """
     fee_types_list = database.db_session.query(FeeType).filter(
         FeeType.type_code.isnot(None), FeeType.is_penalty.is_(False), FeeType.per_garage.is_(True)
@@ -2091,7 +2091,9 @@ def mass_charge():
     # основного счёта, на который выставляются ПД-4.
     primary_bank_account = get_primary_bank_account()
     # Заброшенным не начисляется ничего — их нет и в выборе, и в делении сумм.
-    all_garages = sorted(database.db_session.query(Garage).filter(Garage.abandoned.is_(False)), key=garage_sort_key)
+    all_garages = sorted(
+        database.db_session.query(Garage).options(selectinload(Garage.meters)).filter(Garage.abandoned.is_(False)),
+        key=garage_sort_key)
     person_names = {
         garage.id: ", ".join(o.person.full_name for o in garage.ownerships)
         for garage in all_garages
@@ -2099,10 +2101,12 @@ def mass_charge():
     own_ids = supervised_garage_ids(g.user.person_id) if g.user.role != RoleEnum.CHAIRMAN else None
     own_garages = all_garages if own_ids is None else [x for x in all_garages if x.id in own_ids]
 
+    page_garages, page_all_garages = own_garages, all_garages
+
     def render(results=None):
         return render_template(
             "finance/mass_charge.html", fee_types=fee_types_list, results=results, coop=coop,
-            garages=own_garages, all_garages=all_garages, own_only=own_ids is not None,
+            garages=page_garages, all_garages=page_all_garages, own_only=own_ids is not None,
             person_names=person_names, primary_bank_account=primary_bank_account,
             budget_hints=budget_hints, approved_fees=approved_fees,
         )
@@ -2120,6 +2124,12 @@ def mass_charge():
         f = request.form
         year = int(f["year"])
         strategy = f["strategy"]
+
+        # «Не начислять на гаражи без счётчика» — их нет и в делении общей
+        # суммы. Земельный налог по кадастру от электричества не зависит.
+        if f.get("only_with_meter") and strategy != "land_tax":
+            own_garages = [x for x in own_garages if x.meters]
+            all_garages = [x for x in all_garages if x.meters]
 
         selected_ids = [int(x) for x in f.getlist("garage_id")]
         garages = [x for x in own_garages if x.id in set(selected_ids)] if selected_ids else own_garages

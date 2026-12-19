@@ -54,6 +54,13 @@
           <div class="form-text">{{ _("Обычно такие счета пропускаются, чтобы взнос не начислился дважды. Отметьте, если это ещё один сбор за тот же год.") }}</div>
         </div>
 
+        <div class="col-12" id="onlyWithMeterField">
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="only_with_meter" id="onlyWithMeter">
+            <label class="form-check-label" for="onlyWithMeter">{{ _("Не начислять на гаражи без счётчика") }}</label>
+          </div>
+        </div>
+
         <div class="col-12"><hr></div>
 
         {# Сумма из сметы года: членские разделы / целевые / вся смета — см.
@@ -132,7 +139,7 @@
 // (старшему — только свои, см. ownGarages).
 var garageData = [
 {% for g in all_garages %}
-  { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, excluded: {{ g.excluded_fee_types | map(attribute="id") | list | tojson }} },
+  { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, meter: {{ "true" if g.meters else "false" }}, excluded: {{ g.excluded_fee_types | map(attribute="id") | list | tojson }} },
 {% endfor %}
 ];
 {% set land_tax_ft = fee_types | selectattr("code", "equalto", "land_tax") | first %}
@@ -147,15 +154,20 @@ var coopData = {
 };
 
 var ownOnly = {{ own_only|tojson }};
+// «Не начислять на гаражи без счётчика»; к земельному налогу по кадастру не относится.
+function meterFits(g) {
+  return g.meter || !document.getElementById("onlyWithMeter").checked
+    || document.getElementById("strategyLandTax").checked;
+}
 // Кому начисляется: отмеченные, а без отметок — все доступные.
 function chargedGarages() {
   var available = garageData.filter(function (g) { return document.getElementById("garageCheck" + g.id); });
   var picked = available.filter(function (g) { return document.getElementById("garageCheck" + g.id).checked; });
-  return picked.length ? picked : available;
+  return (picked.length ? picked : available).filter(meterFits);
 }
 // Между кем делится общая сумма: у старшего — между всеми гаражами
 // кооператива, у председателя — между отмеченными (как finance.mass_charge).
-function shareGarages() { return ownOnly ? garageData : chargedGarages(); }
+function shareGarages() { return ownOnly ? garageData.filter(meterFits) : chargedGarages(); }
 
 (function () {
   const feeTypeField = document.getElementById("feeTypeField");
@@ -165,6 +177,7 @@ function shareGarages() { return ownOnly ? garageData : chargedGarages(); }
     const strategy = document.querySelector("input[name='strategy']:checked").value;
     feeTypeField.classList.toggle("d-none", strategy === "land_tax");
     feeTypeSelect.required = strategy !== "land_tax";
+    document.getElementById("onlyWithMeterField").classList.toggle("d-none", strategy === "land_tax");
     document.querySelectorAll(".strategy-field").forEach(function (el) { el.classList.add("d-none"); });
     document.querySelectorAll(".strategy-field-" + strategy).forEach(function (el) { el.classList.remove("d-none"); });
 
@@ -349,7 +362,7 @@ function updatePreview() {
   updateCount();
 
   // Update preview on input changes
-  document.querySelectorAll("input[name='base_amount'], input[name='base_amount_privatized'], input[name='total_amount'], select[name='round_up']").forEach(function(el) {
+  document.querySelectorAll("input[name='base_amount'], input[name='base_amount_privatized'], input[name='total_amount'], select[name='round_up'], #onlyWithMeter").forEach(function(el) {
     el.addEventListener("input", updatePreview);
     el.addEventListener("change", updatePreview);
   });

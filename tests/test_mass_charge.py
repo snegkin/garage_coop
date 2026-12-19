@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from app import database
 from app.models import (
-    RoleEnum, FeeType, Garage, GarageOwnership, GarageSupervisor, MemberAccount, Charge, Cooperative,
+    ElectricityMeter, RoleEnum, FeeType, Garage, GarageOwnership, GarageSupervisor, MemberAccount, Charge, Cooperative,
 )
 
 from tests.conftest import make_person, make_garage, make_ownership, make_user, login
@@ -138,3 +138,39 @@ def test_supervisor_charges_own_garages_and_chairman_does_not_double(app, db, cl
     assert amounts() == [[1000, 1000], [1000, 1000], [50, 1000, 1000]]
     client.post("/finance/mass-charge", data={**data, "year": "2027"})
     assert [len(x) for x in amounts()] == [3, 3, 4]
+
+
+def test_only_with_meter(app, db, client):
+    """Отметка «не начислять на гаражи без счётчика»: сумма делится только между гаражами со счётчиком."""
+    fee = FeeType(code="membership", name="Членский взнос", type_code="2")
+    db.add(fee)
+    db.flush()
+    accounts = []
+    for n in ("1", "2", "3"):
+        garage, person = make_garage(db, number=n), make_person(db, f"Владелец Гаража{n}")
+        make_ownership(db, garage, person)
+        account = MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee.id, account_number=f"300{n}")
+        db.add(account)
+        accounts.append(account)
+        if n != "3":
+            db.add(ElectricityMeter(garage_id=garage.id, meter_number=n))
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN)
+    db.commit()
+    login(client, "chair", "pass12345")
+
+    def amounts():
+        db.expire_all()
+        return [[c.amount for c in db.query(Charge).filter_by(account_id=a.id).order_by(Charge.id)] for a in accounts]
+
+    data = {"year": "2027", "fee_type_id": str(fee.id), "round_up": "0"}
+    area = {**data, "strategy": "total_area", "total_amount": "3000"}
+    # выбран только гараж без счётчика — не начисляется никому
+    client.post("/finance/mass-charge", data={**area, "only_with_meter": "on", "garage_id": str(accounts[2].garage_id)})
+    assert amounts() == [[], [], []]
+    body = client.post("/finance/mass-charge", data={**area, "only_with_meter": "on"}).get_data(as_text=True)
+    assert amounts() == [[1500], [1500], []]
+    # в форме после начисления гараж без счётчика остаётся в списке
+    assert f'id="garageCheck{accounts[2].garage_id}"' in body
+    # без отметки — всем, кому ещё не начислено
+    client.post("/finance/mass-charge", data={**data, "strategy": "coefficient", "base_amount": "100"})
+    assert amounts() == [[1500], [1500], [100]]

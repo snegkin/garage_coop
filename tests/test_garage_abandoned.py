@@ -63,7 +63,9 @@ def test_summaries_skip_it_but_keep_the_past(app, db):
     db.add(GarageSupervisor(person_id=a1.person_id, garage_id=g1.id))
     db.commit()
     assert [r["garage"].number for r in _dues_by_garage(2027)["rows"]] == ["901"]
-    assert [r["number"] for r in _garage_rows([g1, g2], 2028, True)] == ["901"]
+    assert [r["number"] for r in _garage_rows([g1, g2], 2028, False)] == ["901"]
+    # с галочкой «и гаражи без людей» — строка есть, хозяина впишут от руки
+    assert [r["number"] for r in _garage_rows([g1, g2], 2028, True)] == ["901", "902"]
     assert coverage()["orphans"] == []
 
     # старый долг не прячется

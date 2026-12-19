@@ -80,6 +80,7 @@
       {% elif with_dues %}{{ _("Баланс взносов — до начислений за {year} год, без пени.", year=year) }}{% endif %}
       {% if with_dues %}
       {% if charged_names %}{{ _("Начислено") }}: {{ charged_names|join(", ") }}.{% endif %}{% endif %}
+      {% if since %}{{ _("Оплаты и показания, внесённые с {date}, — в своих колонках, остальное — в переплате / долге.", date=fmt_date(since)) }}{% endif %}
       {% if with_power and tariff %}{{ _("Тариф на электроэнергию — {rate} ₽/кВт·ч с {date}.", rate=fmt2(tariff.rate), date=fmt_date(tariff.effective_date)) }}{% endif %}
     </p>
     <table class="print-table">
@@ -117,11 +118,13 @@
           {% if loop.first %}<td class="num" rowspan="{{ span }}">{{ signed(row.balance[kind]) }}</td>{% endif %}
           {% if with_dues %}
           <td class="num part">{% if p.dues.charged is not none %}{{ fmt2(p.dues.charged) }}{% elif p.dues.exempt %}—{% endif %}</td>
-          <td></td>
+          <td class="num">{{ fmt2(p.dues.paid) if p.dues.paid }}</td>
           {% endif %}
           {% if with_power and loop.first %}
           <td class="num part" rowspan="{{ span }}">{% if e.meter %}{{ kwh(e.reading) }}{% if e.date %}<span class="sheet-small">{{ fmt_date(e.date) }}</span>{% endif %}{% else %}—{% endif %}</td>
-          {% for _cell in range(3) %}<td class="num" rowspan="{{ span }}">{{ "—" if not e.meter and loop.index < 3 }}</td>{% endfor %}
+          <td class="num" rowspan="{{ span }}">{% if e.meter %}{{ kwh(e.fact) }}{% if e.fact_date %}<span class="sheet-small">{{ fmt_date(e.fact_date) }}</span>{% endif %}{% else %}—{% endif %}</td>
+          <td class="num" rowspan="{{ span }}">{% if e.charged is not none %}{{ fmt2(e.charged) }}{% elif not e.meter %}—{% endif %}</td>
+          <td class="num" rowspan="{{ span }}">{{ fmt2(e.paid) if e.paid }}</td>
           {% endif %}
           <td class="part"></td>
         </tr>

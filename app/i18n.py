@@ -760,6 +760,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Multiplier used for charges on this garage — e.g. 2 for a double garage, 0.5 for a small one. Default is 1.",
         "Массовое начисление": "Mass charge",
         "Бланки ведомостей": "Collection sheets",
+        "Оплаты и показания, внесённые с {date}, — в своих колонках, остальное — в переплате / долге.": "Payments and readings entered since {date} are in their own columns, the rest is in overpaid / debt.",
+        "Счёт за электроэнергию — один на гараж; между несколькими собственниками делится по их долям": "There is one electricity account per garage; co-owners split it by their shares",
         "Печать для сбора взносов и оплаты света": "Print for collecting dues and electricity payments",
         "Взносы и электроэнергия": "Dues and electricity",
         "Только взносы": "Dues only",

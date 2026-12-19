@@ -29,6 +29,7 @@
     <span class="text-muted">{{ _("Списки счетов:") }}</span>
     {{ filter_box("debt", _("с долгом")) }}
     {{ filter_box("over", _("с переплатой")) }}
+    {{ filter_box("electricity", _("электроэнергия")) }}
     {% if collection_years %}
     <span class="text-muted ms-2">{{ _("Собираемость за") }}</span>
     <select class="form-select form-select-sm" style="width:auto" name="year" onchange="this.form.submit()" aria-label="{{ _('Год') }}">

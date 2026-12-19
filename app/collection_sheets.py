@@ -5,21 +5,23 @@
 за прошедший год снимают при сборе взносов на новый).
 
 Сайт заполняет только известное: гараж, ФИО, переплату или долг, последние
-показания и — если взносы года уже начислены — начисленное. Факт. показания,
-оплата и подпись остаются пустыми.
+показания. Когда взносы года начислены, начался сбор: всё внесённое с этого дня
+(оплаты, показания) показывается в своих колонках, а переплата/долг и «Было» —
+какими были к началу сбора. Чего ещё нет — пусто, под запись от руки.
 """
 import datetime as dt
 from decimal import Decimal
 
 from flask import Blueprint, abort, g, render_template, request
+from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
 from . import database
-from .accounting import balance, current_tariff, garage_fee_excluded
+from .accounting import current_tariff, garage_fee_excluded
 from .auth import roles_required
 from .i18n import translate as _
 from .models import (
-    Charge, Cooperative, ElectricityMeter, ElectricityTariffKind, Garage, GarageContact, GarageOwnership,
+    Charge, Cooperative, ElectricityMeter, ElectricityTariffKind, FeeType, Garage, GarageContact, GarageOwnership,
     GarageSupervisor, MemberAccount, Person, RoleEnum, garage_sort_key,
 )
 from .permissions import is_admin, is_chairman
@@ -40,29 +42,57 @@ def can_print() -> bool:
     return _sees_all() or bool(g.user and supervised_garage_ids(g.user.person_id))
 
 
-def _dues_cells(accounts: list[MemberAccount], garage: Garage, year: int) -> dict:
+def _collection_start(year: int) -> dt.date | None:
+    """Начало сбора за год — день первого начисления взносов этого года."""
+    return database.db_session.query(func.min(Charge.created_on)).join(MemberAccount).join(FeeType).filter(
+        Charge.year == year, FeeType.is_penalty.is_(False), FeeType.per_garage.is_(True)).scalar()
+
+
+def _paid(payments, since: dt.date | None) -> tuple[Decimal, Decimal | None]:
+    """Оплачено до начала сбора и с его начала (None — ещё ничего)."""
+    before = sum((p.amount for p in payments if since is None or p.date < since), Decimal("0"))
+    after = sum((p.amount for p in payments if since is not None and p.date >= since), Decimal("0"))
+    return before, after or None
+
+
+def _dues_cells(accounts: list[MemberAccount], garage: Garage, year: int, since: dt.date | None) -> dict:
     """Взносы человека по гаражу: баланс до начислений года year (без пени)
-    и начисленное за год (None — ещё не начислено, впишут от руки)."""
+    и оплат с начала сбора, начисленное за год (None — ещё не начислено,
+    впишут от руки) и оплаченное с начала сбора."""
     if not accounts:
-        return {"balance": None, "charged": None, "exempt": False}
+        return {"balance": None, "charged": None, "paid": None, "exempt": False}
     charges = [c for a in accounts for c in a.charges]
     of_year = [c.amount for c in charges if c.year == year]
-    paid = sum((p.amount for a in accounts for p in a.payments), Decimal("0"))
+    before, paid = _paid([p for a in accounts for p in a.payments], since)
     return {
-        "balance": paid - sum((c.amount for c in charges if c.year < year), Decimal("0")),
+        "balance": before - sum((c.amount for c in charges if c.year < year), Decimal("0")),
         "charged": sum(of_year, Decimal("0")) if of_year else None,
+        "paid": paid,
         "exempt": not of_year and all(garage_fee_excluded(garage, a.fee_type) for a in accounts),
     }
 
 
-def _electricity_cells(garage: Garage) -> dict:
-    """Электроэнергия гаража: баланс и последние показания текущего счётчика."""
-    result = {"meter": bool(garage.meters), "balance": balance(garage), "reading": None, "date": None}
+def _electricity_cells(garage: Garage, since: dt.date | None) -> dict:
+    """Электроэнергия гаража: баланс и показания текущего счётчика к началу
+    сбора; с начала сбора — новые показания, начислено по ним и оплачено."""
+    def is_new(reading) -> bool:
+        return since is not None and reading is not None and reading.reading_date >= since
+
+    charged = [c.amount for c in garage.charges if is_new(c.reading)]
+    before, paid = _paid(garage.payments, since)
+    result = {
+        "meter": bool(garage.meters), "reading": None, "date": None, "fact": None, "fact_date": None,
+        "balance": before - sum((c.amount for c in garage.charges if not is_new(c.reading)), Decimal("0")),
+        "charged": sum(charged, Decimal("0")) if charged else None, "paid": paid,
+    }
     if garage.meters:
         meter = max(garage.meters, key=lambda m: (m.installed_date or dt.date.min, m.id))
-        last = max(meter.readings, key=lambda r: (r.reading_date, r.id), default=None)
-        result["reading"] = last.reading if last else meter.initial_reading
-        result["date"] = last.reading_date if last else None
+        readings = sorted(meter.readings, key=lambda r: (r.reading_date, r.id))
+        old, new = [r for r in readings if not is_new(r)], [r for r in readings if is_new(r)]
+        result["reading"] = old[-1].reading if old else meter.initial_reading
+        result["date"] = old[-1].reading_date if old else None
+        if new:
+            result["fact"], result["fact_date"] = new[-1].reading, new[-1].reading_date
     return result
 
 
@@ -80,16 +110,17 @@ def _garage_rows(garages: list[Garage], year: int, with_empty: bool) -> list[dic
         if not account.fee_type.is_penalty:
             by_owner.setdefault((account.garage_id, account.person_id), []).append(account)
     rows = []
+    since = _collection_start(year)
     for garage in garages:
         people = [
             {"name": o.person.full_name, "contact": False,
-             "dues": _dues_cells(by_owner.get((garage.id, o.person_id), []), garage, year)}
+             "dues": _dues_cells(by_owner.get((garage.id, o.person_id), []), garage, year, since)}
             for o in sorted(garage.ownerships, key=lambda o: o.person.full_name)
         ]
         if not people:
             people = [{"name": ", ".join(sorted({c.person.full_name for c in garage.contacts})),
-                       "contact": bool(garage.contacts), "dues": _dues_cells([], garage, year)}]
-        electricity = _electricity_cells(garage)
+                       "contact": bool(garage.contacts), "dues": _dues_cells([], garage, year, since)}]
+        electricity = _electricity_cells(garage, since)
         if with_empty or people[0]["name"] or electricity["meter"] or electricity["balance"]:
             known = [p["dues"]["balance"] for p in people if p["dues"]["balance"] is not None]
             dues = sum(known, Decimal("0")) if known else None
@@ -143,7 +174,7 @@ def view():
             selectinload(Garage.ownerships).selectinload(GarageOwnership.person),
             selectinload(Garage.contacts).selectinload(GarageContact.person),
             selectinload(Garage.meters).selectinload(ElectricityMeter.readings),
-            selectinload(Garage.charges), selectinload(Garage.payments), selectinload(Garage.excluded_fee_types),
+            selectinload(Garage.charges).selectinload(Charge.reading), selectinload(Garage.payments), selectinload(Garage.excluded_fee_types),
         ).filter(Garage.not_ours.is_(False)), key=garage_sort_key)
     if who == "all":
         groups = [(None, garages)]
@@ -168,5 +199,6 @@ def view():
     return render_template(
         "finance/collection_sheets.html", sheets=sheets, years=years, year=year, kind=kind, kinds=KINDS,
         options=options, who=who, with_empty=with_empty, today=today, charged_names=charged_names,
+        since=_collection_start(year),
         tariff=current_tariff(ElectricityTariffKind.MEMBER), coop=s.query(Cooperative).first(),
     )

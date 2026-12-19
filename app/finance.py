@@ -1,6 +1,7 @@
 import datetime as dt
 import re
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g, abort, jsonify
 from sqlalchemy import or_, func
@@ -27,6 +28,7 @@ from .accounting import (
     get_settings, electricity_account_number, member_account_number, person_member_account_number,
     owner_index_for, balance as _balance,
     compute_land_tax, garage_fee_excluded, reallocate_member_charges, dues_due_date, get_primary_bank_account,
+    split_amount_by_shares,
 )
 
 bp = Blueprint("finance", __name__, url_prefix="/finance")
@@ -108,7 +110,63 @@ def _account_label(account: MemberAccount) -> dict:
     }
 
 
-def _account_stats(rows: list[tuple[MemberAccount, Decimal]]) -> dict:
+def _electricity_name() -> str:
+    fee_type = database.db_session.query(FeeType).filter_by(code="electricity").first()
+    return fee_type.name if fee_type else _("Электроэнергия")
+
+
+def _electricity_by_owner(garage_ids: set[int] | None = None, year: int | None = None) -> list[dict]:
+    """Электроэнергия в отчётах по взносам: её счёт — один на гараж, а здесь
+    делится между собственниками по их долям. -> [{label (как
+    _account_label), charged, paid}]. year — начислено за год и собрано из
+    этого по конец года; без year — все начисления и оплаты. Собственников
+    нет — одной строкой на гараж."""
+    garages = database.db_session.query(Garage).options(
+        selectinload(Garage.ownerships).selectinload(GarageOwnership.person), selectinload(Garage.account),
+        selectinload(Garage.meters), selectinload(Garage.payments),
+        selectinload(Garage.charges).selectinload(Charge.allocations).selectinload(ChargeAllocation.payment),
+    ).filter(*([] if garage_ids is None else [Garage.id.in_(garage_ids)]))
+    result = []
+    for garage in garages:
+        if year is None:
+            if not garage.meters and not garage.charges and not garage.payments:
+                continue
+            charged = sum((c.amount for c in garage.charges), Decimal("0"))
+            paid = sum((p.amount for p in garage.payments), Decimal("0"))
+        else:
+            charges = [c for c in garage.charges if c.year == year]
+            if not charges:
+                continue
+            charged = sum((c.amount for c in charges), Decimal("0"))
+            paid = sum((a.amount for c in charges for a in c.allocations if a.payment.date <= dt.date(year, 12, 31)),
+                       Decimal("0"))
+        label = {"id": None, "garage_id": garage.id, "garage": garage.number,
+                 "number": garage.account.account_number if garage.account else "—"}
+        owners = {o.person_id: o for o in sorted(garage.ownerships, key=lambda o: o.person.full_name)}
+        if not owners:
+            # person_id — свой у каждого гаража: группировка по владельцу не слепит их в одного.
+            result.append({"label": {**label, "person": _("Собственник не указан"), "person_id": -garage.id},
+                           "charged": charged, "paid": paid})
+            continue
+        total_share = sum((o.share for o in owners.values()), Decimal("0"))
+        shares = {pid: o.share / total_share for pid, o in owners.items()}
+        charged_parts, paid_parts = split_amount_by_shares(charged, shares), split_amount_by_shares(paid, shares)
+        for person_id, ownership in owners.items():
+            result.append({"label": {**label, "person": ownership.person.full_name, "person_id": person_id},
+                           "charged": charged_parts[person_id], "paid": paid_parts[person_id]})
+    return result
+
+
+def _with_electricity() -> bool:
+    """Галочка «Электроэнергия» в отчётах по взносам; по умолчанию снята."""
+    return request.args.get("electricity") == "1"
+
+
+def _electricity_years() -> list[int]:
+    return [y for (y,) in database.db_session.query(Charge.year).filter(Charge.garage_id.isnot(None)).distinct()]
+
+
+def _account_stats(rows: list[tuple[MemberAccount, Decimal]], electricity: list[dict] = ()) -> dict:
     """Статистика по видам счетов для finance/member_account_stats.html — считается
     из уже посчитанных балансов (rows), без отдельных SQL-запросов.
 
@@ -118,14 +176,16 @@ def _account_stats(rows: list[tuple[MemberAccount, Decimal]]) -> dict:
 
     accounts — счета с ненулевым балансом (долг или переплата) для
     разворачиваемой строки вида взноса: сначала самые большие долги, потом
-    переплаты по убыванию; счета с нулевым балансом не показываются."""
-    by_type: dict[int, dict] = {}
-    for account, balance in rows:
-        if account.is_archived:
-            continue
-        ft = account.fee_type
-        stat = by_type.setdefault(ft.id, {
-            "name": ft.name, "count": 0, "debt_count": 0, "overpay_count": 0,
+    переплаты по убыванию; счета с нулевым балансом не показываются.
+
+    electricity — электроэнергия по владельцам (_electricity_by_owner), ещё
+    один вид взноса."""
+    entries = [(a.fee_type_id, a.fee_type.name, _account_label(a), balance) for a, balance in rows if not a.is_archived]
+    entries += [("electricity", _electricity_name(), r["label"], r["paid"] - r["charged"]) for r in electricity]
+    by_type: dict = {}
+    for type_id, type_name, label, balance in entries:
+        stat = by_type.setdefault(type_id, {
+            "name": type_name, "count": 0, "debt_count": 0, "overpay_count": 0,
             "total_debt": Decimal("0"), "total_overpay": Decimal("0"), "total_balance": Decimal("0"),
             "accounts": [],
         })
@@ -138,7 +198,7 @@ def _account_stats(rows: list[tuple[MemberAccount, Decimal]]) -> dict:
             stat["overpay_count"] += 1
             stat["total_overpay"] += balance
         if balance != 0:
-            stat["accounts"].append({**_account_label(account), "balance": balance})
+            stat["accounts"].append({**label, "balance": balance})
     for stat in by_type.values():
         stat["accounts"].sort(key=lambda a: (a["balance"] > 0, -abs(a["balance"])))
     by_type_list = sorted(by_type.values(), key=lambda s: s["name"])
@@ -158,7 +218,7 @@ def _own_accounts(garage_ids: set[int] | None) -> list:
     return [] if garage_ids is None else [MemberAccount.garage_id.in_(garage_ids)]
 
 
-def account_stats_now(garage_ids: set[int] | None = None) -> dict:
+def account_stats_now(garage_ids: set[int] | None = None, electricity: bool = False) -> dict:
     """_account_stats по всем действующим счетам (или только счетам гаражей
     garage_ids) на сегодня — для «Статистики взносов» и годового отчёта
     председателя."""
@@ -170,7 +230,7 @@ def account_stats_now(garage_ids: set[int] | None = None) -> dict:
         .filter(MemberAccount.is_archived.is_(False), *_own_accounts(garage_ids))
         .all()
     )
-    return _account_stats([(a, _balance(a)) for a in accs])
+    return _account_stats([(a, _balance(a)) for a in accs], _electricity_by_owner(garage_ids) if electricity else [])
 
 
 def collection_rate_at_due(progress: dict | None) -> float | None:
@@ -182,22 +242,22 @@ def collection_rate_at_due(progress: dict | None) -> float | None:
     return next((p["rate"] for p in reversed(progress["points"]) if p["date"] <= progress["due_date_iso"]), 0.0)
 
 
-def _collection_years() -> list[int]:
+def _collection_years(electricity: bool = False) -> list[int]:
     """Годы, за которые есть хоть одно начисление по активным счетам
     членов (без пени) — список для выбора года на графике собираемости,
-    по возрастанию."""
-    return [
+    по возрастанию. electricity — и годы начислений за электроэнергию."""
+    years = {
         y for (y,) in database.db_session.query(Charge.year)
         .join(MemberAccount, Charge.account_id == MemberAccount.id)
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
         .filter(MemberAccount.is_archived.is_(False), FeeType.is_penalty.is_(False))
         .distinct()
-        .order_by(Charge.year)
-        .all()
-    ]
+    }
+    return sorted(years | set(_electricity_years() if electricity else []))
 
 
-def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[int] | None = None) -> dict | None:
+def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[int] | None = None,
+                         electricity: bool = False) -> dict | None:
     """
     Собираемость взносов ВНУТРИ одного выбранного года — по активным
     счетам членов (без пени), нарастающим итогом ПО ДНЯМ: какая доля
@@ -244,6 +304,9 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
     нечего показывать. Даты в возвращаемых точках — уже ISO-строки (не
     date), чтобы результат можно было напрямую отдать в шаблон через
     |tojson.
+
+    electricity — добавить электроэнергию отдельным видом взноса, по
+    владельцам гаражей (_electricity_by_owner).
     """
     charged_by_account = (
         database.db_session.query(MemberAccount.id, func.sum(Charge.amount))
@@ -266,6 +329,9 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
         name, total = charged_by_type_map.get(ft.id, (ft.name, Decimal("0")))
         charged_by_type_map[ft.id] = (name, total + amount)
     charged_by_type = [(ft_id, name, amount) for ft_id, (name, amount) in charged_by_type_map.items()]
+    power = _electricity_by_owner(garage_ids, year) if electricity else []
+    if power:
+        charged_by_type.append(("electricity", _electricity_name(), sum((r["charged"] for r in power), Decimal("0"))))
     total_charged = sum((amount for _id, _name, amount in charged_by_type), Decimal("0"))
     if total_charged == 0:
         return None
@@ -285,8 +351,18 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
         )
         .all()
     )
+    if power:
+        # Для кривой — по дням; на владельцев не делится, дневная сумма та же.
+        allocations += [
+            (amount, date, "electricity", None) for amount, date in
+            database.db_session.query(ChargeAllocation.amount, Payment.date)
+            .join(Charge, ChargeAllocation.charge_id == Charge.id)
+            .join(Payment, ChargeAllocation.payment_id == Payment.id)
+            .filter(Charge.garage_id.isnot(None), Charge.year == year, Payment.date <= year_end,
+                    *([] if garage_ids is None else [Charge.garage_id.in_(garage_ids)]))
+        ]
     paid_by_day: dict[dt.date, Decimal] = {}
-    paid_by_type: dict[int, Decimal] = {}
+    paid_by_type: dict = {}
     paid_by_account: dict[int, Decimal] = {}
     for amount, payment_date, fee_type_id, account_id in allocations:
         payment_date = max(payment_date, year_start)  # аванс с прошлых лет — собрано на 1 января
@@ -303,16 +379,18 @@ def _collection_progress(coop: Cooperative | None, year: int, garage_ids: set[in
             "debt": float(charged - collected), "rate": _rate(collected, charged),
         }
 
-    debtors_by_type: dict[int, list[dict]] = {}
-    for acc_id, charged in charged_by_account:
-        collected = paid_by_account.get(acc_id, Decimal("0"))
+    debtors_by_type: dict = {}
+    for type_id, label, charged, collected in [
+        *((accounts[acc_id].fee_type_id, _account_label(accounts[acc_id]), charged,
+           paid_by_account.get(acc_id, Decimal("0"))) for acc_id, charged in charged_by_account),
+        *(("electricity", r["label"], r["charged"], r["paid"]) for r in power),
+    ]:
         if collected >= charged:
             continue
-        account = accounts[acc_id]
         row = _type_row("", charged, collected)
         del row["name"]
-        row.update(_account_label(account), status="partial" if collected > 0 else "unpaid")
-        debtors_by_type.setdefault(account.fee_type_id, []).append(row)
+        row.update(label, status="partial" if collected > 0 else "unpaid")
+        debtors_by_type.setdefault(type_id, []).append(row)
     for debtors in debtors_by_type.values():
         debtors.sort(key=lambda r: -r["debt"])
 
@@ -369,7 +447,8 @@ def member_account_stats():
     # Год для графика собираемости — из query-параметра (переключатель на
     # странице, обычный GET, без AJAX), иначе последний год с начислениями
     # (обычно текущий) — самый вероятный интерес правления по умолчанию.
-    collection_years = _collection_years()
+    electricity = _with_electricity()
+    collection_years = _collection_years(electricity)
     collection_year = request.args.get("collection_year", type=int)
     if collection_year not in collection_years:
         collection_year = collection_years[-1] if collection_years else dt.date.today().year
@@ -377,9 +456,9 @@ def member_account_stats():
     own = data_scope()
     return render_template(
         "finance/member_account_stats.html", scopes=own["scopes"], scope=own["scope"],
-        account_stats=account_stats_now(own["garage_ids"]),
+        account_stats=account_stats_now(own["garage_ids"], electricity), electricity=electricity,
         collection_years=collection_years, collection_year=collection_year,
-        collection_progress=_collection_progress(coop, collection_year, own["garage_ids"]),
+        collection_progress=_collection_progress(coop, collection_year, own["garage_ids"], electricity),
     )
 
 
@@ -408,17 +487,19 @@ def member_account_stats_print():
     кнопка «Печать» на странице передаёт их текущее состояние.
     """
     own = data_scope()
-    stats = account_stats_now(own["garage_ids"])
+    electricity = _with_electricity()
+    stats = account_stats_now(own["garage_ids"], electricity)
     coop = database.db_session.query(Cooperative).first()
-    collection_years = _collection_years()
+    collection_years = _collection_years(electricity)
     year = request.args.get("year", type=int)
     if year not in collection_years:
         year = collection_years[-1] if collection_years else dt.date.today().year
-    progress = _collection_progress(coop, year, own["garage_ids"])
+    progress = _collection_progress(coop, year, own["garage_ids"], electricity)
 
     rate_at_due = collection_rate_at_due(progress)
 
     shown = {key: request.args.get(key, "1") == "1" for key in ("debt", "over", "unpaid", "partial")}
+    shown["electricity"] = electricity
     debt_accounts = _group_by_owner([
         dict(a, fee_type=s["name"], amount=-a["balance"])
         for s in stats["by_type"] for a in s["accounts"] if a["balance"] < 0
@@ -453,28 +534,28 @@ def collection_progress_data():
     одного графика, только сам график перерисовывается через fetch().
     """
     year = request.args.get("year", type=int)
-    if year is None or year not in _collection_years():
+    electricity = _with_electricity()
+    if year is None or year not in _collection_years(electricity):
         abort(404)
     coop = database.db_session.query(Cooperative).first()
-    return jsonify(_collection_progress(coop, year, data_scope()["garage_ids"]))
+    return jsonify(_collection_progress(coop, year, data_scope()["garage_ids"], electricity))
 
 
-def _dues_years() -> list[int]:
+def _dues_years(electricity: bool = False) -> list[int]:
     """Годы, за которые есть начисления по гаражным счетам членов (без
     пени, вместе с архивными счетами) — для выбора года в сводке
     «Оплата взносов по гаражам», по возрастанию."""
-    return [
+    years = {
         y for (y,) in database.db_session.query(Charge.year)
         .join(MemberAccount, Charge.account_id == MemberAccount.id)
         .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
         .filter(MemberAccount.garage_id.is_not(None), FeeType.is_penalty.is_(False))
         .distinct()
-        .order_by(Charge.year)
-        .all()
-    ]
+    }
+    return sorted(years | set(_electricity_years() if electricity else []))
 
 
-def _dues_by_garage(year: int, garage_ids: set[int] | None = None) -> dict:
+def _dues_by_garage(year: int, garage_ids: set[int] | None = None, electricity: bool = False) -> dict:
     """
     Сводка «Оплата взносов по гаражам» за один год: для каждой пары (гараж,
     вид взноса) — начислено за этот год и сколько из этого уже погашено
@@ -483,7 +564,8 @@ def _dues_by_garage(year: int, garage_ids: set[int] | None = None) -> dict:
     начисления. Счета считаются ВМЕСТЕ С архивными: за прошлые годы
     начисления лежат на счёте прежнего собственника, а вопрос здесь —
     «оплачен ли гараж за этот год», не «кем». Счета без гаража
-    (FeeType.per_garage=False) сюда не попадают.
+    (FeeType.per_garage=False) сюда не попадают. electricity — ещё и
+    колонка электроэнергии (счёт гаража).
     """
     allocated = (
         database.db_session.query(
@@ -518,6 +600,18 @@ def _dues_by_garage(year: int, garage_ids: set[int] | None = None) -> dict:
         database.db_session.query(FeeType).filter(FeeType.id.in_(fee_type_ids)).order_by(FeeType.name).all()
         if fee_type_ids else []
     )
+    if electricity:
+        power = (
+            database.db_session.query(Charge.garage_id, func.sum(Charge.amount), func.sum(func.coalesce(allocated.c.paid, 0)))
+            .outerjoin(allocated, allocated.c.charge_id == Charge.id)
+            .filter(Charge.garage_id.isnot(None), Charge.year == year,
+                    *([] if garage_ids is None else [Charge.garage_id.in_(garage_ids)]))
+            .group_by(Charge.garage_id).all()
+        )
+        for garage_id, charged, paid in power:
+            raw.setdefault(garage_id, {})["electricity"] = (Decimal(charged), Decimal(paid))
+        if power:
+            fee_types = [*fee_types, SimpleNamespace(id="electricity", name=_electricity_name())]
 
     garages = (
         database.db_session.query(Garage)
@@ -588,7 +682,8 @@ def dues_by_garage():
     """
     # Год — из query-параметра (селект на странице, обычный GET), иначе
     # последний год с начислениями — как у графика собираемости.
-    years = _dues_years()
+    electricity = _with_electricity()
+    years = _dues_years(electricity)
     year = request.args.get("year", type=int)
     if year not in years:
         year = years[-1] if years else dt.date.today().year
@@ -596,7 +691,7 @@ def dues_by_garage():
     own = data_scope()
     return render_template(
         "finance/dues_by_garage.html", scopes=own["scopes"], scope=own["scope"],
-        years=years, summary=_dues_by_garage(year, own["garage_ids"]),
+        years=years, summary=_dues_by_garage(year, own["garage_ids"], electricity), electricity=electricity,
         unmatched_lines=_unmatched_statement_credits(),
     )
 

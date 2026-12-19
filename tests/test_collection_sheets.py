@@ -75,7 +75,7 @@ def test_numbers(app, db):
     # пустой гараж 104 — только по галочке
     assert [r["number"] for r in rows] == ["101", "102", "103"]
     assert [r["number"] for r in _garage_rows(garages, 2027, True)][-1] == "104"
-    assert rows[0]["people"][0]["dues"] == {"balance": Decimal("-500"), "charged": None, "exempt": False}
+    assert rows[0]["people"][0]["dues"] == {"balance": Decimal("-500"), "charged": None, "paid": None, "exempt": False}
     assert rows[0]["electricity"]["reading"] == 10 and rows[0]["electricity"]["date"] is None
     assert rows[1]["people"][0]["contact"] and not rows[1]["electricity"]["meter"]
 
@@ -93,3 +93,31 @@ def test_numbers(app, db):
     db.expire_all()
     row = _garage_rows(garages[:1], 2027, False)[0]
     assert row["balance"] == {"both": Decimal("-380"), "dues": Decimal("-500"), "electricity": Decimal("120")}
+
+
+def test_paid_since_collection_start(app, db):
+    """Внесённое с дня начисления взносов года — в «Оплачено»/«Факт», а не в переплате."""
+    garages, account = _setup(db)
+    meter = ElectricityMeter(garage_id=garages[0].id, meter_number="1", initial_reading=Decimal("10"))
+    db.add(meter)
+    db.flush()
+    start = dt.date(2026, 12, 19)
+    reading = ElectricityReading(meter_id=meter.id, reading=Decimal("30"), reading_date=start)
+    db.add(reading)
+    db.flush()
+    db.add_all([
+        Charge(account_id=account.id, year=2026, amount=Decimal("1380")),
+        Charge(account_id=account.id, year=2027, amount=Decimal("1000"), created_on=start),
+        Payment(account_id=account.id, amount=Decimal("380"), date=dt.date(2026, 12, 18)),
+        Payment(account_id=account.id, amount=Decimal("2000"), date=start),
+        Charge(garage_id=garages[0].id, year=2026, amount=Decimal("130"), reading_id=reading.id),
+        Payment(garage_id=garages[0].id, amount=Decimal("150"), date=start),
+    ])
+    db.commit()
+    db.expire_all()
+    row = _garage_rows(garages[:1], 2027, False)[0]
+    assert row["people"][0]["dues"] == {
+        "balance": Decimal("-1000"), "charged": Decimal("1000"), "paid": Decimal("2000"), "exempt": False}
+    e = row["electricity"]
+    assert (e["reading"], e["fact"], e["charged"], e["paid"], e["balance"]) == (10, 30, 130, 150, 0)
+    assert row["balance"]["both"] == -1000

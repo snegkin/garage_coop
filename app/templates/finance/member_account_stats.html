@@ -24,13 +24,19 @@
 
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3 class="mb-0">{{ _("Статистика взносов") }}</h3>
+  <div class="d-flex align-items-center gap-3">
+  <div class="form-check mb-0 small">
+    <input class="form-check-input" type="checkbox" id="withElectricity" {{ "checked" if electricity }}>
+    <label class="form-check-label" for="withElectricity" title="{{ _('Счёт за электроэнергию — один на гараж; между несколькими собственниками делится по их долям') }}">{{ _("Электроэнергия") }}</label>
+  </div>
   {% if account_stats.by_type or collection_years %}
-  <a class="btn btn-outline-secondary" id="statsPrintLink" href="{{ url_for('finance.member_account_stats_print', year=collection_year, scope=scope) }}"
+  <a class="btn btn-outline-secondary" id="statsPrintLink" href="{{ url_for('finance.member_account_stats_print', year=collection_year, scope=scope, electricity=electricity|int) }}"
      title="{{ _('Печатная версия с пояснениями: списки счетов — по отмеченным галочкам, собираемость — за выбранный год') }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
   {% endif %}
+  </div>
 </div>
 
-{{ scope_tabs(scopes, scope, "finance.member_account_stats", {"collection_year": collection_year}) }}
+{{ scope_tabs(scopes, scope, "finance.member_account_stats", {"collection_year": collection_year, "electricity": electricity|int}) }}
 {% if not account_stats.by_type and not collection_years %}
 <p class="text-muted">{{ _("Счетов пока нет.") }}</p>
 {% endif %}
@@ -80,7 +86,7 @@
           {% set kind = "debt" if a.balance < 0 else "over" %}
           <tr class="stat-acc small" data-group="{{ group }}" data-kind="{{ kind }}" hidden>
             <td colspan="6">
-              <span class="stat-dot stat-{{ kind }}"></span><a href="{{ url_for('finance.member_account_detail', account_id=a.id) }}">{% if a.garage %}№{{ a.garage }} · {% endif %}{{ a.person }}</a>
+              <span class="stat-dot stat-{{ kind }}"></span><a href="{{ url_for('finance.member_account_detail', account_id=a.id) if a.id else url_for('garages.detail', garage_id=a.garage_id, tab='account') }}">{% if a.garage %}№{{ a.garage }} · {% endif %}{{ a.person }}</a>
               <span class="text-muted ms-1">{{ _("ЛС") }} {{ a.number }}</span>
             </td>
             <td class="text-end stat-{{ kind }}">{{ fmt2(a.balance) }} ₽</td>
@@ -209,6 +215,14 @@ window.statTables = (function () {
 })();
 statTables.init(document.getElementById("accountStats"));
 
+// «Электроэнергия» — пересчёт обеих таблиц и графика на сервере, год сохраняется.
+document.getElementById("withElectricity").addEventListener("change", function () {
+  var url = new URL(location.href), year = document.getElementById("collectionYearSelect");
+  url.searchParams.set("electricity", this.checked ? "1" : "0");
+  if (year) url.searchParams.set("collection_year", year.value);
+  location.href = url.toString();
+});
+
 // «Печать» — печатная версия с теми же галочками и годом, что сейчас на странице.
 (function () {
   var link = document.getElementById("statsPrintLink");
@@ -239,12 +253,13 @@ statTables.init(document.getElementById("accountStats"));
   var breakdown = document.getElementById("collectionBreakdown");
   if (!yearSelect || !canvas) return;
 
-  var dataUrl = {{ url_for("finance.collection_progress_data", scope=scope) | tojson }};
+  var dataUrl = {{ url_for("finance.collection_progress_data", scope=scope, electricity=electricity|int) | tojson }};
   var duePrefix = {{ _("Пунктиром — крайний срок оплаты взносов по уставу в этом году") | tojson }};
   var noDueText = {{ _("Крайний срок оплаты взносов не задан в реквизитах кооператива.") | tojson }};
   var noChargesText = {{ _("За этот год не было начислений.") | tojson }};
   var totalLabel = {{ _("Итого") | tojson }};
   var accountLabel = {{ _("ЛС") | tojson }};
+  var garageUrl = {{ url_for("garages.detail", garage_id=0, tab="account") | tojson }};
   var accountUrl = {{ url_for("finance.member_account_detail", account_id=0) | tojson }};
   // Разделитель дробной части — как у серверного fmt2 (по локали).
   var decimalSep = {{ fmt2(0)[1:2] | tojson }};
@@ -293,7 +308,7 @@ statTables.init(document.getElementById("accountStats"));
     var dot = document.createElement("span");
     dot.className = "stat-dot stat-" + a.status;
     var link = document.createElement("a");
-    link.href = accountUrl.replace(/0$/, String(a.id));
+    link.href = a.id ? accountUrl.replace(/0$/, String(a.id)) : garageUrl.replace("/0?", "/" + a.garage_id + "?");
     link.textContent = (a.garage ? "№" + a.garage + " · " : "") + a.person;
     var number = document.createElement("span");
     number.className = "text-muted ms-1";

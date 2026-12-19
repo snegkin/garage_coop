@@ -90,7 +90,8 @@ def _coalesce_target(action: str, entity_type: str | None, entity_id: int | None
     сущности (кем бы ни сделана), если она от того же пользователя, не
     старше COALESCE_WINDOW и это та же правка или создание этой сущности
     (wiki.create → wiki.edit, power.reading_add → power.reading_edit).
-    Чужая запись между правками разрывает цепочку.
+    Чужая запись между правками разрывает цепочку. Правки платежей и
+    начислений не вливаются никогда: у них важно «было → стало».
 
     Сохранение настроек (_is_settings_action) — последняя запись того же
     действия, если она того же пользователя и не старше COALESCE_WINDOW."""
@@ -108,6 +109,8 @@ def _coalesce_target(action: str, entity_type: str | None, entity_id: int | None
         if dt.datetime.utcnow() - last.created_at > COALESCE_WINDOW:
             return None
         return last
+    if action in ("payment.edit", "charge.edit"):
+        return None
     if not _is_edit_action(action) or entity_type is None or entity_id is None or user is None:
         return None
     last = (

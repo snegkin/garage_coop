@@ -296,8 +296,8 @@ def ask_reading(settings, max_user_id, user: User, garage: Garage, value: Decima
         return
     last = latest_reading(meter)
     baseline = last.reading if last else meter.initial_reading
-    if baseline is not None and value <= baseline:
-        _send(settings, max_user_id, f"Гараж №{garage.number}: показания должны быть больше прежних ({_fmt(baseline)}"
+    if baseline is not None and value < baseline:
+        _send(settings, max_user_id, f"Гараж №{garage.number}: показания не могут быть меньше прежних ({_fmt(baseline)}"
               + (f" от {last.reading_date.strftime('%d.%m.%Y')}" if last else "") + ").")
         return
     if photo_id is None:
@@ -334,15 +334,15 @@ def _apply(kind: str, payload: dict, user: User, receipt: str | None = None) -> 
 
 def confirm_reading(user: User, parts: list[str]) -> str:
     _tag, garage_id, value, day, photo_id, meter_number = (parts + [""] * 6)[:6]
+    photo = database.db_session.get(MeterPhoto, int(photo_id)) if photo_id and photo_id != "0" else None
+    if photo is not None and (photo.reading_id is not None or photo.uploaded_by_user_id != user.id):
+        photo = None
     entry = _apply("reading", {"garage_id": int(garage_id), "meter_number": meter_number, "value": value,
-                               "date": day}, user)
-    if entry.status == "applied" and photo_id and photo_id != "0":
-        photo = database.db_session.get(MeterPhoto, int(photo_id))
-        reading_id = entry.entity_id
-        if photo is not None and photo.reading_id is None and photo.uploaded_by_user_id == user.id:
-            from .models import ElectricityReading
-            reading = database.db_session.get(ElectricityReading, reading_id)
-            photo.garage_id, photo.meter_id, photo.reading_id = int(garage_id), reading.meter_id, reading.id
+                               "date": day, "with_photo": photo is not None}, user)
+    if entry.status == "applied" and photo is not None:
+        from .models import ElectricityReading
+        reading = database.db_session.get(ElectricityReading, entry.entity_id)
+        photo.garage_id, photo.meter_id, photo.reading_id = int(garage_id), reading.meter_id, reading.id
     if entry.status == "applied":
         return f"Внесено: {entry.message}"
     return f"Не внесено: {entry.message}\nЗапись ждёт решения на сайте («Записи без сети»)."

@@ -1,0 +1,9 @@
+{# Поле «Сумма» формы платежа. Долг не подставляется сам: вносят столько,
+   сколько дали, лишнее уходит в переплату; закрыть ровно долг — кнопкой. #}
+{% macro payment_amount(balance) %}
+<label class="form-label small mb-1" for="paymentAmount">{{ _("Сумма") }}</label>
+<input class="form-control form-control-sm" inputmode="decimal" name="amount" id="paymentAmount" required>
+{% if balance is not none and balance < 0 %}
+<button type="button" class="btn btn-link btn-sm p-0 text-start" onclick="this.form.elements.amount.value = '{{ '%.2f'|format(-balance) }}'">{{ _("весь долг: {amount} ₽", amount=fmt2(-balance)) }}</button>
+{% endif %}
+{% endmacro %}

@@ -974,7 +974,7 @@
       var value = num(raw);
       if (raw && value == null) fail("Показания — числом.");
       if (value == null && !photoFile) fail("Укажите показания или приложите фото счётчика.");
-      if (value != null && m.last != null && value <= m.last) fail("Показания должны быть больше последних (" + m.last + "). Если счётчик заменили — сначала внесите новый счётчик.");
+      if (value != null && m.last != null && value < m.last) fail("Показания не могут быть меньше последних (" + m.last + "). Если счётчик заменили — сначала внесите новый счётчик.");
       if (f.date.value > today()) fail("Дата снятия не может быть в будущем.");
       if (m.date && f.date.value < m.date) fail("Дата снятия раньше последнего показания (" + date(m.date) + ").");
       var used = value != null && m.last != null ? value - m.last : 0;

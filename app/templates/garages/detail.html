@@ -777,10 +777,12 @@
     <form method="post" action="{{ url_for('garages.add_payment', garage_id=garage.id) }}" class="border rounded p-3 bg-body" data-ajax>
       <div class="row g-2">
         <div class="col-4">
-          <input class="form-control form-control-sm" type="date" name="date" value="{{ today.isoformat() }}" required>
+          <label class="form-label small mb-1" for="paymentDate">{{ _("Дата") }}</label>
+          <input class="form-control form-control-sm" type="date" name="date" id="paymentDate" value="{{ today.isoformat() }}" required>
         </div>
         <div class="col-4">
-          <select class="form-select form-select-sm" name="payer_person_id">
+          <label class="form-label small mb-1" for="paymentPayer">{{ _("Плательщик") }}</label>
+          <select class="form-select form-select-sm" name="payer_person_id" id="paymentPayer">
             <option value="">— {{ _("плательщик") }} —</option>
             {% for o in owners_sorted %}
             <option value="{{ o.person.id }}" {{ "selected" if o.person.id == default_payer_id else "" }}>{{ o.person.full_name }}</option>
@@ -788,10 +790,12 @@
           </select>
         </div>
         <div class="col-4">
-          <input class="form-control form-control-sm" inputmode="decimal" name="amount" placeholder="{{ _('сумма') }}" value="{{ default_payment_amount }}" required>
+          {% from "finance/_payment_amount.html" import payment_amount with context %}
+          {{ payment_amount(account_balance) }}
         </div>
         <div class="col-12">
-          <input class="form-control form-control-sm" name="comment" placeholder="{{ _('комментарий (необязательно)') }}">
+          <label class="form-label small mb-1" for="paymentComment">{{ _("Комментарий") }}</label>
+          <input class="form-control form-control-sm" name="comment" id="paymentComment" placeholder="{{ _('комментарий (необязательно)') }}">
         </div>
       </div>
       <button class="btn btn-sm btn-primary mt-2 ms-auto d-block">{{ _("Зарегистрировать платёж") }}</button>
@@ -858,6 +862,7 @@
           <td data-sort-value="{{ pay.date if pay else '' }}">{{ fmt_date(pay.date) if pay else "" }}</td>
           <td class="text-end text-nowrap" data-sort-value="{{ pay.amount if pay else '' }}">
             {% if pay %}{{ fmt2(pay.amount) }} ₽
+            {% if row.from_payment %}<br><span class="text-muted small">{{ _("остаток от {sum} ₽", sum=fmt2(row.from_payment)) }}</span>{% endif %}
             {% if pay.from_balance %}<br><span class="text-muted small">{{ _("в т. ч. {sum} ₽ с баланса", sum=fmt2(pay.from_balance)) }}</span>{% endif %}
             {% endif %}
           </td>

@@ -105,7 +105,7 @@ def test_reading_with_confirmation(app, db, monkeypatch):
     bot = Bot(monkeypatch)
     with app.app_context():
         bot.say("15 900")
-        assert "больше прежних" in bot.last_text()
+        assert "меньше прежних" in bot.last_text()
         bot.say("15 1150")
         assert "внести 1150, расход 150 кВт·ч" in bot.last_text()
         confirm = next(b for b in bot.last_buttons() if b["text"] == "Внести")

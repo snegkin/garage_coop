@@ -34,7 +34,9 @@ from flask import Blueprint, abort, current_app, g, jsonify, render_template, re
 from . import database
 from .auth import login_required
 from .control_meters import ControlReadingError, record_control_reading
-from .garages import ReadingError, _current_meter, latest_reading, record_electricity_reading
+from .garages import (
+    ReadingError, _current_meter, find_same_reading, latest_reading, reading_message, record_electricity_reading,
+)
 from .i18n import parse_decimal, translate as _
 from .images import shrink_image
 from .meter_recognition import digits_only, extract_numbers, match_meter, reading_options
@@ -432,19 +434,21 @@ def confirm(photo_id):
     if meter is None:
         return jsonify(ok=False, error=_("Сначала добавьте счётчик.")), 400
 
-    try:
-        reading, amount = record_electricity_reading(garage, meter, value, reading_date)
-    except ReadingError as e:
-        database.db_session.rollback()
-        return jsonify(ok=False, error=str(e)), 400
+    # Показания уже внесены цифрами — фото прикладывается к ним.
+    reading = find_same_reading(meter, value, reading_date, with_photo=True)
+    if reading is not None:
+        message = _("Фото приложено к показаниям от {date}.", date=reading.reading_date.strftime("%d.%m.%Y"))
+    else:
+        try:
+            reading, amount = record_electricity_reading(garage, meter, value, reading_date)
+        except ReadingError as e:
+            database.db_session.rollback()
+            return jsonify(ok=False, error=str(e)), 400
+        message = reading_message(amount)
     photo.garage_id, photo.meter_id, photo.reading_id = garage.id, meter.id, reading.id
     photo.control_meter_id = None
     database.db_session.commit()
 
-    if amount is None:
-        message = _("Показания внесены. Сумма не рассчитана — задайте тариф на странице «Электроэнергия».")
-    else:
-        message = _("Показания внесены, начислено {amount} ₽.", amount=amount)
     return jsonify(
         ok=True, message=_("Гараж №{number}", number=garage.number) + ": " + message,
         garage_url=url_for("garages.detail", garage_id=garage.id, tab="account"),

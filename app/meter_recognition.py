@@ -307,15 +307,15 @@ def reading_options(
                 score -= 0.05  # при равенстве — как написано на фото
             if baseline is not None:
                 delta = value - baseline
-                if delta <= 0:
+                if delta < 0:
                     score -= 2
                     warnings.append("not_above_previous")
                 elif limit is not None and delta > limit:
                     score -= 1
                     warnings.append("too_high")
-                else:
+                else:  # равны прежним — тоже норма: фото к уже внесённым
                     score += 1
-                    if expected:
+                    if expected and delta:
                         # ближе к обычному расходу — лучше (до +0,3)
                         score += 0.3 / (1 + abs(float(delta - expected)) / float(expected))
             text = n.text

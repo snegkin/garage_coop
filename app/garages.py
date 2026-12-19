@@ -442,11 +442,13 @@ def detail(garage_id):
                 "reading": None,
                 "tariff": None,
                 "charge_amount": None,
-                "charge_label": _("аванс") if allocated > 0 else None,
+                "charge_label": _("переплата"),
+                "from_payment": p.amount if allocated > 0 else None,
                 "payment": {"payer": p.payer.full_name if p.payer else None, "date": p.date, "amount": unallocated,
                             "from_balance": Decimal("0")},
             })
-    ledger_rows.sort(key=lambda row: row["sort_date"], reverse=True)
+    # Переплата — над показаниями того же дня, а не между ними.
+    ledger_rows.sort(key=lambda row: (row["sort_date"], "from_payment" in row), reverse=True)
 
     # значения по умолчанию для формы «Зарегистрировать платёж»: сегодняшняя дата,
     # плательщик — тот из собственников, кто платил последним (сортировка списка
@@ -464,9 +466,6 @@ def detail(garage_id):
         reverse=True,
     )
     default_payer_id = owners_sorted[0].person_id if owners_sorted else None
-    default_payment_amount = (
-        str((-acc_balance).quantize(Decimal("0.01"))) if acc_balance is not None and acc_balance < 0 else ""
-    )
 
     # заголовок: «Гараж №N (Фамилия И.О.)» — не более 70 символов
     owner_names = ", ".join(
@@ -513,7 +512,6 @@ def detail(garage_id):
         today=today,
         owners_sorted=owners_sorted,
         default_payer_id=default_payer_id,
-        default_payment_amount=default_payment_amount,
         prev_garage=prev_garage,
         next_garage=next_garage,
         page_title=title,
@@ -1332,6 +1330,9 @@ def add_electricity_reading(garage_id):
             flash(_("Некорректная дата снятия показаний."), "danger")
             return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
 
+    if find_same_reading(current, reading_value, reading_date):
+        flash(_("Эти показания на эту дату уже внесены."), "success")
+        return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
     try:
         _reading, amount = record_electricity_reading(
             garage, current, reading_value, reading_date, f.get("comment") or None,
@@ -1341,10 +1342,7 @@ def add_electricity_reading(garage_id):
         return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
     database.db_session.commit()
 
-    if amount is None:
-        flash(_("Показания внесены. Сумма не рассчитана — задайте тариф на странице «Электроэнергия»."), "warning")
-    else:
-        flash(_("Показания внесены, начислено {amount} ₽.", amount=amount), "success")
+    flash(reading_message(amount), "warning" if amount is None else "success")
     return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
 
 
@@ -1362,11 +1360,37 @@ def latest_reading(meter: ElectricityMeter):
     )
 
 
+SAME_READING_DAYS = 31
+
+
+def find_same_reading(meter, reading_value, reading_date, with_photo=False):
+    """Последнее показание, если вносят его же ещё раз: на ту же дату либо
+    (with_photo) фото к показанию, внесённому цифрами, — не дальше
+    SAME_READING_DAYS дней. Тогда новое показание не нужно: фото
+    прикладывают к найденному. Иначе None."""
+    last = latest_reading(meter)
+    if last is None or last.reading != reading_value or reading_date > dt.date.today():
+        return None
+    if with_photo:
+        return last if last.photo is None and abs((reading_date - last.reading_date).days) <= SAME_READING_DAYS else None
+    return last if last.reading_date == reading_date else None
+
+
+def reading_message(amount) -> str:
+    """Что ответить после record_electricity_reading."""
+    if amount is None:
+        return _("Показания внесены. Сумма не рассчитана — задайте тариф на странице «Электроэнергия».")
+    if not amount:
+        return _("Показания внесены, расхода нет.")
+    return _("Показания внесены, начислено {amount} ₽.", amount=amount)
+
+
 def record_electricity_reading(garage, current, reading_value, reading_date, comment=None):
     """Проверяет и вносит показания текущего счётчика гаража с начислением
     (общая часть формы «Внести показания» и показаний по фото,
-    app/meter_photos.py). Возвращает (reading, amount); при ошибке проверки —
-    ReadingError. Не коммитит: коммит — за вызывающим (вместе со своими
+    app/meter_photos.py). Возвращает (reading, amount); amount 0 — расхода с
+    прошлого раза нет (те же показания), начисления тогда тоже нет. При
+    ошибке проверки — ReadingError. Не коммитит: коммит — за вызывающим (вместе со своими
     изменениями, например привязкой фото)."""
     if garage.power_off:
         raise ReadingError(_("Гараж №{number} отключён от сети — сначала отметьте, что он снова подключён.", number=garage.number))
@@ -1385,7 +1409,7 @@ def record_electricity_reading(garage, current, reading_value, reading_date, com
             "Дата снятия показаний не может быть раньше {date} — даты предыдущего показания (или установки счётчика).",
             date=audit.format_date(earliest),
         ))
-    if baseline is not None and reading_value <= baseline:
+    if baseline is not None and reading_value < baseline:
         raise ReadingError(_(
             "Показания не могут быть меньше предыдущих ({baseline}). Если счётчик был заменён, сначала внесите новый прибор учёта.",
             baseline=str(baseline.quantize(Decimal("0.01"))),
@@ -1409,8 +1433,8 @@ def record_electricity_reading(garage, current, reading_value, reading_date, com
         )
         net_delta = delta - deduction
         self_kwh = meter_self_consumption_kwh(garage, date_from, reading_date)
-        if tariff_rate is not None and net_delta > 0:
-            amount = ((net_delta + self_kwh) * tariff_rate).quantize(Decimal("0.01"))
+        if tariff_rate is not None and (net_delta > 0 or delta == 0):
+            amount = ((max(net_delta, Decimal("0")) + self_kwh) * tariff_rate).quantize(Decimal("0.01"))
         if deduction or is_partial:
             deduction_note = _(
                 "За вычетом {deduction} кВт·ч по узлу(ам), запитанным через этот гараж.",
@@ -1435,7 +1459,7 @@ def record_electricity_reading(garage, current, reading_value, reading_date, com
     database.db_session.add(reading)
     database.db_session.flush()  # получить reading.id для связи с начислением
 
-    if amount is not None:
+    if amount:
         electricity_fee_type = database.db_session.query(FeeType).filter_by(code="electricity").first()
         if electricity_fee_type is not None:
             database.db_session.add(Charge(
@@ -1453,7 +1477,7 @@ def record_electricity_reading(garage, current, reading_value, reading_date, com
         "electricity_reading.add",
         f"Внесены показания счётчика гаража №{garage.number}: {reading_value}"
         + (f" (задним числом, на {audit.format_date(reading_date)})" if reading_date != dt.date.today() else "")
-        + (f", начислено {audit.format_amount(amount)}" if amount is not None else ""),
+        + (f", начислено {audit.format_amount(amount)}" if amount else ""),
         entity_type="garage", entity_id=garage.id,
     )
     return reading, amount
@@ -1522,10 +1546,10 @@ def edit_last_reading(garage_id):
     if baseline is not None and tariff_rate is not None:
         delta = new_value - baseline
         net_delta = delta - deduction
-        if net_delta > 0:
+        if net_delta > 0 or delta == 0:
             # Самопотребление счётчика — как при внесении (дата не меняется).
-            amount = ((net_delta + (last_reading.meter_self_consumption or Decimal("0"))) * tariff_rate
-                      ).quantize(Decimal("0.01"))
+            amount = ((max(net_delta, Decimal("0")) + (last_reading.meter_self_consumption or Decimal("0"))) * tariff_rate
+                      ).quantize(Decimal("0.01")) or None
 
     last_reading.reading = new_value
     last_reading.tariff = tariff_rate

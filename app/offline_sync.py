@@ -204,7 +204,7 @@ def _field_note(entry: FieldEntry, day: dt.date | None = None) -> str:
 # ---------------------------------------------------------------------------
 
 def _apply_reading(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
-    from .garages import ReadingError, _current_meter, record_electricity_reading
+    from .garages import ReadingError, _current_meter, find_same_reading, record_electricity_reading
 
     garage = _garage(p)
     meter = _current_meter(garage)
@@ -222,11 +222,16 @@ def _apply_reading(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
     note = _field_note(entry, day) + (", распознано по фото" if p.get("recognized") else "")
     comment = (p.get("comment") or "").strip()
     comment = f"{comment} ({note})" if comment else _upper_first(note)
-    try:
-        reading, amount = record_electricity_reading(garage, meter, value, day, comment)
-    except ReadingError as e:
-        raise EntryProblem(str(e))
     photo = database.db_session.get(MeterPhoto, p["meter_photo_id"]) if p.get("meter_photo_id") else None
+    # Те же показания ещё раз: фото — к уже внесённым, без фото — нечего вносить.
+    with_photo = bool(photo is not None or entry.photo_path or p.get("with_photo"))
+    reading = find_same_reading(meter, value, day, with_photo)
+    same, amount = reading is not None, None
+    if not same:
+        try:
+            reading, amount = record_electricity_reading(garage, meter, value, day, comment)
+        except ReadingError as e:
+            raise EntryProblem(str(e))
     if photo is not None:  # уже заведено распознаванием (recognize_photo_entry)
         photo.garage_id, photo.meter_id, photo.reading_id, photo.taken_date = garage.id, meter.id, reading.id, day
     elif entry.photo_path:
@@ -234,7 +239,9 @@ def _apply_reading(entry: FieldEntry, p: dict) -> tuple[str, int, str]:
             uploaded_by_user_id=entry.user_id, file_path=entry.photo_path, garage_id=garage.id,
             meter_id=meter.id, reading_id=reading.id, taken_date=day,
         ))
-    message = f"Гараж №{garage.number}: {value}" + (f", начислено {amount} ₽" if amount is not None else "")
+    message = f"Гараж №{garage.number}: {value}" + (f", начислено {amount} ₽" if amount else "")
+    if same:
+        message += f" — показания от {reading.reading_date.strftime('%d.%m.%Y')} уже были" + (", фото приложено" if with_photo else "")
     return "electricity_reading", reading.id, message
 
 

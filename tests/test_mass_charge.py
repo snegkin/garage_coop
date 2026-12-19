@@ -174,3 +174,25 @@ def test_only_with_meter(app, db, client):
     # без отметки — всем, кому ещё не начислено
     client.post("/finance/mass-charge", data={**data, "strategy": "coefficient", "base_amount": "100"})
     assert amounts() == [[1500], [1500], [100]]
+
+
+def test_mass_charge_result_in_modal(app, db, client):
+    """Итог — окном поверх формы с переходом к бланкам ведомостей того же года."""
+    person = make_person(db, full_name="Окнов Иван Иванович")
+    garage = make_garage(db, number="74")
+    make_ownership(db, garage, person)
+    fee_type = FeeType(code="membership", name="Членский взнос")
+    db.add(fee_type)
+    db.flush()
+    db.add(MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee_type.id, account_number="74001"))
+    make_user(db, "chair74", "pass12345", role=RoleEnum.CHAIRMAN)
+    db.commit()
+    login(client, "chair74", "pass12345")
+
+    assert 'id="massChargeResult"' not in client.get("/finance/mass-charge").get_data(as_text=True)
+    data = {"year": "2027", "strategy": "coefficient", "fee_type_id": str(fee_type.id), "base_amount": "500"}
+    body = client.post("/finance/mass-charge", data=data).get_data(as_text=True)
+    assert 'id="massChargeResult"' in body and "Окнов Иван Иванович" in body
+    assert "/finance/collection-sheets/?year=2027" in body
+    assert "Ничего не начислено." not in body
+    assert "Ничего не начислено." in client.post("/finance/mass-charge", data=data).get_data(as_text=True)

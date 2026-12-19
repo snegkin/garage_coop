@@ -2267,21 +2267,8 @@ def mass_charge():
             "charged_rows": charged_rows,
             "skipped_rows": skipped_rows,
             "already_rows": already_rows,
+            "excluded_numbers": excluded_numbers,
             "total": sum((amount for _n, _g, amount in charged_rows), Decimal("0")),
         }
-        if charged_rows:
-            flash(_("Начислено счетов: {n}.", n=len(charged_rows)), "success")
-        if already_rows:
-            flash(_("Пропущено, за этот год уже начислено: {n}.", n=len(already_rows)), "info")
-        if excluded_numbers:
-            flash(_(
-                "Не начислялось гаражам за территорией, которым этот взнос не начисляется: {list}.",
-                list=", ".join(f"№{n}" for n in excluded_numbers),
-            ), "info")
-        if skipped_rows:
-            flash(_(
-                "Пропущено (нет лицевого счёта на этот вид взноса): {n}. Счета заводятся автоматически при добавлении собственника — проверьте вид взноса и код счёта.",
-                n=len(skipped_rows),
-            ), "warning")
 
     return render(results)

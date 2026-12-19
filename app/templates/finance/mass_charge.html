@@ -499,42 +499,101 @@ function updatePreview() {
 </script>
 
 {% if results %}
-<h5>{{ _("Результат") }}: {{ results.fee_type_name }}, {{ results.year }}</h5>
-<p>{{ _("Итого начислено") }}: <strong>{{ fmt2(results.total) }} ₽</strong> ({{ results.charged_rows|length }})</p>
-
-{% if results.charged_rows %}
-<table class="table table-sm bg-body sortable">
-  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Гараж") }}</th><th>{{ _("Сумма") }}</th></tr></thead>
+{% set result_title = results.fee_type_name ~ ", " ~ results.year %}
+{% macro result_table(rows, amount_label, status) %}
+<table class="table table-sm sortable no-export align-middle mb-0" data-result-status="{{ status }}">
+  <colgroup><col><col style="width:22%"><col style="width:26%"></colgroup>
+  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Гараж") }}</th><th class="text-end">{{ amount_label }}</th></tr></thead>
   <tbody>
-    {% for name, garage_number, amount in results.charged_rows %}
-    <tr><td>{{ name }}</td><td data-sort-value="{{ garage_number }}">№{{ garage_number }}</td><td data-sort-value="{{ amount }}">{{ fmt2(amount) }} ₽</td></tr>
+    {% for row in rows %}
+    <tr><td>{{ row[0] }}</td><td data-sort-value="{{ row[1] }}">№{{ row[1] }}</td>
+      {%- if row|length > 2 %}<td class="text-end text-nowrap" data-sort-value="{{ row[2] }}" data-export-text="{{ fmt2(row[2]) }}">{{ fmt2(row[2]) }} ₽</td>{% else %}<td class="text-end">—</td>{% endif %}</tr>
     {% endfor %}
   </tbody>
 </table>
-{% endif %}
-
-{% if results.already_rows %}
-<h6 class="mt-3">{{ _("Пропущено, за этот год уже начислено") }}</h6>
-<table class="table table-sm bg-body sortable">
-  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Гараж") }}</th><th>{{ _("Уже начислено") }}</th></tr></thead>
-  <tbody>
-    {% for name, garage_number, amount in results.already_rows %}
-    <tr><td>{{ name }}</td><td data-sort-value="{{ garage_number }}">№{{ garage_number }}</td><td data-sort-value="{{ amount }}">{{ fmt2(amount) }} ₽</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %}
-
-{% if results.skipped_rows %}
-<h6 class="text-danger mt-3">{{ _("Пропущено (нет лицевого счёта)") }}</h6>
-<table class="table table-sm bg-body sortable">
-  <thead><tr><th>{{ _("ФИО") }}</th><th>{{ _("Гараж") }}</th></tr></thead>
-  <tbody>
-    {% for name, garage_number in results.skipped_rows %}
-    <tr><td>{{ name }}</td><td data-sort-value="{{ garage_number }}">№{{ garage_number }}</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %}
+{% endmacro %}
+{# Итог начисления — окном поверх формы: сохранить в файл, распечатать или
+   перейти к бланкам ведомостей. Закрывается только кнопкой: второй раз
+   этот список не показать. #}
+<style>
+  #massChargeResult table { table-layout: fixed; }
+  body:has(#massChargeResult.show) .chat-widget-bubble { display: none; }
+  #massChargeResult td:first-child { overflow-wrap: anywhere; }
+  @media print {
+    @page { size: A4 portrait; margin: 12mm; }
+    body:has(#massChargeResult.show) > :not(#mainContent),
+    body:has(#massChargeResult.show) #mainContent > :not(#massChargeResult) { display: none !important; }
+    body:has(#massChargeResult.show) { overflow: visible !important; padding: 0 !important; }
+    body:has(#massChargeResult.show) #mainContent { max-width: none; margin: 0; padding: 0 !important; }
+    #massChargeResult.show { position: static; height: auto; overflow: visible; }
+    #massChargeResult .modal-dialog { max-width: none; width: auto; height: auto; margin: 0; transform: none; }
+    #massChargeResult .modal-content { border: 0; max-height: none; overflow: visible; display: block; }
+    #massChargeResult .modal-body { overflow: visible; padding: 0; }
+    #massChargeResult .modal-header { border: 0; padding: 0 0 3mm; }
+    #massChargeResult .modal-footer, #massChargeResult .btn-close { display: none !important; }
+    #massChargeResult .modal-content, #massChargeResult .modal-content * { background: #fff !important; color: #000 !important; }
+    #massChargeResult thead th::after { content: none !important; }
+    #massChargeResult tr { break-inside: avoid; }
+    #massChargeResult h6 { break-after: avoid; }
+  }
+</style>
+<div class="modal fade" id="massChargeResult" tabindex="-1" aria-labelledby="massChargeResultTitle" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="massChargeResultTitle">{{ _("Массовое начисление") }}: {{ result_title }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+      </div>
+      <div class="modal-body">
+        {% if results.charged_rows %}
+        <p>{{ _("Итого начислено") }}: <strong>{{ fmt2(results.total) }} ₽</strong>, {{ _("счетов: {n}", n=results.charged_rows|length) }}</p>
+        {{ result_table(results.charged_rows, _("Сумма"), _("Начислено")) }}
+        {% else %}
+        <p class="mb-0">{{ _("Ничего не начислено.") }}</p>
+        {% endif %}
+        {% if results.already_rows %}
+        <h6 class="mt-4">{{ _("Пропущено, за этот год уже начислено") }}: {{ results.already_rows|length }}</h6>
+        {{ result_table(results.already_rows, _("Уже начислено"), _("Пропущено, за этот год уже начислено")) }}
+        {% endif %}
+        {% if results.skipped_rows %}
+        <h6 class="text-danger mt-4">{{ _("Пропущено (нет лицевого счёта)") }}: {{ results.skipped_rows|length }}</h6>
+        <p class="text-muted small">{{ _("Счета заводятся автоматически при добавлении собственника — проверьте вид взноса и код счёта.") }}</p>
+        {{ result_table(results.skipped_rows, _("Сумма"), _("Пропущено (нет лицевого счёта)")) }}
+        {% endif %}
+        {% if results.excluded_numbers %}
+        <p class="text-muted small mt-4 mb-0">{{ _("Не начислялось гаражам за территорией, которым этот взнос не начисляется: {list}.", list="№" ~ results.excluded_numbers|join(", №")) }}</p>
+        {% endif %}
+      </div>
+      <div class="modal-footer">
+        {% if results.charged_rows or results.already_rows or results.skipped_rows %}
+        <button type="button" class="btn btn-primary" id="massChargeSave" title="{{ _('Скачать файл CSV') }}"><i class="bi bi-download me-1" aria-hidden="true"></i>{{ _("Сохранить") }}</button>
+        <button type="button" class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Распечатать") }}</button>
+        {% endif %}
+        <a class="btn btn-primary" href="{{ url_for('collection_sheets.view', year=results.year) }}"><i class="bi bi-table me-1" aria-hidden="true"></i>{{ _("Бланки ведомостей") }}</a>
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Закрыть") }}</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var modalEl = document.getElementById("massChargeResult");
+  var save = document.getElementById("massChargeSave");
+  // Все таблицы окна — одним файлом, чем кончилось — последней колонкой.
+  if (save) save.addEventListener("click", function () {
+    var rows = [];
+    modalEl.querySelectorAll("table[data-result-status]").forEach(function (table) {
+      tableExportData(table).rows.forEach(function (row) { rows.push(row.concat(table.dataset.resultStatus)); });
+    });
+    var header = [{{ _("ФИО")|tojson }}, {{ _("Гараж")|tojson }}, {{ _("Сумма")|tojson }}, {{ _("Результат")|tojson }}];
+    var name = {{ (_("Массовое начисление") ~ " " ~ result_title)|tojson }}.replace(/[\\/:*?"<>|]+/g, " ");
+    tableExportDownload("\uFEFF" + tableExportCsv({ header: header, rows: rows }), name + ".csv", "text/csv;charset=utf-8");
+  });
+  function show() { window.bootstrap.Modal.getOrCreateInstance(modalEl).show(); }
+  // После AJAX-подмены страница уже загружена, при обычной отправке — ещё нет.
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", show);
+  else show();
+})();
+</script>
 {% endif %}
 {% endblock %}

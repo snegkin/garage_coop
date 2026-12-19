@@ -349,6 +349,8 @@ def create_app(config_class=Config):
     app.register_blueprint(garage_map_bp)
     app.register_blueprint(persons_bp)
     app.register_blueprint(finance_bp)
+    from .collection_sheets import bp as collection_sheets_bp
+    app.register_blueprint(collection_sheets_bp)
 
     app.register_blueprint(meetings_bp)
     app.register_blueprint(cooperative_bp)

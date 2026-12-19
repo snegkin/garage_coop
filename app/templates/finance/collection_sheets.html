@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Бланки ведомостей") }}{% endblock %}
+{% block content %}
+{# Бланк для заполнения от руки (app/collection_sheets.py): панель — что и за
+   кого печатать, под ней лист. Несколько старших — каждый с новой страницы. #}
+{% set with_dues = kind != "electricity" %}
+{% set with_power = kind != "dues" %}
+{% macro signed(value) %}{% if value is not none %}{{ "+" if value > 0 }}{{ "−" if value < 0 }}{{ fmt2(value|abs) if value else "0" }}{% endif %}{% endmacro %}
+{% macro kwh(value) %}{% if value is not none %}{{ value|int if value == value|int else fmt2(value) }}{% endif %}{% endmacro %}
+<div class="no-print mb-3">
+  <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+    <h3 class="mb-0">{{ _("Бланки ведомостей") }}</h3>
+    <button class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</button>
+  </div>
+  <form method="get" class="d-flex flex-wrap align-items-center gap-2 small">
+    <select class="form-select form-select-sm" style="width:auto" name="year" onchange="this.form.submit()" aria-label="{{ _('Год') }}">
+      {% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}
+    </select>
+    <select class="form-select form-select-sm" style="width:auto" name="kind" onchange="this.form.submit()" aria-label="{{ _('Ведомость') }}">
+      {% for code, label in kinds.items() %}<option value="{{ code }}" {{ "selected" if code == kind }}>{{ _(label) }}</option>{% endfor %}
+    </select>
+    {% if options|length > 1 %}
+    <select class="form-select form-select-sm" style="width:auto;max-width:100%" name="who" onchange="this.form.submit()" aria-label="{{ _('Чья ведомость') }}">
+      {% for code, label in options %}<option value="{{ code }}" {{ "selected" if code == who }}>{{ label }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <div class="form-check mb-0 ms-1">
+      <input class="form-check-input" type="checkbox" id="sheetEmpty" name="empty" value="1" {{ "checked" if with_empty }} onchange="this.form.submit()">
+      <label class="form-check-label" for="sheetEmpty">{{ _("и гаражи без людей") }}</label>
+    </div>
+  </form>
+</div>
+
+{% set legal_orientation = "landscape" if with_power else "portrait" %}
+{% include "legal_docs/_print_style.html" %}
+<style>
+  .legal-print { padding: 10mm; line-height: 1.25; }
+  .legal-print .legal-doc { padding: 0; }
+  .legal-print .legal-doc + .legal-doc { margin-top: 12mm; }
+  .sheet-scroll { overflow-x: auto; }
+  .legal-print .sheet-head { display: flex; justify-content: space-between; gap: 8mm; font-size: 11px; margin-bottom: 2mm; }
+  .legal-print .print-title { font-size: 14px; }
+  .legal-print .sheet-note { font-size: 10px; margin: 0 0 2mm; text-align: center; }
+  .legal-print .print-table { table-layout: fixed; margin-bottom: 4mm; min-width: {{ "257mm" if with_power else "170mm" }}; }
+  .legal-print .print-table th { text-align: center; vertical-align: middle; padding: 1mm .5mm; font-size: 10px; }
+  .legal-print .print-table td { height: 8mm; padding: .5mm 1.2mm; vertical-align: middle; }
+  .legal-print .print-table td.num { white-space: nowrap; }
+  .legal-print .print-table tr { page-break-inside: avoid; break-inside: avoid; }
+  .legal-print .sheet-tail { page-break-inside: avoid; break-inside: avoid; }
+  .legal-print .sheet-total td { font-weight: bold; }
+  .legal-print .print-table .part { border-left-width: 2px; }
+  .legal-print .sheet-small { font-size: 9px; display: block; }
+  .legal-print .print-table td.sheet-sign { border: 0; padding-top: 4mm; white-space: nowrap; }
+  @media print {
+    @page { size: A4 {{ legal_orientation }}; margin: 10mm; }
+    .sheet-scroll { overflow: visible; }
+    .legal-print .print-table { min-width: 0; }
+    .legal-print .legal-doc + .legal-doc { margin-top: 0; }
+  }
+</style>
+<div class="sheet-scroll">
+<div class="legal-print">
+  {% for sheet in sheets %}
+  <div class="legal-doc">
+    <div class="sheet-head">
+      <span>{{ coop.full_name if coop }}</span>
+      <span>{{ _("по состоянию на") }} {{ fmt_date(today) }}</span>
+    </div>
+    <p class="print-title">
+      {%- if kind == "both" %}{{ _("Ведомость: взносы за {year} год, электроэнергия за {last} год", year=year, last=year - 1) }}
+      {%- elif kind == "dues" %}{{ _("Ведомость: взносы за {year} год", year=year) }}
+      {%- else %}{{ _("Ведомость: электроэнергия за {last} год", last=year - 1) }}{% endif -%}
+    </p>
+    {% if sheet.spec %}
+    <p class="sheet-note">{% if sheet.person %}{{ _("Старший") }}: {{ sheet.person.full_name }}. {% endif %}{{ _("Гаражи") }}: {{ sheet.spec }}</p>
+    {% endif %}
+    <p class="sheet-note">
+      {{ _("«+» — переплата, «−» — долг.") }}
+      {% if kind == "both" %}{{ _("Взносы и электроэнергия вместе, до начисления взносов за {year} год, без пени.", year=year) }}
+      {% elif with_dues %}{{ _("Баланс взносов — до начислений за {year} год, без пени.", year=year) }}{% endif %}
+      {% if with_dues %}
+      {% if charged_names %}{{ _("Начислено") }}: {{ charged_names|join(", ") }}.{% endif %}{% endif %}
+      {% if with_power and tariff %}{{ _("Тариф на электроэнергию — {rate} ₽/кВт·ч с {date}.", rate=fmt2(tariff.rate), date=fmt_date(tariff.effective_date)) }}{% endif %}
+    </p>
+    <table class="print-table">
+      <colgroup>
+        <col style="width:14mm"><col>
+        <col style="width:22mm">
+        {% if with_dues %}<col style="width:22mm"><col style="width:22mm">{% endif %}
+        {% if with_power %}<col style="width:22mm"><col style="width:22mm"><col style="width:22mm"><col style="width:22mm">{% endif %}
+        <col style="width:32mm">
+      </colgroup>
+      <thead>
+        {% if kind == "both" %}
+        <tr>
+          <th rowspan="2">{{ _("Гараж") }}</th><th rowspan="2">{{ _("ФИО") }}</th><th rowspan="2">{{ _("Переплата / долг") }}</th>
+          <th class="part" colspan="2">{{ _("Взносы") }} {{ year }}</th><th class="part" colspan="4">{{ _("Электроэнергия") }} {{ year - 1 }}</th>
+          <th class="part" rowspan="2">{{ _("Подпись") }}</th>
+        </tr>
+        {% endif %}
+        <tr>
+          {% if kind != "both" %}<th>{{ _("Гараж") }}</th><th>{{ _("ФИО") }}</th><th>{{ _("Переплата / долг") }}</th>{% endif %}
+          {% if with_dues %}<th class="part">{{ _("Начислено") }}</th><th>{{ _("Оплачено") }}</th>{% endif %}
+          {% if with_power %}<th class="part">{{ _("Было, кВт·ч") }}</th><th>{{ _("Факт., кВт·ч") }}</th><th>{{ _("Начислено") }}</th><th>{{ _("Оплачено") }}</th>{% endif %}
+          {% if kind != "both" %}<th class="part">{{ _("Подпись") }}</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in sheet.rows %}
+        {# Последний гараж — неразрывно с итогом и подписями, чтобы они не уходили на отдельный лист. #}
+        {% if loop.last %}</tbody><tbody class="sheet-tail">{% endif %}
+        {% set span = row.people|length %}{% set e = row.electricity %}
+        {% for p in row.people %}
+        <tr>
+          {% if loop.first %}<td rowspan="{{ span }}">{{ row.number }}</td>{% endif %}
+          <td>{{ p.name }}{% if p.contact %}<span class="sheet-small">{{ _("для связи") }}</span>{% endif %}</td>
+          {% if loop.first %}<td class="num" rowspan="{{ span }}">{{ signed(row.balance[kind]) }}</td>{% endif %}
+          {% if with_dues %}
+          <td class="num part">{% if p.dues.charged is not none %}{{ fmt2(p.dues.charged) }}{% elif p.dues.exempt %}—{% endif %}</td>
+          <td></td>
+          {% endif %}
+          {% if with_power and loop.first %}
+          <td class="num part" rowspan="{{ span }}">{% if e.meter %}{{ kwh(e.reading) }}{% if e.date %}<span class="sheet-small">{{ fmt_date(e.date) }}</span>{% endif %}{% else %}—{% endif %}</td>
+          {% for _cell in range(3) %}<td class="num" rowspan="{{ span }}">{{ "—" if not e.meter and loop.index < 3 }}</td>{% endfor %}
+          {% endif %}
+          <td class="part"></td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      <tr class="sheet-total">
+        <td colspan="2">{{ _("Итого") }}</td><td></td>
+        {% if with_dues %}<td class="part"></td><td></td>{% endif %}
+        {% if with_power %}<td class="part"></td><td></td><td></td><td></td>{% endif %}
+        <td class="part"></td>
+      </tr>
+      <tr><td class="sheet-sign" colspan="{{ {"both": 10, "dues": 6, "electricity": 8}[kind] }}">{{ _("Деньги сдал") }} ____________________ / ____________________ /&emsp;&emsp;{{ _("Принял") }} ____________________ / ____________________ /&emsp;&emsp;{{ _("Дата") }} ______________</td></tr>
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>{{ _("Гаражей для ведомости нет.") }}</p>
+  {% endfor %}
+</div>
+</div>
+{% endblock %}

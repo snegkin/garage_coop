@@ -25,6 +25,11 @@ def _always() -> bool:
     return True
 
 
+def _prints_sheets() -> bool:
+    from .collection_sheets import can_print
+    return can_print()
+
+
 @dataclass(frozen=True)
 class Item:
     title: str
@@ -65,6 +70,8 @@ SECTIONS: tuple[Section, ...] = (
         Item("Расчётные счета", "finance.bank_accounts", "bank", "Выписки и движение денег"),
         Item("Пеня", "penalty.view", "percent", "Расчёт пени за просрочку"),
         Item("Массовое начисление", "finance.mass_charge", "receipt", "Начислить взносы всем сразу", is_chairman),
+        Item("Бланки ведомостей", "collection_sheets.view", "table", "Печать для сбора взносов и оплаты света",
+             _prints_sheets),
     )),
     Section("reports", "Отчёты", "bar-chart", lambda: is_board() and is_privileged(), (
         Item("Статистика взносов", "finance.member_account_stats", "graph-up", "Сколько начислено и оплачено"),

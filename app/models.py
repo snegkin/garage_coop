@@ -2412,6 +2412,11 @@ class Garage(Base):
     # Гараж другого кооператива, попавший в реестр и на схему: проверка
     # старших о нём не напоминает (supervisors.coverage). На начисления не влияет.
     not_ours: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Заброшенный гараж: взносы и земельный налог не начисляются
+    # (accounting.garage_fee_excluded), в сводки, оплату по гаражам, бланки
+    # ведомостей и проверку старших не попадает. Прежние начисления и оплаты
+    # остаются как были — отметку можно снять.
+    abandoned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cadastral_number: Mapped[str | None] = mapped_column(String(50))       # кадастровый номер гаража
     land_cadastral_number: Mapped[str | None] = mapped_column(String(50))  # кадастровый номер участка (если приватизирован)
     privatized_land_area: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))  # площадь приватизированного участка, м²

@@ -20,6 +20,7 @@
   #gmSvg .s-debt { fill: var(--bs-danger-bg-subtle); stroke: var(--bs-danger-border-subtle); }
   #gmSvg .s-ok, #gmSvg .s-fresh, #gmSvg .s-privatized { fill: var(--bs-success-bg-subtle); stroke: var(--bs-success-border-subtle); }
   #gmSvg .s-stale { fill: var(--bs-warning-bg-subtle); stroke: var(--bs-warning-border-subtle); }
+  #gmSvg .s-abandoned { fill: var(--bs-secondary-bg); stroke: var(--bs-secondary-color); stroke-dasharray: 3 3; }
   #gmSvg .s-nometer, #gmSvg .s-notprivatized { fill: var(--bs-secondary-bg); stroke: var(--bs-border-color); }
   #gmSvg .gm-hit { stroke: var(--bs-emphasis-color) !important; stroke-width: 5 !important; }
   #gmSvg .gm-selected { stroke: var(--bs-primary) !important; stroke-width: 4 !important; }
@@ -310,7 +311,7 @@
   var garages = {{ garages_json|safe }};
   var states = {{ states_json|safe }};
   var T = {
-    inside: {{ _("в кооперативе")|tojson }}, outside: {{ _("за территорией")|tojson }}, none: {{ _("не привязан к реестру")|tojson }},
+    inside: {{ _("в кооперативе")|tojson }}, outside: {{ _("за территорией")|tojson }}, none: {{ _("не привязан к реестру")|tojson }}, abandoned: {{ _("заброшен")|tojson }},
     debt: {{ _("есть долг")|tojson }}, ok: {{ _("без долга")|tojson }},
     fresh: {{ _("показания свежие")|tojson }}, stale: {{ _("показания давно не подавались")|tojson }}, nometer: {{ _("нет счётчика")|tojson }},
     privatized: {{ _("земля приватизирована")|tojson }}, notprivatized: {{ _("земля не приватизирована")|tojson }},
@@ -343,8 +344,8 @@
   var controlMeters = {{ meters_json|safe }};
   var GLYPH = { panel: "\uf46c", lamp: "\uf468", meter: "\uf580", "switch": "\uf5d6", wifi: "\uf61c", netswitch: "\uf2ed", dvr: "\uf40c", camera: "\uf21c", mark: "\uf3e7" };
   var MODES = {
-    territory: ["inside", "outside", "none"], debt: ["debt", "ok", "none"],
-    power: ["fresh", "stale", "nometer", "none"], land: ["privatized", "notprivatized", "none"]
+    territory: ["inside", "outside", "abandoned", "none"], debt: ["debt", "ok", "abandoned", "none"],
+    power: ["fresh", "stale", "nometer", "abandoned", "none"], land: ["privatized", "notprivatized", "abandoned", "none"]
   };
   var MODE_FIELD = { territory: "territory", debt: "debt", power: "power", land: "land" };
   var NS = "http://www.w3.org/2000/svg";
@@ -442,7 +443,7 @@
   }
   function stateOf(shape) {
     if (!shape.garage_id || !states[shape.garage_id]) return "none";
-    return states[shape.garage_id][MODE_FIELD[mode]];
+    return states[shape.garage_id].abandoned ? "abandoned" : states[shape.garage_id][MODE_FIELD[mode]];
   }
   function labelOf(shape) {
     if (shape.garage_id && garageById[shape.garage_id]) return garageById[shape.garage_id].number;
@@ -656,7 +657,7 @@
     shapes.forEach(function (s) { if (s.kind === "garage") { var k = stateOf(s); counts[k] = (counts[k] || 0) + 1; } });
     box.innerHTML = "";
     MODES[mode].forEach(function (k) {
-      if (!counts[k] && k === "none") return;
+      if (!counts[k] && (k === "none" || k === "abandoned")) return;
       var span = document.createElement("span");
       var probe = el("polygon", { "class": "s-" + k }, svg);
       var cs = getComputedStyle(probe);

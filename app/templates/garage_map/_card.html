@@ -9,6 +9,7 @@
     <h5 class="card-title mb-1">
       {{ _("Гараж №{number}", number=garage.number) }}
       {% if garage.outside_territory %}<span class="badge text-bg-secondary align-middle">{{ _("вне терр.") }}</span>{% endif %}
+      {% if garage.abandoned %}<span class="badge text-bg-secondary align-middle">{{ _("заброшен") }}</span>{% endif %}
     </h5>
     {% if photos|length > 1 %}<div class="small text-muted mb-2">{{ _("Фото: {count}", count=photos|length) }}</div>{% endif %}
     <div class="mb-2">

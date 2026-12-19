@@ -118,7 +118,8 @@ def data_scope() -> dict:
     переключателя нет), scope, garage_ids — чьи данные считать, None — все."""
     s = database.db_session
     mine = supervised_garage_ids(g.user.person_id)
-    scopes = ([("mine", SCOPES["mine"], len(mine))] if mine else []) + [("all", SCOPES["all"], s.query(Garage).count())]
+    live = {gid for (gid,) in s.query(Garage.id).filter(Garage.abandoned.is_(False))}
+    scopes = ([("mine", SCOPES["mine"], len(mine & live))] if mine else []) + [("all", SCOPES["all"], len(live))]
     scope = resolve_scope("garages", [code for code, _l, _c in scopes],
                           default="all" if g.user.role == RoleEnum.CHAIRMAN else "mine")
     return {"scopes": scopes, "scope": scope, "garage_ids": mine if scope == "mine" else None}
@@ -154,7 +155,7 @@ def coverage() -> dict | None:
         return None
     garages = s.query(Garage).all()
     unassigned = [x for x in garages if x.id not in by_garage]
-    orphans = sorted((x for x in unassigned if not x.not_ours), key=garage_sort_key)
+    orphans = sorted((x for x in unassigned if not x.not_ours and not x.abandoned), key=garage_sort_key)
     shared: dict[tuple[int, ...], list[Garage]] = {}
     for x in garages:
         people = by_garage.get(x.id, [])

@@ -1142,9 +1142,9 @@ def night_hours(latitude: Decimal | float, start: dt.date, end: dt.date) -> Deci
 
 
 def garage_fee_excluded(garage: Garage, fee_type: FeeType | None) -> bool:
-    """Вид взноса не начисляется этому гаражу (Garage.excluded_fee_types —
-    у гаражей за территорией)."""
-    return fee_type is not None and any(ft.id == fee_type.id for ft in garage.excluded_fee_types)
+    """Вид взноса не начисляется этому гаражу: он заброшен либо взнос у него
+    исключён (Garage.excluded_fee_types — у гаражей за территорией)."""
+    return garage.abandoned or fee_type is not None and any(ft.id == fee_type.id for ft in garage.excluded_fee_types)
 
 
 def bank_fee_multiplier(bank_account) -> Decimal:

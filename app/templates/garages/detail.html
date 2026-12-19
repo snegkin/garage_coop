@@ -28,9 +28,15 @@
 {% endif %}
 
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h3>{{ page_title }}</h3>
+  <h3>{{ page_title }}{% if garage.abandoned and is_board() %} <span class="badge text-bg-secondary fs-6 align-middle">{{ _("заброшен") }}</span>{% endif %}</h3>
   {% if is_board() %}
-  <a class="btn btn-primary btn-icon-square" href="{{ url_for('garages.edit', garage_id=garage.id) }}" title="{{ _('Редактировать') }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+  <div class="d-flex gap-2">
+    <form method="post" action="{{ url_for('garages.set_abandoned', garage_id=garage.id) }}" data-ajax>
+      <input type="hidden" name="abandoned" value="{{ 0 if garage.abandoned else 1 }}">
+      <button class="btn btn-outline-secondary" title="{{ _('Заброшенному гаражу не начисляются взносы и налог, в сводках и ведомостях его нет. Прежние начисления и оплаты остаются.') }}">{{ _("Снять отметку «заброшен»") if garage.abandoned else _("Заброшен") }}</button>
+    </form>
+    <a class="btn btn-primary btn-icon-square" href="{{ url_for('garages.edit', garage_id=garage.id) }}" title="{{ _('Редактировать') }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+  </div>
   {% endif %}
 </div>
 

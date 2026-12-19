@@ -69,7 +69,8 @@ def _electricity_cells(garage: Garage) -> dict:
 def _garage_rows(garages: list[Garage], year: int, with_empty: bool) -> list[dict]:
     """Гаражи ведомости: {number, people: [{name, contact, dues}], electricity, balance}.
     Собственников нет — лицо для связи; нет и его (и счётчика) — гараж
-    попадает в ведомость только с with_empty (пустая строка под запись)."""
+    попадает в ведомость только с with_empty (пустая строка под запись).
+    Заброшенный — только если по нему остался долг или переплата."""
     ids = [x.id for x in garages]
     by_owner: dict[tuple[int, int], list[MemberAccount]] = {}
     accounts = database.db_session.query(MemberAccount).options(
@@ -95,6 +96,8 @@ def _garage_rows(garages: list[Garage], year: int, with_empty: bool) -> list[dic
             power = electricity["balance"] if electricity["meter"] or electricity["balance"] else None
             # Переплата/долг — одной суммой на гараж; None — счетов нет, впишут от руки.
             both = None if dues is None and power is None else (dues or Decimal("0")) + (power or Decimal("0"))
+            if garage.abandoned and not both:
+                continue
             rows.append({"number": garage.number, "people": people, "electricity": electricity,
                          "balance": {"both": both, "dues": dues, "electricity": power}})
     return rows

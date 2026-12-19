@@ -511,7 +511,8 @@ def dashboard():
         if rate is not None
     ]
     stats = {
-        "garages_count": database.db_session.query(Garage).count() if own_ids is None else len(own_ids),
+        "garages_count": database.db_session.query(Garage).filter(
+            Garage.abandoned.is_(False), *([] if own_ids is None else [Garage.id.in_(own_ids)])).count(),
         "persons_count": database.db_session.query(Person).count() if own_ids is None else len(persons_of_garages(own_ids)),
         "last_meeting": database.db_session.query(GeneralMeeting).order_by(GeneralMeeting.date.desc()).first(),
         # Черновик отчёта видит только правление (annual_reports._visible).

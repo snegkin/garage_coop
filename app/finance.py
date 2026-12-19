@@ -529,6 +529,8 @@ def _dues_by_garage(year: int, garage_ids: set[int] | None = None) -> dict:
     rows = []
     for garage in garages:
         by_type = raw.get(garage.id, {})
+        if garage.abandoned and not by_type:
+            continue
         owners = [o.person for o in sorted(garage.ownerships, key=lambda o: -o.share)]
         search_parts = [f"№{garage.number}"]
         for person in owners:
@@ -2088,7 +2090,8 @@ def mass_charge():
     # % банка для предпросмотра земельного налога — как в compute_land_tax:
     # основного счёта, на который выставляются ПД-4.
     primary_bank_account = get_primary_bank_account()
-    all_garages = sorted(database.db_session.query(Garage).all(), key=garage_sort_key)
+    # Заброшенным не начисляется ничего — их нет и в выборе, и в делении сумм.
+    all_garages = sorted(database.db_session.query(Garage).filter(Garage.abandoned.is_(False)), key=garage_sort_key)
     person_names = {
         garage.id: ", ".join(o.person.full_name for o in garage.ownerships)
         for garage in all_garages

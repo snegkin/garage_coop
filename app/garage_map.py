@@ -103,6 +103,7 @@ def _garage_states(garages: list[Garage]) -> dict[int, dict]:
         states[garage.id] = {
             "debt": "debt" if power + fees < 0 else "ok",
             "power": reading_state,
+            "abandoned": bool(garage.abandoned),
             "land": "privatized" if garage.land_privatized else "notprivatized",
             "territory": "outside" if garage.outside_territory else "inside",
             "owners": ", ".join(o.person.full_name for o in garage.ownerships),

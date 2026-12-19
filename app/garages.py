@@ -178,8 +178,9 @@ def list_garages():
     # Старшему по гаражам — по умолчанию только его гаражи (app/supervisors.py).
     from .supervisors import SCOPES, resolve_scope, supervised_garage_ids
     mine = supervised_garage_ids(g.user.person_id)
-    scopes = ([("mine", SCOPES["mine"], sum(1 for x in garages if x.id in mine))] if mine else []) \
-        + [("all", SCOPES["all"], len(garages))]
+    live = [x for x in garages if not x.abandoned]
+    scopes = ([("mine", SCOPES["mine"], sum(1 for x in live if x.id in mine))] if mine else []) \
+        + [("all", SCOPES["all"], len(live))]
     scope = resolve_scope("garages", [code for code, _l, _c in scopes])
     if scope == "mine":
         garages = [x for x in garages if x.id in mine]
@@ -192,11 +193,13 @@ def list_garages():
     # Сводка над списком — по всем показанным гаражам (с учётом «Мои гаражи»),
     # независимо от фильтра плашками на странице.
     # «С электричеством» — есть действующий счётчик (как и подсветка строк).
+    # Заброшенные — отдельной плашкой, в остальные числа не входят.
+    live = [x for x in garages if not x.abandoned]
     stats = {
-        "total": len(garages),
-        "with_power": sum(has_meter.values()),
-        "land_privatized": sum(1 for garage in garages if garage.land_privatized),
-        "outside": sum(1 for garage in garages if garage.outside_territory),
+        "total": len(live), "abandoned": len(garages) - len(live),
+        "with_power": sum(has_meter[garage.id] for garage in live),
+        "land_privatized": sum(1 for garage in live if garage.land_privatized),
+        "outside": sum(1 for garage in live if garage.outside_territory),
     }
     stats["inside"] = stats["total"] - stats["outside"]
     stats["without_power"] = stats["total"] - stats["with_power"]
@@ -959,6 +962,25 @@ def remove_contact(garage_id, contact_id):
         )
         database.db_session.commit()
         flash(_("Контактное лицо удалено."), "success")
+    return redirect(url_for("garages.detail", garage_id=garage_id))
+
+
+@bp.route("/<int:garage_id>/abandoned", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def set_abandoned(garage_id):
+    """Отметить гараж заброшенным (abandoned=1) или снять отметку. Отдельно
+    от формы гаража: старые начисления и коэффициент не меняются."""
+    garage = database.db_session.get(Garage, garage_id)
+    if garage is None:
+        abort(404)
+    wanted = request.form.get("abandoned") == "1"
+    if garage.abandoned != wanted:
+        garage.abandoned = wanted
+        audit.record("garage.abandoned", f"Гараж №{garage.number} " + (
+            "отмечен заброшенным — взносы не начисляются" if wanted else "больше не заброшенный"),
+            entity_type="garage", entity_id=garage.id)
+        database.db_session.commit()
+    flash(_("Изменения сохранены."), "success")
     return redirect(url_for("garages.detail", garage_id=garage_id))
 
 

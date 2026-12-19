@@ -121,7 +121,7 @@
       <thead>
         <tr>
           <th>{{ _("Дата") }}</th><th>{{ _("Сумма") }}</th><th>{{ _("Комментарий") }}</th>
-          {% if is_chairman() %}<th class="no-sort"></th>{% endif %}
+          {% if is_board() %}<th class="no-sort"></th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -130,8 +130,13 @@
           <td data-sort-value="{{ p.date }}">{{ fmt_date(p.date) }}</td>
           <td data-sort-value="{{ p.amount }}">{{ fmt2(p.amount) }} ₽</td>
           <td>{{ linkify_related_person(p.comment, p.related_person, is_board()) or "—" }}</td>
-          {% if is_chairman() %}
+          {% if is_board() %}
           <td>
+            <div class="d-flex gap-1">
+            {% if p.id not in paired_payment_ids([p]) %}
+            <button type="button" class="btn btn-sm btn-outline-secondary btn-icon-square" data-bs-toggle="modal" data-bs-target="#editPaymentModal" data-payment-id="{{ p.id }}" title="{{ _('Изменить') }}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+            {% endif %}
+            {% if is_chairman() %}
             {% if p.gift_expense_id is not none %}
             <form method="post" action="{{ url_for('finance.cancel_dues_gift', account_id=account.id, payment_id=p.id) }}" onsubmit="return confirm('{{ _('Отменить подарок? Взнос снова станет к оплате, расход «Поощрения» будет удалён.') }}')">
               <button class="btn btn-sm btn-outline-danger" title="{{ _('Подарок в счёт взносов — удаляет и платёж, и расход') }}">{{ _("Отменить подарок") }}</button>
@@ -152,11 +157,13 @@
               <button class="btn btn-sm btn-outline-danger btn-icon-square" title="{{ _('Удалить') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
             </form>
             {% endif %}
+            {% endif %}
+            </div>
           </td>
           {% endif %}
         </tr>
         {% else %}
-        <tr><td colspan="{{ 4 if is_chairman() else 3 }}" class="text-muted">{{ _("Платежей нет.") }}</td></tr>
+        <tr><td colspan="{{ 4 if is_board() else 3 }}" class="text-muted">{{ _("Платежей нет.") }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -307,6 +314,11 @@
 {% endif %}
 
 {% if is_board() %}
+{% from "finance/_payment_edit_modal.html" import payment_edit_modal with context %}
+{% set editable = account.payments|rejectattr("id", "in", paired_payment_ids(account.payments))|list %}
+{% if editable %}
+{{ payment_edit_modal(editable, bank_payment_ids(editable), url_for("finance.edit_member_payment", account_id=account.id, payment_id=0)) }}
+{% endif %}
 {% for c in charges %}
 <div class="modal fade" id="editChargeModal{{ c.id }}" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">

@@ -12,6 +12,7 @@ from . import audit
 from . import notifications
 from . import gifts
 from . import offsets
+from . import payment_edit
 from .i18n import translate as _, fmt2, parse_decimal, format_date
 from .auth import admin_required, login_required, roles_required
 from .permissions import can_view_member_account, is_board, is_chairman, is_privileged
@@ -32,6 +33,8 @@ from .accounting import (
 )
 
 bp = Blueprint("finance", __name__, url_prefix="/finance")
+bp.add_app_template_global(payment_edit.paired_payment_ids)
+bp.add_app_template_global(payment_edit.bank_payment_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -1029,6 +1032,29 @@ def add_member_payment(account_id):
         True, _("Платёж зарегистрирован."),
         balance=fmt2(new_balance), balance_negative=new_balance < 0,
     )
+
+
+@bp.route("/member-accounts/<int:account_id>/payments/<int:payment_id>/edit", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def edit_member_payment(account_id, payment_id):
+    """Правка внесённого платежа (app/payment_edit.py) — доступ как у правки начисления."""
+    account = database.db_session.get(MemberAccount, account_id)
+    payment = database.db_session.get(Payment, payment_id)
+    if account is None or payment is None or payment.account_id != account.id:
+        abort(404)
+    error, change = payment_edit.apply(payment, request.form)
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("finance.member_account_detail", account_id=account.id))
+    database.db_session.flush()
+    reallocate_member_charges(account)
+    audit.record(
+        "payment.edit", entity_type="member_account", entity_id=account.id,
+        summary=f"Платёж на счёте {account.account_number} ({account.person.short_name}) изменён: {change}",
+    )
+    database.db_session.commit()
+    flash(_("Платёж изменён."), "success")
+    return redirect(url_for("finance.member_account_detail", account_id=account.id))
 
 
 @bp.route("/member-accounts/<int:account_id>/payments/<int:payment_id>/delete", methods=["POST"])

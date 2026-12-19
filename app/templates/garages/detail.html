@@ -861,16 +861,31 @@
     </table>
     <p class="text-muted small">{{ _("Сумма рассчитывается автоматически: (новые показания − предыдущие) × тариф, действующий на дату снятия показаний, и начисляется на счёт за электричество этого гаража.") }}</p>
   </div>
-  {% if readings and is_chairman() %}
-  <div class="row g-2">
-    <div class="col">
-      <button type="button" class="btn btn-sm btn-primary ms-auto d-block" data-bs-toggle="modal" data-bs-target="#editLastReadingModal">
+  {% set editable_payments = garage.payments|rejectattr("id", "in", paired_payment_ids(garage.payments))|sort(attribute="date,id", reverse=True) if is_privileged() else [] %}
+  {% if (readings and is_chairman()) or editable_payments %}
+  <div class="d-flex justify-content-end gap-2">
+    {% if editable_payments %}
+    <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editPaymentModal">
+      <i class="bi bi-pencil" aria-hidden="true"></i> {{ _("Исправить платёж") }}
+    </button>
+    {% endif %}
+    {% if readings and is_chairman() %}
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#editLastReadingModal">
       <i class="bi bi-pencil" aria-hidden="true"></i> {{ _("Исправить последнее показание") }}
-      </button>
-    </div>
+    </button>
+    {% endif %}
   </div>
   {% endif %}
 </div>
+
+{% if editable_payments %}
+{% from "finance/_payment_edit_modal.html" import payment_edit_modal with context %}
+{% set ns = namespace(payers=[]) %}
+{% for person in garage.ownerships|map(attribute="person")|list + editable_payments|map(attribute="payer")|select|list %}
+{% if (person.id, person.full_name) not in ns.payers %}{% set ns.payers = ns.payers + [(person.id, person.full_name)] %}{% endif %}
+{% endfor %}
+{{ payment_edit_modal(editable_payments, bank_payment_ids(editable_payments), url_for("garages.edit_payment", garage_id=garage.id, payment_id=0), payers=ns.payers, pick=True) }}
+{% endif %}
 
 {% if readings and is_chairman() %}
 <div class="modal fade" id="editLastReadingModal" tabindex="-1">

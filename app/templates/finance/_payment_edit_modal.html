@@ -1,0 +1,84 @@
+{# Окно правки платежа (app/payment_edit.py) — одно на страницу, поля
+   заполняются из data-атрибутов кнопки .js-edit-payment либо выбранного в
+   списке платежа (гараж). Ожидает в цикле: payments, locked_ids (из банка —
+   дата и сумма не правятся), action (адрес с 0 вместо id платежа),
+   payers — [(id, ФИО)] или None, pick — выбирать платёж списком. #}
+{% macro payment_edit_modal(payments, locked_ids, action, payers=None, pick=False) %}
+<div class="modal fade" id="editPaymentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" data-action="{{ action }}">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Изменить платёж") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3{{ '' if pick else ' d-none' }}">
+            <label class="form-label" for="editPaymentPick">{{ _("Платёж") }}</label>
+            <select class="form-select" id="editPaymentPick">
+              {% for p in payments %}
+              <option value="{{ p.id }}" data-date="{{ p.date.isoformat() }}" data-amount="{{ p.amount }}" data-comment="{{ p.comment or '' }}"
+                      data-payer="{{ p.payer_person_id or '' }}" data-locked="{{ 1 if p.id in locked_ids else 0 }}">{{ fmt_date(p.date) }} — {{ fmt2(p.amount) }} ₽{% if p.payer %} — {{ p.payer.short_name }}{% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label" for="editPaymentDate">{{ _("Дата") }}</label>
+              <input class="form-control" type="date" name="date" id="editPaymentDate" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label" for="editPaymentAmount">{{ _("Сумма, ₽") }}</label>
+              <input class="form-control" inputmode="decimal" name="amount" id="editPaymentAmount" required>
+            </div>
+            <div class="col-12 form-text d-none" id="editPaymentLocked">{{ _("Платёж разнесён из банка: дата и сумма — как в выписке.") }}</div>
+          </div>
+          {% if payers is not none %}
+          <div class="mb-3">
+            <label class="form-label" for="editPaymentPayer">{{ _("Плательщик") }}</label>
+            <select class="form-select" name="payer_person_id" id="editPaymentPayer">
+              <option value="">—</option>
+              {% for id, name in payers %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+            </select>
+          </div>
+          {% endif %}
+          <div>
+            <label class="form-label" for="editPaymentComment">{{ _("Комментарий") }}</label>
+            <input class="form-control" name="comment" id="editPaymentComment">
+          </div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Сохранить") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var modal = document.getElementById("editPaymentModal"), form = modal.querySelector("form");
+  var pick = document.getElementById("editPaymentPick");
+  function fill() {
+    var o = pick.selectedOptions[0];
+    if (!o) return;
+    form.action = form.dataset.action.replace("/payments/0/", "/payments/" + o.value + "/");
+    var date = document.getElementById("editPaymentDate"), amount = document.getElementById("editPaymentAmount");
+    var payer = document.getElementById("editPaymentPayer"), locked = o.dataset.locked === "1";
+    date.value = o.dataset.date;
+    amount.value = o.dataset.amount;
+    date.disabled = amount.disabled = locked;
+    document.getElementById("editPaymentLocked").classList.toggle("d-none", !locked);
+    document.getElementById("editPaymentComment").value = o.dataset.comment;
+    if (payer) payer.value = o.dataset.payer;
+  }
+  pick.addEventListener("change", fill);
+  modal.addEventListener("show.bs.modal", function (e) {
+    var id = e.relatedTarget && e.relatedTarget.dataset.paymentId;
+    if (id) pick.value = id;
+    fill();
+  });
+  fill();
+})();
+</script>
+{% endmacro %}

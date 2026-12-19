@@ -10,6 +10,7 @@ from werkzeug.security import safe_join
 
 from . import database
 from . import audit
+from . import payment_edit
 from .i18n import translate as _, parse_decimal
 from .auth import login_required, roles_required
 from .permissions import is_board, is_owner_or_board, is_chairman, is_privileged, can_view_member_account
@@ -1628,4 +1629,31 @@ def add_payment(garage_id):
     )
     database.db_session.commit()
     flash(_("Платёж зарегистрирован."), "success")
+    return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
+
+
+@bp.route("/<int:garage_id>/payments/<int:payment_id>/edit", methods=["POST"])
+@login_required
+def edit_payment(garage_id, payment_id):
+    """Правка платежа за электроэнергию (app/payment_edit.py) — доступ как у add_payment."""
+    if not is_privileged():
+        abort(403)
+    garage = database.db_session.get(Garage, garage_id)
+    payment = database.db_session.get(Payment, payment_id)
+    if garage is None or payment is None or payment.garage_id != garage.id:
+        abort(404)
+    error, change = payment_edit.apply(payment, request.form)
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
+    payer_id = request.form.get("payer_person_id", type=int)
+    payment.payer_person_id = payer_id if payer_id and database.db_session.get(Person, payer_id) else None
+    database.db_session.flush()
+    reallocate_garage_charges(garage)
+    audit.record(
+        "payment.edit", entity_type="garage", entity_id=garage.id,
+        summary=f"Платёж на гараж №{garage.number} изменён: {change}",
+    )
+    database.db_session.commit()
+    flash(_("Платёж изменён."), "success")
     return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))

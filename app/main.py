@@ -243,6 +243,7 @@ def _offline_precache() -> list[str]:
     return [
         url_for("offline.app_shell"),
         url_for("static", filename="offline/store.js"),
+        url_for("static", filename="offline/map_pan.js"),
         url_for("static", filename="offline/map.js"),
         url_for("static", filename="offline/app.js"),
         url_for("yadisk_probe.page"),
@@ -263,7 +264,7 @@ def _offline_service_worker_js() -> str:
     digest.update(render_template("offline/app.html").encode())
     from .yadisk_probe import page_html as probe_page_html
     digest.update(probe_page_html().encode())
-    for name in ("store.js", "map.js", "app.js", "yadisk_test.js"):
+    for name in ("store.js", "map_pan.js", "map.js", "app.js", "yadisk_test.js"):
         with open(os.path.join(current_app.static_folder, "offline", name), "rb") as f:
             digest.update(f.read())
     return _OFFLINE_SERVICE_WORKER_JS % {

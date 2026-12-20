@@ -282,6 +282,7 @@
     }
 
     wrap.addEventListener("scroll", function () { scrollPos = [wrap.scrollLeft, wrap.scrollTop]; });
+    window.mapPan(wrap);
     svg.addEventListener("click", function (evt) {
       var t = evt.target;
       var grp = t.closest && t.closest(".gm-obj");

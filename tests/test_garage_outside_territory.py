@@ -49,6 +49,13 @@ def test_create_outside_garage_with_only_target_fee(db, client):
     assert garage.outside_territory is False
     assert garage.excluded_fee_types == []
 
+    # исключения обычного гаража (заданы не формой) сохранение карточки не сбрасывает
+    garage.excluded_fee_types = [membership]
+    db.commit()
+    client.post(f"/garages/{garage.id}/edit", data={"number": "В-1", "area_sqm": "21", "coefficient": "1"})
+    db.expire_all()
+    assert [ft.id for ft in db.get(Garage, garage.id).excluded_fee_types] == [membership.id]
+
 
 def test_mass_charge_skips_excluded_and_charges_included_with_coefficient(db, client):
     membership, target, _land_tax = _fee_types(db)

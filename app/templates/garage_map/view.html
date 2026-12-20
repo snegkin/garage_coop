@@ -303,6 +303,7 @@
   </div>
 </div>
 
+<script src="{{ url_for('static', filename='offline/map_pan.js') }}"></script>
 <script>
 (function () {
   var W = {{ settings.width }}, H = {{ settings.height }};
@@ -947,13 +948,16 @@
     return null;
   }
 
+  mapPan(wrap, function () { return !editing; });
+  svg.addEventListener("click", function (evt) {
+    if (editing) return;
+    var target = evt.target;
+    if (target.__obj && target.__obj.id) showObjectCard(target.__obj.id, document.getElementById("gmCard"));
+    else if (target.__shape && target.__shape.garage_id) showCard(target.__shape.garage_id);
+  });
   svg.addEventListener("pointerdown", function (evt) {
     var target = evt.target;
-    if (!editing) {
-      if (target.__obj && target.__obj.id) showObjectCard(target.__obj.id, document.getElementById("gmCard"));
-      else if (target.__shape && target.__shape.garage_id) showCard(target.__shape.garage_id);
-      return;
-    }
+    if (!editing) return;  // просмотр: карточка — по щелчку (ниже), чтобы не открывалась при перетаскивании
     var additive = evt.shiftKey || evt.ctrlKey || evt.metaKey;
     var item = target.__obj || (target.__vertex === undefined && target.__shape) || null;
     if (item && additive) {  // Shift/Ctrl+щелчок — добавить к выделению или убрать из него
@@ -1552,7 +1556,13 @@
 
   // --- вид
   document.getElementById("gmMode").addEventListener("change", function () { mode = this.value; store.set("gmMode", mode); render(); });
-  function setZoom(z) { zoom = Math.max(0.5, Math.min(6, z)); store.set("gmZoom", String(zoom)); render(); }
+  function setZoom(z) {
+    // середина видимой части остаётся на месте
+    var cx = (wrap.scrollLeft + wrap.clientWidth / 2) / wrap.scrollWidth, cy = (wrap.scrollTop + wrap.clientHeight / 2) / wrap.scrollHeight;
+    zoom = Math.max(0.5, Math.min(6, z)); store.set("gmZoom", String(zoom)); render();
+    wrap.scrollLeft = cx * wrap.scrollWidth - wrap.clientWidth / 2;
+    wrap.scrollTop = cy * wrap.scrollHeight - wrap.clientHeight / 2;
+  }
   document.getElementById("gmZoomIn").addEventListener("click", function () { setZoom(zoom * 1.4); });
   document.getElementById("gmZoomOut").addEventListener("click", function () { setZoom(zoom / 1.4); });
   document.getElementById("gmRotate").addEventListener("click", function () { rotated = !rotated; store.set("gmRotated", rotated ? "1" : "0"); render(); });

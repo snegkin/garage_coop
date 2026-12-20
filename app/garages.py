@@ -92,13 +92,15 @@ bp.add_app_template_global(chargeable_fee_types, "garage_chargeable_fee_types")
 
 def _apply_territory_fields(garage: Garage, f) -> None:
     """outside_territory и начисляемые взносы из формы гаража: у гаража за
-    территорией исключаются все неотмеченные виды взносов, у обычного
-    исключений нет."""
+    территорией исключаются все неотмеченные виды взносов. Сняли отметку «за
+    территорией» — исключений больше нет; у обычного гаража, который таким и
+    был, они заданы не этой формой (в ней их не видно) — остаются."""
+    was_outside = garage.outside_territory
     garage.outside_territory = bool(f.get("outside_territory"))
     if garage.outside_territory:
         charged = {int(x) for x in f.getlist("charged_fee_type_id") if x.isdigit()}
         garage.excluded_fee_types = [ft for ft in chargeable_fee_types() if ft.id not in charged]
-    else:
+    elif was_outside:
         garage.excluded_fee_types = []
 
 

@@ -22,6 +22,12 @@
   #gmSvg .s-stale { fill: var(--bs-warning-bg-subtle); stroke: var(--bs-warning-border-subtle); }
   #gmSvg .s-abandoned { fill: var(--bs-secondary-bg); stroke: var(--bs-secondary-color); stroke-dasharray: 3 3; }
   #gmSvg .s-nometer, #gmSvg .s-notprivatized { fill: var(--bs-secondary-bg); stroke: var(--bs-border-color); }
+  #gmSvg .s-linkthis { fill: var(--bs-primary); stroke: var(--bs-body-bg); }
+  #gmSvg .s-linkother { fill: var(--bs-warning-bg-subtle); stroke: var(--bs-warning-border-subtle); }
+  #gmSvg .s-linkfree { fill: var(--bs-body-bg); stroke: var(--bs-secondary-color); }
+  #gmSvg.gm-linking { cursor: crosshair; }
+  /* значки и линии не перехватывают щелчок по боксу под ними */
+  #gmSvg.gm-linking .gm-obj, #gmSvg.gm-linking .gm-cable-hit { pointer-events: none; opacity: .55; }
   #gmSvg .gm-hit { stroke: var(--bs-emphasis-color) !important; stroke-width: 5 !important; }
   #gmSvg .gm-selected { stroke: var(--bs-primary) !important; stroke-width: 4 !important; }
   #gmSvg .gm-handle { fill: var(--bs-primary); stroke: var(--bs-body-bg); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; }
@@ -83,11 +89,25 @@
       <div class="dropdown-menu dropdown-menu-end p-2 small" id="gmLayers" style="min-width: 16rem"></div>
     </div>
     <span id="gmNetSummary" class="small text-muted"></span>
+    {% if meters and feature_on("control_meters") %}<button type="button" class="btn btn-sm btn-outline-primary" id="gmLinkToggle" title="{{ _('Какие гаражи подключены к контрольному счётчику') }}"><i class="bi bi-plug"></i> {{ _("Подключение") }}</button>{% endif %}
     <button type="button" class="btn btn-sm btn-outline-primary" id="gmEditToggle"><i class="bi bi-pencil"></i> {{ _("Правка") }}</button>
   </div>
 </div>
 
 <div id="gmLegend" class="small d-flex flex-wrap gap-3 mb-2"></div>
+
+<div id="gmLinkBar" class="d-none border rounded p-2 mb-2 bg-body-tertiary small">
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <label for="gmLinkMeter">{{ _("Счётчик") }}</label>
+    <select class="form-select form-select-sm w-auto" id="gmLinkMeter">
+      {% for m in meters %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}
+    </select>
+    <button type="button" class="btn btn-sm btn-primary" id="gmLinkSave" disabled>{{ _("Сохранить") }}</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" id="gmLinkReset" disabled>{{ _("Отменить правки") }}</button>
+    <span id="gmLinkInfo" class="text-muted" role="status"></span>
+  </div>
+  <div class="text-muted mt-1">{{ _("Щелчок по боксу подключает гараж к счётчику или отключает, рамка мышью — сразу несколько (если все в ней уже подключены — отключает). Колесо — масштаб.") }}</div>
+</div>
 
 <div id="gmEditBar" class="d-none border rounded p-2 mb-2 bg-body-tertiary small">
   <div class="d-flex flex-wrap gap-2 align-items-center">
@@ -316,6 +336,9 @@
     debt: {{ _("есть долг")|tojson }}, ok: {{ _("без долга")|tojson }},
     fresh: {{ _("показания свежие")|tojson }}, stale: {{ _("показания давно не подавались")|tojson }}, nometer: {{ _("нет счётчика или отключён")|tojson }},
     privatized: {{ _("земля приватизирована")|tojson }}, notprivatized: {{ _("земля не приватизирована")|tojson }},
+    linkthis: {{ _("этот счётчик")|tojson }}, linkother: {{ _("другой счётчик")|tojson }}, linkfree: {{ _("без счётчика")|tojson }},
+    linkAdd: {{ _("подключить: {n}")|tojson }}, linkMoved: {{ _("с других счётчиков: {n}")|tojson }}, linkDel: {{ _("отключить: {n}")|tojson }},
+    linkLeave: {{ _("Подключение гаражей не сохранено. Продолжить без сохранения?")|tojson }}, linkError: {{ _("Не удалось сохранить.")|tojson }},
     noGarage: {{ _("— не выбран —")|tojson }}, saved: {{ _("Схема сохранена.")|tojson }}, saveError: {{ _("Не удалось сохранить схему.")|tojson }},
     leave: {{ _("Есть несохранённые изменения схемы. Уйти без сохранения?")|tojson }}, loading: {{ _("Загрузка…")|tojson }},
     confirmDelete: {{ _("Удалить эту фигуру со схемы?")|tojson }},
@@ -423,6 +446,8 @@
   }
   renderLayers();
   var garageById = {};
+  // подключение гаражей к контрольному счётчику: linkSet — отмеченные гаражи (id → true)
+  var linking = false, linkMeter = null, linkSet = {};
   garages.forEach(function (g) { garageById[g.id] = g; });
 
   // --- координаты: схема хранится «север вверху»; повёрнутый вид — север слева (как на плане 2003 г.)
@@ -443,6 +468,11 @@
     return [x / pts.length, y / pts.length];
   }
   function stateOf(shape) {
+    if (linking && shape.garage_id) {
+      if (linkSet[shape.garage_id]) return "linkthis";
+      var now = garageById[shape.garage_id] && garageById[shape.garage_id].meter;
+      return now && now !== linkMeter ? "linkother" : "linkfree";
+    }
     if (!shape.garage_id || !states[shape.garage_id]) return "none";
     return states[shape.garage_id].abandoned ? "abandoned" : states[shape.garage_id][MODE_FIELD[mode]];
   }
@@ -492,6 +522,7 @@
     svg.setAttribute("width", Math.round(natural * zoom));
     svg.setAttribute("height", Math.round(natural * zoom * frame[3] / frame[2]));
     svg.classList.toggle("gm-editing", editing);
+    svg.classList.toggle("gm-linking", linking);
     if (BG) {
       var g = el("g", { opacity: (document.getElementById("gmOpacity").value / 100) }, svg);
       var img = el("image", { href: BG, x: 0, y: 0, width: W, height: H, preserveAspectRatio: "none" }, g);
@@ -526,7 +557,8 @@
         el("line", { x1: pts[0][0], y1: pts[0][1], x2: pts[1][0], y2: pts[1][1], "class": "gm-gate" }, svg);
         var st = shape.garage_id && states[shape.garage_id];
         var title = el("title", {}, poly);
-        title.textContent = labelOf(shape) + (st && st.owners ? " — " + st.owners : "");
+        title.textContent = labelOf(shape) + (st && st.owners ? " — " + st.owners : "") +
+          (linking && shape.garage_id && garageById[shape.garage_id].meter ? " — " + meterName(garageById[shape.garage_id].meter) : "");
       }
       var text = labelOf(shape);
       if (text && layerOn("labels")) labels.push([shape, pts, text]);
@@ -657,7 +689,7 @@
     var counts = {};
     shapes.forEach(function (s) { if (s.kind === "garage") { var k = stateOf(s); counts[k] = (counts[k] || 0) + 1; } });
     box.innerHTML = "";
-    MODES[mode].forEach(function (k) {
+    (linking ? ["linkthis", "linkother", "linkfree", "none"] : MODES[mode]).forEach(function (k) {
       if (!counts[k] && (k === "none" || k === "abandoned")) return;
       var span = document.createElement("span");
       var probe = el("polygon", { "class": "s-" + k }, svg);
@@ -949,11 +981,11 @@
   }
 
   mapPan(wrap, {
-    enabled: function () { return !editing; }, min: 0.5, max: 6, redraw: render,
+    enabled: function () { return !editing; }, drag: function () { return !editing && !linking; }, min: 0.5, max: 6, redraw: render,
     getZoom: function () { return zoom; }, setZoom: function (z) { zoom = z; store.set("gmZoom", String(z)); }
   });
   svg.addEventListener("click", function (evt) {
-    if (editing) return;
+    if (editing || linking) return;
     var target = evt.target;
     if (target.__obj && target.__obj.id) showObjectCard(target.__obj.id, document.getElementById("gmCard"));
     else if (target.__shape && target.__shape.garage_id) showCard(target.__shape.garage_id);
@@ -1545,7 +1577,7 @@
   document.getElementById("gmCancel").addEventListener("click", function () {
     if (!dirty || confirm(T.leave)) { dirty = false; location.reload(); }
   });
-  window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", function (e) { if (dirty || linkChanges().dirty) { e.preventDefault(); e.returnValue = ""; } });
 
   document.getElementById("gmEditToggle").addEventListener("click", function () {
     if (editing && dirty && !confirm(T.leave)) return;
@@ -1553,9 +1585,128 @@
     editing = !editing;
     this.classList.toggle("active", editing);
     document.getElementById("gmEditBar").classList.toggle("d-none", !editing);
+    if (linkToggle) linkToggle.classList.toggle("d-none", editing);
     selectObject(null);
     select(null);
   });
+
+  // --- подключение гаражей к контрольному счётчику выделением
+  var linkToggle = document.getElementById("gmLinkToggle"), linkSelect = document.getElementById("gmLinkMeter");
+  function meterName(id) {
+    var m = controlMeters.filter(function (x) { return x.id === id; })[0];
+    return m ? m.name : "";
+  }
+  function linkChanges() {
+    var res = { attach: [], detach: [], moved: 0 };
+    if (linking) shapes.forEach(function (s) {
+      var g = s.garage_id && garageById[s.garage_id];
+      if (!g) return;
+      if (linkSet[g.id] && g.meter !== linkMeter) { res.attach.push(g.id); if (g.meter) res.moved++; }
+      if (!linkSet[g.id] && g.meter === linkMeter) res.detach.push(g.id);
+    });
+    res.dirty = res.attach.length + res.detach.length > 0;
+    return res;
+  }
+  function renderLink() {
+    var ch = linkChanges(), parts = [];
+    if (ch.attach.length) parts.push(T.linkAdd.replace("{n}", ch.attach.length) + (ch.moved ? " (" + T.linkMoved.replace("{n}", ch.moved) + ")" : ""));
+    if (ch.detach.length) parts.push(T.linkDel.replace("{n}", ch.detach.length));
+    document.getElementById("gmLinkInfo").textContent = parts.join(", ");
+    document.getElementById("gmLinkSave").disabled = document.getElementById("gmLinkReset").disabled = !ch.dirty;
+    render();
+  }
+  function loadLink() {  // отметки — как сейчас в учёте
+    linkMeter = parseInt(linkSelect.value, 10);
+    linkSet = {};
+    garages.forEach(function (g) { if (g.meter === linkMeter) linkSet[g.id] = true; });
+    renderLink();
+  }
+  function setLinking(on) {
+    linking = on;
+    linkToggle.classList.toggle("active", on);
+    document.getElementById("gmLinkBar").classList.toggle("d-none", !on);
+    document.getElementById("gmEditToggle").classList.toggle("d-none", on);
+    document.getElementById("gmMode").disabled = on;  // окраска занята подключением
+    if (on) { showLayer("garages"); loadLink(); } else render();
+  }
+  if (linkToggle) {
+    linkToggle.addEventListener("click", function () {
+      if (linkChanges().dirty && !confirm(T.linkLeave)) return;
+      setLinking(!linking);
+    });
+    linkSelect.addEventListener("change", function () {
+      if (linkChanges().dirty && !confirm(T.linkLeave)) { linkSelect.value = String(linkMeter); return; }
+      loadLink();
+    });
+    document.getElementById("gmLinkReset").addEventListener("click", loadLink);
+    document.getElementById("gmLinkSave").addEventListener("click", function () {
+      var btn = this, ch = linkChanges(), meter = linkMeter, headers = { "Content-Type": "application/json" };
+      if (csrf) headers["X-CSRFToken"] = csrf.content;
+      btn.disabled = linkSelect.disabled = true;
+      function fail(message) {
+        linkSelect.disabled = false;
+        renderLink();
+        if (window.siteToast) siteToast(message, "danger"); else alert(message);
+      }
+      fetch({{ url_for('control_meters.set_garages', node_id=0)|tojson }}.replace("/0/", "/" + meter + "/"),
+        { method: "POST", headers: headers, body: JSON.stringify({ attach: ch.attach, detach: ch.detach }) })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (!res.ok) { fail(res.error || T.linkError); return; }
+          ch.attach.forEach(function (id) { garageById[id].meter = meter; });
+          ch.detach.forEach(function (id) { garageById[id].meter = null; });
+          linkSelect.disabled = false;
+          renderLink();
+          if (window.siteToast) siteToast(res.message, "success");
+        })
+        .catch(function () { fail(T.linkError); });
+    });
+
+    // Рамка — только мышью: пальцем схему двигают, гаражи отмечают касанием.
+    var linkBox = null;
+    svg.addEventListener("pointerdown", function (evt) {
+      linkBox = null;
+      if (!linking || evt.pointerType === "touch" || evt.button !== 0) return;
+      linkBox = { start: svgPoint(evt), x: evt.clientX, y: evt.clientY, rect: null };
+      evt.preventDefault();
+    });
+    svg.addEventListener("pointermove", function (evt) {
+      if (!linkBox || linkBox.done) return;
+      if (!(evt.buttons & 1)) { if (linkBox.rect) linkBox.rect.remove(); linkBox = null; return; }
+      if (!linkBox.rect) {
+        if (Math.abs(evt.clientX - linkBox.x) + Math.abs(evt.clientY - linkBox.y) < 5) return;  // щелчок
+        linkBox.rect = el("rect", { "class": "gm-boxsel" }, svg);
+        try { svg.setPointerCapture(evt.pointerId); } catch (e) { /* рамка и без захвата */ }
+      }
+      var a = linkBox.start, b = linkBox.end = svgPoint(evt);
+      linkBox.rect.setAttribute("x", Math.min(a[0], b[0])); linkBox.rect.setAttribute("y", Math.min(a[1], b[1]));
+      linkBox.rect.setAttribute("width", Math.abs(b[0] - a[0])); linkBox.rect.setAttribute("height", Math.abs(b[1] - a[1]));
+    });
+    svg.addEventListener("pointerup", function () {
+      if (!linkBox || !linkBox.rect) return;
+      var a = linkBox.start, b = linkBox.end;
+      linkBox.done = true;
+      linkBox.rect.remove();
+      var found = shapes.filter(function (s) {
+        if (!s.garage_id) return false;
+        var v = view(centroid(s.points));
+        return v[0] >= Math.min(a[0], b[0]) && v[0] <= Math.max(a[0], b[0]) && v[1] >= Math.min(a[1], b[1]) && v[1] <= Math.max(a[1], b[1]);
+      });
+      if (!found.length) return;
+      var all = found.every(function (s) { return linkSet[s.garage_id]; });
+      found.forEach(function (s) { if (all) delete linkSet[s.garage_id]; else linkSet[s.garage_id] = true; });
+      renderLink();
+    });
+    svg.addEventListener("pointercancel", function () { if (linkBox && linkBox.rect) linkBox.rect.remove(); linkBox = null; });
+    svg.addEventListener("click", function (evt) {
+      if (!linking) return;
+      if (linkBox && linkBox.done) { linkBox = null; return; }  // это конец рамки
+      var id = evt.target.__shape && evt.target.__shape.garage_id;
+      if (!id) return;
+      if (linkSet[id]) delete linkSet[id]; else linkSet[id] = true;
+      renderLink();
+    });
+  }
 
   // --- вид
   document.getElementById("gmMode").addEventListener("change", function () { mode = this.value; store.set("gmMode", mode); render(); });
@@ -1575,6 +1726,11 @@
   objects.forEach(function (o) { keyById[o.id] = keyOf(o); });
   objects.forEach(function (o) { o.uplink_key = o.uplink_id ? keyById[o.uplink_id] || null : null; });
   render();
+  var askedMeter = new URLSearchParams(location.search).get("meter");  // «На схеме» со страницы счётчика
+  if (linkToggle && askedMeter && meterName(parseInt(askedMeter, 10))) {
+    linkSelect.value = askedMeter;
+    setLinking(true);
+  }
   // В сети ли устройства — только если сайт видит локальную сеть территории (VPN, GARAGE_MAP_LAN_SUBNETS).
   fetch({{ url_for('garage_map.net_status')|tojson }}, { headers: { "X-Requested-With": "fetch" } })
     .then(function (r) { return r.json(); })

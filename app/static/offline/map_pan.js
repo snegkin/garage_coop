@@ -3,12 +3,14 @@
  * колесом и двумя пальцами. opts:
  *   enabled() — можно ли сейчас тянуть и сводить пальцы (в правке схемы они
  *     заняты выделением и сдвигом фигур; колесо работает и там);
+ *   drag() — можно ли тянуть мышью, если это не то же, что enabled (при
+ *     подключении гаражей мышь рисует рамку, а пальцы — масштаб);
  *   min, max, getZoom(), setZoom(z) — масштаб; redraw() — перерисовать. */
 window.mapPan = function (wrap, opts) {
-  var enabled = opts.enabled;
+  var enabled = opts.enabled, canDrag = opts.drag || enabled;
   var from = null, moved = false;
   function scrollable() {
-    return (!enabled || enabled()) && (wrap.scrollWidth > wrap.clientWidth + 1 || wrap.scrollHeight > wrap.clientHeight + 1);
+    return (!canDrag || canDrag()) && (wrap.scrollWidth > wrap.clientWidth + 1 || wrap.scrollHeight > wrap.clientHeight + 1);
   }
   function stop() { from = null; wrap.style.cursor = scrollable() ? "grab" : ""; }
   wrap.addEventListener("pointerenter", function () { if (!from) stop(); });

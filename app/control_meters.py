@@ -35,7 +35,7 @@ import datetime as dt
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from flask import Blueprint, render_template, request, redirect, url_for, flash, abort
+from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, jsonify
 from sqlalchemy import or_
 
 from . import database
@@ -949,6 +949,72 @@ def delete_reading(node_id, reading_id):
 # Привязка гаражей к узлу — управление со страницы узла, не с формы гаража.
 # ---------------------------------------------------------------------------
 
+def _upstream_garage_ids(node: ControlMeter) -> set[int]:
+    """Гаражи, через щитки которых запитан сам узел (вверх по дереву):
+    подключить такой гараж к этому же узлу — замкнуть дерево в кольцо, и
+    оба пропадут из сверки."""
+    ids, seen = set(), set()
+    cur = node
+    while cur is not None and cur.id not in seen:
+        seen.add(cur.id)
+        if cur.parent_id is not None:
+            cur = cur.parent
+        elif cur.parent_garage is not None:
+            ids.add(cur.parent_garage.id)
+            cur = cur.parent_garage.control_meter
+        else:
+            cur = None
+    return ids
+
+
+def _numbers(garages) -> str:
+    return ", ".join(g.number for g in sorted(garages, key=garage_sort_key))
+
+
+@bp.route("/<int:node_id>/garages/set", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def set_garages(node_id):
+    """Подключение выделением на схеме территории (garage_map/view.html):
+    JSON {"attach": [id…], "detach": [id…]} — только изменения, чтобы не
+    задеть подключённые гаражи, которых на схеме нет."""
+    node = database.db_session.get(ControlMeter, node_id)
+    if node is None:
+        abort(404)
+    data = request.get_json(silent=True)
+    lists = [data.get(key, []) for key in ("attach", "detach")] if isinstance(data, dict) else [None]
+    if not all(isinstance(ids, list) and all(type(i) is int for i in ids) for ids in lists):
+        return jsonify(ok=False, error=_("Некорректные данные.")), 400
+    attach_ids, detach_ids = map(set, lists)
+    garages = {g.id: g for g in database.db_session.query(Garage).filter(Garage.id.in_(attach_ids | detach_ids))}
+    if attach_ids - garages.keys():
+        return jsonify(ok=False, error=_("Гараж не найден — обновите страницу.")), 400
+    looped = [garages[i] for i in attach_ids & _upstream_garage_ids(node)]
+    if looped:
+        return jsonify(ok=False, error=_(
+            "Через гараж №{number} запитан сам этот счётчик — подключить его нельзя.", number=_numbers(looped))), 400
+
+    attached = [garages[i] for i in attach_ids if garages[i].control_meter_id != node.id]
+    detached = [garages[i] for i in detach_ids - attach_ids
+                if i in garages and garages[i].control_meter_id == node.id]
+    for garage in attached:
+        garage.control_meter_id = node.id
+    for garage in detached:
+        garage.control_meter_id = None
+    if attached or detached:
+        parts = []
+        if attached:
+            parts.append(f"подключены гаражи № {_numbers(attached)}")
+        if detached:
+            parts.append(f"отключены гаражи № {_numbers(detached)}")
+        audit.record(
+            "control_meter.garages", f"Узел «{node.name}»: " + "; ".join(parts),
+            entity_type="control_meter", entity_id=node.id,
+        )
+        database.db_session.commit()
+    return jsonify(ok=True, message=_(
+        "«{name}»: подключено {added}, отключено {removed}.", name=node.name, added=len(attached), removed=len(detached)))
+
+
 @bp.route("/<int:node_id>/garages/attach", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def attach_garage(node_id):
@@ -960,6 +1026,9 @@ def attach_garage(node_id):
     garage = database.db_session.get(Garage, garage_id) if garage_id else None
     if garage is None:
         flash(_("Выберите гараж для привязки."), "danger")
+        return redirect(url_for("control_meters.detail", node_id=node.id))
+    if garage.id in _upstream_garage_ids(node):
+        flash(_("Через гараж №{number} запитан сам этот счётчик — подключить его нельзя.", number=garage.number), "danger")
         return redirect(url_for("control_meters.detail", node_id=node.id))
 
     garage.control_meter_id = node.id

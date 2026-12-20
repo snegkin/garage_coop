@@ -790,3 +790,65 @@ def test_root_loss_breakdown_lighting_meters_rest(db, client):
     login(client, "board1", "pass1234")
     page = client.get("/control-meters/?from=2025-06-01&to=2025-07-01").get_data(as_text=True)
     assert "Из чего складываются потери" in page and "Питание счётчиков" in page
+
+
+def test_set_garages_from_map(db, client):
+    """Выделение на схеме: сразу несколько гаражей, переезд с другого узла, отключение, одна запись в журнале."""
+    _make_board(db)
+    node, other = _make_node(db, name="Ряд 6"), _make_node(db, name="Ряд 5")
+    g1, g2, g3, off_map = (make_garage(db, number=n) for n in ("146", "147", "148", "900"))
+    g2.control_meter_id, g3.control_meter_id, off_map.control_meter_id = other.id, node.id, node.id
+    db.commit()
+    login(client, "board1", "pass1234")
+    url = f"/control-meters/{node.id}/garages/set"
+
+    res = client.post(url, json={"attach": [g1.id, g2.id], "detach": [g3.id]})
+    assert res.get_json()["ok"] is True
+    db.expire_all()
+    assert [g.control_meter_id for g in (g1, g2, g3, off_map)] == [node.id, node.id, None, node.id]
+    rows = db.query(AuditLog).filter_by(action="control_meter.garages").all()
+    assert [r.summary for r in rows] == ["Узел «Ряд 6»: подключены гаражи № 146, 147; отключены гаражи № 148"]
+
+    # отключить можно только свой гараж; без изменений журнал не растёт
+    g3.control_meter_id = other.id
+    db.commit()
+    assert client.post(url, json={"attach": [g1.id], "detach": [g3.id]}).get_json()["ok"] is True
+    db.expire_all()
+    assert g3.control_meter_id == other.id
+    assert db.query(AuditLog).filter_by(action="control_meter.garages").count() == 1
+
+    for bad in ({"attach": ["x"]}, {"attach": 5}, [1], {"attach": [999999]}):
+        assert client.post(url, json=bad).status_code == 400
+
+
+def test_garage_feeding_the_node_cannot_be_attached(db, client):
+    _make_board(db)
+    feeder = make_garage(db, number="12")
+    node = _make_node(db, name="Освещение")
+    node.parent_garage_id = feeder.id
+    child = _make_node(db, name="Дальний", parent_id=node.id)
+    db.commit()
+    login(client, "board1", "pass1234")
+    res = client.post(f"/control-meters/{child.id}/garages/set", json={"attach": [feeder.id]})
+    assert res.status_code == 400 and "№12" in res.get_json()["error"]
+    client.post(f"/control-meters/{node.id}/garages/attach", data={"garage_id": feeder.id})
+    db.expire_all()
+    assert feeder.control_meter_id is None
+
+
+def test_set_garages_board_only_and_map_button(db, client):
+    _make_board(db)
+    _make_member(db)
+    garage = make_garage(db, number="5")
+    db.commit()
+    login(client, "board1", "pass1234")
+    assert 'id="gmLinkToggle"' not in client.get("/garages/map/").get_data(as_text=True)  # счётчиков нет
+    node = _make_node(db)
+    db.commit()
+    assert 'id="gmLinkToggle"' in client.get("/garages/map/").get_data(as_text=True)
+    assert f"/garages/map/?meter={node.id}" in client.get(f"/control-meters/{node.id}").get_data(as_text=True)
+    client.get("/auth/logout")
+    login(client, "member1", "pass1234")
+    client.post(f"/control-meters/{node.id}/garages/set", json={"attach": [garage.id]})
+    db.expire_all()
+    assert garage.control_meter_id is None

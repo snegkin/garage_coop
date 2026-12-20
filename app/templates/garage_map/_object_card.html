@@ -66,7 +66,8 @@
     <div class="small mb-2">
       <i class="bi bi-speedometer2"></i> {{ _("Контрольный счётчик") }}: {{ obj.control_meter.name }}
       {% if last_control %}<br><span class="text-muted">{{ _("Последнее показание") }}: {{ fmt2(last_control.reading) }} {{ _("от") }} {{ last_control.reading_date.strftime("%d.%m.%Y") }}</span>{% endif %}
-      {% if feature_on("control_meters") %}<br><a href="{{ url_for('control_meters.detail', node_id=obj.control_meter.id) }}">{{ _("Открыть счётчик") }}</a>{% endif %}
+      {% if feature_on("control_meters") %}<br><a href="{{ url_for('control_meters.detail', node_id=obj.control_meter.id) }}">{{ _("Открыть счётчик") }}</a>
+      · <a href="{{ url_for('garage_map.view', meter=obj.control_meter.id) }}">{{ _("Подключить гаражи") }}</a>{% endif %}
     </div>
     {% endif %}
 

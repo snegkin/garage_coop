@@ -172,9 +172,9 @@ def view():
     database.db_session.commit()  # get_settings мог завести строку настроек
     return render_template(
         "garage_map/view.html",
-        settings=settings, shapes=shapes, states=states, garages=garages, unplaced=unplaced,
+        settings=settings, shapes=shapes, states=states, garages=garages, unplaced=unplaced, meters=control_meters,
         shapes_json=json.dumps([_shape_dict(s) for s in shapes], ensure_ascii=False),
-        garages_json=json.dumps([{"id": g.id, "number": g.number} for g in garages], ensure_ascii=False),
+        garages_json=json.dumps([{"id": g.id, "number": g.number, "meter": g.control_meter_id} for g in garages], ensure_ascii=False),
         objects_json=json.dumps([_object_dict(o) for o in objects], ensure_ascii=False),
         meters_json=json.dumps([{"id": m.id, "name": m.name} for m in control_meters], ensure_ascii=False),
         wiki_json=json.dumps([{"id": pid, "title": title} for pid, title in wiki_pages], ensure_ascii=False),

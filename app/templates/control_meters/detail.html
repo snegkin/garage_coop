@@ -112,7 +112,10 @@
       <div class="col-md-6">
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="mb-0">{{ _("Подключённые гаражи") }}</h5>
-          <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#attachGarageModal">+ {{ _("Подключить") }}</button>
+          <div class="d-flex gap-2">
+            {% if feature_on("garage_map") %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('garage_map.view', meter=node.id) }}" title="{{ _('Отметить гаражи на схеме территории') }}"><i class="bi bi-map" aria-hidden="true"></i> {{ _("На схеме") }}</a>{% endif %}
+            <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#attachGarageModal">+ {{ _("Подключить") }}</button>
+          </div>
         </div>
         <table class="table table-sm bg-body mb-0">
           <tbody>

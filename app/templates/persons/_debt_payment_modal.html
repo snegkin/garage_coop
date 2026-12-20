@@ -1,0 +1,70 @@
+{# Оплата долга одной суммой (app/debt_payment.py): сумма раскладывается по
+   счетам на сервере, здесь — показ, сколько куда пойдёт, по мере ввода. #}
+<div class="modal fade" id="debtPaymentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form method="post" id="debtPaymentForm" action="{{ url_for('finance.pay_person_debt', person_id=person.id) }}">
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Оплата долга") }}: {{ person.short_name }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="text-muted small">{{ _("Сколько дали — столько и вносите. Сначала гасятся взносы, самые старые начисления первыми, затем электроэнергия, затем пеня.") }}</p>
+          <div class="row g-2 mb-3">
+            <div class="col-md-4">
+              <label class="form-label" for="debtPaymentAmount">{{ _("Сумма") }}</label>
+              <input class="form-control form-control-sm" inputmode="decimal" name="amount" id="debtPaymentAmount" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label" for="debtPaymentDate">{{ _("Дата") }}</label>
+              <input class="form-control form-control-sm" type="date" name="date" id="debtPaymentDate" value="{{ today.isoformat() }}" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label" for="debtPaymentComment">{{ _("Комментарий") }}</label>
+              <input class="form-control form-control-sm" name="comment" id="debtPaymentComment">
+            </div>
+          </div>
+          <table class="table table-sm mb-0">
+            <thead><tr><th>{{ _("Счёт") }}</th><th class="text-end">{{ _("Долг") }}</th><th class="text-end">{{ _("Погасится") }}</th></tr></thead>
+            <tbody>
+              {% set seen = namespace(keys=[]) %}
+              {% for part in debt_queue if part.key not in seen.keys %}{% set seen.keys = seen.keys + [part.key] %}
+              <tr><td>{{ part.label }} <span class="text-muted small">{{ part.number }}</span></td><td class="text-end">{{ fmt2(part.debt) }} ₽</td><td class="text-end" data-debt-key="{{ part.key }}">—</td></tr>
+              {% endfor %}
+              <tr class="fw-bold"><td>{{ _("Итого") }}</td><td class="text-end">{{ fmt2(debt_queue|sum(attribute="amount")) }} ₽</td><td class="text-end" data-debt-total>—</td></tr>
+            </tbody>
+          </table>
+          <div class="small mt-2 d-none" data-debt-surplus>{{ _("Переплата, на членский взнос") }}: <strong></strong></div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Зарегистрировать") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var form = document.getElementById("debtPaymentForm");
+  // [счёт, копейки] в порядке погашения — как debt_payment.debt_queue
+  var queue = [{% for p in debt_queue %}["{{ p.key }}", {{ (p.amount * 100)|round|int }}]{{ "," if not loop.last }}{% endfor %}];
+  function money(c) { return (c / 100).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }) + " ₽"; }
+  form.elements.amount.addEventListener("input", function () {
+    var total = Math.round(parseFloat(this.value.replace(/\s/g, "").replace(",", ".")) * 100) || 0, left = Math.max(total, 0), got = {};
+    queue.forEach(function (q) {
+      var part = Math.min(left, q[1]);
+      got[q[0]] = (got[q[0]] || 0) + part;
+      left -= part;
+    });
+    form.querySelectorAll("[data-debt-key]").forEach(function (td) {
+      var c = got[td.getAttribute("data-debt-key")];
+      td.textContent = c ? money(c) : "—";
+    });
+    form.querySelector("[data-debt-total]").textContent = total > 0 ? money(total - left) : "—";
+    var surplus = form.querySelector("[data-debt-surplus]");
+    surplus.classList.toggle("d-none", left <= 0);
+    surplus.querySelector("strong").textContent = money(left);
+  });
+})();
+</script>

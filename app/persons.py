@@ -466,6 +466,13 @@ def detail(person_id):
         from . import offsets
         offset_creditors = offsets.creditors(person)
         offset_debts = offsets.debts(person) if offset_creditors else []
+    # Оплата долга одной суммой — когда долг не по одному счёту.
+    debt_queue = []
+    if is_privileged():
+        from .debt_payment import debt_queue as build_queue
+        debt_queue = build_queue(person)
+        if len({part["key"] for part in debt_queue}) < 2:
+            debt_queue = []
     # Локальный импорт: applications тянет legal_docs, а тот — persons.
     from .applications import visible_applications
     from .documents import visible_documents
@@ -478,7 +485,7 @@ def detail(person_id):
             if is_board() and ownerships else []
         ),
         has_unpaid_penalty=has_unpaid_penalty, ownerships=ownerships, contact_links=contact_links,
-        offset_creditors=offset_creditors, offset_debts=offset_debts,
+        offset_creditors=offset_creditors, offset_debts=offset_debts, debt_queue=debt_queue,
         electricity_garages=electricity_garages, own_garage_ids=own_garage_ids, garage_suggestions=garage_suggestions,
         revision_rows=revision_rows, revertable_revision_id=revertable_revision_id, court_sections=court_sections, today=dt.date.today(),
         applications=visible_applications(person_id=person.id),

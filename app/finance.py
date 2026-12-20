@@ -1066,6 +1066,45 @@ def add_member_payment(account_id):
     )
 
 
+@bp.route("/persons/<int:person_id>/pay-debt", methods=["POST"])
+@login_required
+def pay_person_debt(person_id):
+    """Оплата долга человека одной суммой — по счетам её раскладывает
+    app/debt_payment.py. Доступ — как у платежа за электроэнергию."""
+    if not is_privileged():
+        abort(403)
+    person = database.db_session.get(Person, person_id)
+    if person is None:
+        abort(404)
+    from . import debt_payment
+    back = redirect(url_for("persons.detail", person_id=person.id))
+    try:
+        date = dt.date.fromisoformat(request.form.get("date") or "")
+    except ValueError:
+        flash(_("Проверьте дату платежа."), "danger")
+        return back
+    try:
+        amount = parse_decimal(request.form.get("amount") or "")
+    except InvalidOperation:
+        flash(_("Проверьте сумму платежа."), "danger")
+        return back
+    try:
+        rows = debt_payment.pay(person, amount, date, request.form.get("comment") or "")
+    except debt_payment.DebtPaymentError as e:
+        database.db_session.rollback()
+        flash(str(e), "danger")
+        return back
+    database.db_session.commit()
+    listed = "; ".join(f"{r['label']} — {fmt2(r['amount'])} ₽" for r in rows)
+    notifications.notify(
+        notifications.user_for_person(person.id), "payment", "Платёж зачтён на ваши счета",
+        f"Зачтён платёж {fmt2(amount)} ₽ от {format_date(date)}: {listed}.",
+        url=notifications.path_for("persons.detail", person_id=person.id),
+    )
+    flash(_("Платёж зарегистрирован.") + " " + listed, "success")
+    return back
+
+
 @bp.route("/member-accounts/<int:account_id>/payments/<int:payment_id>/edit", methods=["POST"])
 @roles_required(RoleEnum.BOARD)
 def edit_member_payment(account_id, payment_id):

@@ -172,6 +172,10 @@
   {% if account_fee_types %}
   <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#createMemberAccountModal" title="{{ _('Добавить лицевой счёт') }}">+ {{ _("Счёт") }}</button>
   {% endif %}
+  {% if debt_queue %}
+  <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#debtPaymentModal"
+          title="{{ _('Одна сумма сразу на все долги: сначала взносы, затем электроэнергия, затем пеня') }}"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>{{ _("Оплата долга") }}</button>
+  {% endif %}
   {% if offset_creditors and offset_debts %}
   <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#offsetModal"
           title="{{ _('Погасить долги человека в счёт того, что ему должен кооператив') }}"><i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>{{ _("Зачесть долг кооператива") }}</button>
@@ -246,6 +250,7 @@
 {% for acc in member_accounts %}
 {% include "finance/_quick_transaction_modals.html" %}
 {% endfor %}
+{% if debt_queue %}{% include "persons/_debt_payment_modal.html" %}{% endif %}
 {% if account_fee_types %}
 <div class="modal fade" id="createMemberAccountModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">

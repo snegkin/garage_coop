@@ -64,12 +64,12 @@
           {% endif %}
           </div>
           <div class="card-body py-2">
-            <div class="d-flex flex-nowrap justify-content-between align-items-center gap-1">
+            <div class="d-flex flex-nowrap justify-content-between align-items-center gap-2">
               <div class="small me-auto">{{ camera.label }}</div>
               {% if live %}
               <button type="button" class="btn btn-link btn-sm p-0 js-live-toggle" data-camera-id="{{ camera.id }}" title="{{ _('Смотреть вживую') }}" aria-label="{{ _('Смотреть вживую') }}" aria-pressed="false"><i class="bi bi-play-circle" aria-hidden="true"></i></button>
               {% endif %}
-              <a href="{{ url_for('surveillance.camera_history', camera_id=camera.id) }}" class="small">{{ _("История") }}</a>
+              <a href="{{ url_for('surveillance.camera_history', camera_id=camera.id) }}" class="btn btn-link btn-sm p-0" title="{{ _('История') }}" aria-label="{{ _('История') }}"><i class="bi bi-clock-history" aria-hidden="true"></i></a>
               {% if current_user and can("equipment") %}
               {% call actions.menu() %}
                 <li><button type="button" class="dropdown-item js-device-open" data-bs-toggle="modal" data-bs-target="#deviceModal" data-device-url="{{ url_for('surveillance.camera_device', camera_id=camera.id) }}" data-device-title="{{ camera.label }}"><span class="dropdown-icon"><i class="bi bi-sliders" aria-hidden="true"></i></span>{{ _("Настройки устройства") }}</button></li>

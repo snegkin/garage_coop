@@ -3479,6 +3479,83 @@ function runContentScripts(root) {
   });
 }
 
+// Подмена #mainContent содержимым страницы, пришедшей с сервера: общая для
+// форм (submitFormAjax) и для обновления открытой страницы (refreshMainContent).
+function collectFilterState(mainContent) {
+  // Значения полей фильтра/сортировки таблиц запоминаем по id — сегодняшняя
+  // полная перезагрузка их и так сбрасывает, но раз уж страница больше не
+  // перезагружается целиком, заодно и это чиним.
+  var filterState = [];
+  if (mainContent) {
+    mainContent.querySelectorAll(
+      "[data-table-filter-for], [data-select-filter-for], [data-active-only-for]"
+    ).forEach(function (el) {
+      if (!el.id) return;
+      filterState.push({ id: el.id, type: el.type, value: el.value, checked: el.checked });
+    });
+  }
+  return filterState;
+}
+
+function swapMainContent(html, filterState) {
+  var mainContent = document.getElementById("mainContent");
+  var newDoc = new DOMParser().parseFromString(html, "text/html");
+  var newMain = newDoc.getElementById("mainContent");
+  if (!mainContent) {
+    window.location.reload();
+    return;
+  }
+  if (!newMain) {
+    // Чужая страница (ошибка nginx/werkzeug и т.п.) — показываем её
+    // целиком, а не молча перезагружаем, иначе ошибку не увидеть.
+    document.open();
+    document.write(html);
+    document.close();
+    return;
+  }
+  var scrollY = window.scrollY;
+  mainContent.innerHTML = newMain.innerHTML;
+
+  filterState.forEach(function (saved) {
+    var el = document.getElementById(saved.id);
+    if (!el) return;
+    if (saved.type === "checkbox") {
+      el.checked = saved.checked;
+    } else {
+      el.value = saved.value;
+    }
+    el.dispatchEvent(new Event(saved.type === "checkbox" ? "change" : "input"));
+  });
+
+  injectCsrfTokens(mainContent);
+  initResponsiveTables(mainContent);
+  initSortableTables(mainContent);
+  initFilterableTables(mainContent);
+  initActiveAccountsToggle(mainContent);
+  initTableExport(mainContent);
+  initSearchableSelects(mainContent);
+  initUtcDatetimes(mainContent);
+  initToasts(mainContent);
+  // Действие могло снять или добавить пункт колокольчика («Прочитано»
+  // у долгов людям, разнесённое списание, одобренная заявка) — шапка
+  // вне #mainContent и сама не подменяется, обновляем счётчик сразу.
+  if (window.refreshAttention) window.refreshAttention();
+  initBackLinks(mainContent);
+  initCheckColumns(mainContent);
+  runContentScripts(mainContent);
+  window.scrollTo(0, scrollY);
+}
+
+// Перечитать открытую страницу без перезагрузки — когда данные изменило окно
+// вне #mainContent (static/meter_photo.js).
+window.refreshMainContent = function () {
+  var filterState = collectFilterState(document.getElementById("mainContent"));
+  fetch(window.location.href, { credentials: "same-origin", cache: "no-store" })
+    .then(function (resp) { return resp.text(); })
+    .then(function (html) { swapMainContent(html, filterState); })
+    .catch(function () { window.location.reload(); });
+};
+
 // Единый AJAX-обработчик ЛЮБОЙ формы внутри модалки (<div class="modal">) —
 // по всему приложению, без правки конкретных роутов и шаблонов. Три вида
 // форм подпадают под неё:
@@ -3541,19 +3618,7 @@ function submitFormAjax(form, opts) {
     document.body.style.removeProperty("overflow");
   }
 
-  // Значения полей фильтра/сортировки таблиц запоминаем по id — сегодняшняя
-  // полная перезагрузка их и так сбрасывает, но раз уж страница больше не
-  // перезагружается целиком, заодно и это чиним.
-  var mainContent = document.getElementById("mainContent");
-  var filterState = [];
-  if (mainContent) {
-    mainContent.querySelectorAll(
-      "[data-table-filter-for], [data-select-filter-for], [data-active-only-for]"
-    ).forEach(function (el) {
-      if (!el.id) return;
-      filterState.push({ id: el.id, type: el.type, value: el.value, checked: el.checked });
-    });
-  }
+  var filterState = collectFilterState(document.getElementById("mainContent"));
 
   fetch(form.action, {
     method: "POST",
@@ -3575,51 +3640,7 @@ function submitFormAjax(form, opts) {
     })
     .then(function (html) {
       if (html === null) return; // ушли на другую страницу — обычной навигацией, выше
-      var newDoc = new DOMParser().parseFromString(html, "text/html");
-      var newMain = newDoc.getElementById("mainContent");
-      if (!mainContent) {
-        window.location.reload();
-        return;
-      }
-      if (!newMain) {
-        // Чужая страница (ошибка nginx/werkzeug и т.п.) — показываем её
-        // целиком, а не молча перезагружаем, иначе ошибку не увидеть.
-        document.open();
-        document.write(html);
-        document.close();
-        return;
-      }
-      var scrollY = window.scrollY;
-      mainContent.innerHTML = newMain.innerHTML;
-
-      filterState.forEach(function (saved) {
-        var el = document.getElementById(saved.id);
-        if (!el) return;
-        if (saved.type === "checkbox") {
-          el.checked = saved.checked;
-        } else {
-          el.value = saved.value;
-        }
-        el.dispatchEvent(new Event(saved.type === "checkbox" ? "change" : "input"));
-      });
-
-      injectCsrfTokens(mainContent);
-      initResponsiveTables(mainContent);
-      initSortableTables(mainContent);
-      initFilterableTables(mainContent);
-      initActiveAccountsToggle(mainContent);
-      initTableExport(mainContent);
-      initSearchableSelects(mainContent);
-      initUtcDatetimes(mainContent);
-      initToasts(mainContent);
-      // Действие могло снять или добавить пункт колокольчика («Прочитано»
-      // у долгов людям, разнесённое списание, одобренная заявка) — шапка
-      // вне #mainContent и сама не подменяется, обновляем счётчик сразу.
-      if (window.refreshAttention) window.refreshAttention();
-      initBackLinks(mainContent);
-      initCheckColumns(mainContent);
-      runContentScripts(mainContent);
-      window.scrollTo(0, scrollY);
+      swapMainContent(html, filterState);
     })
     .catch(function () {
       window.location.reload();
@@ -4406,6 +4427,10 @@ document.addEventListener("click", function (e) {
    слепок и картинки с телефона стереть (неотправленные записи остаются). #}
 <script src="{{ url_for('static', filename='offline/store.js') }}"></script>
 <script>if (window.coopOffline) window.coopOffline.wipe();</script>
+{% endif %}
+{% if current_user and feature_on("meter_photos") %}
+{# Раньше скрипта установленного приложения: он уводит по ссылкам меню. #}
+<script src="{{ url_for('static', filename='meter_photo.js') }}" data-base="{{ url_for('meter_photos.index') }}"></script>
 {% endif %}
 <script>
 // Установленное приложение: переход по разделам (нижняя панель, меню,

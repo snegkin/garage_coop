@@ -178,8 +178,27 @@ def test_stale_unconfirmed_photos_cleaned(db, client, ocr, app, monkeypatch):
 def test_page_lists_only_own_garages(db, client, ocr):
     _setup(db)
     login(client, "owner_mp", "pass12345")
-    page = client.get("/electricity/photo/").get_data(as_text=True)
+    page = client.get("/electricity/photo/dialog").get_data(as_text=True)
     assert "41782563" in page and "55501234" in page and "77700011" not in page
+
+
+def test_no_separate_page_links_open_dialog(db, client, ocr):
+    """Страницы нет: прямой заход ведёт туда, где окно откроется само."""
+    g1 = _setup(db)[0]
+    node = _control(db, "Щит ряда В", "30219875")
+    gid, nid = g1.id, node.id
+    login(client, "owner_mp", "pass12345")
+    at = lambda q: client.get("/electricity/photo/" + q).headers["Location"]
+    assert at("") == "/#meter-photo"
+    assert at(f"?garage_id={gid}") == f"/garages/{gid}?tab=account#meter-photo=g{gid}"
+    assert at(f"?target=c{nid}") == "/#meter-photo"  # контрольные — только правлению
+    page = client.get(f"/garages/{gid}?tab=account").get_data(as_text=True)
+    assert 'src="/static/meter_photo.js"' in page and "data-readings" in page
+    client.get("/auth/logout")
+    assert 'src="/static/meter_photo.js"' not in client.get("/").get_data(as_text=True)
+    assert "/auth/login" in client.get("/electricity/photo/dialog").headers["Location"]
+    login(client, "board_mp", "pass12345")
+    assert at(f"?target=c{nid}") == f"/control-meters/{nid}#meter-photo=c{nid}"
 
 
 def test_run_ocr_reports_broken_interpreter(app, tmp_path):
@@ -247,7 +266,7 @@ def test_owner_does_not_see_control_meters(db, client, ocr, monkeypatch):
     node = _control(db, "Щит ряда Б", "30219874")
     ocr["tokens"] = [tok("30219874", (100, 400, 300, 440))]
     login(client, "owner_mp", "pass12345")
-    assert "Щит ряда Б" not in client.get("/electricity/photo/").get_data(as_text=True)
+    assert "Щит ряда Б" not in client.get("/electricity/photo/dialog").get_data(as_text=True)
     data = _upload(client).get_json()
     assert data["target"] is None
     resp = client.post(f"/electricity/photo/{data['photo_id']}/confirm", data={"target": f"c{node.id}", "reading": "1"})

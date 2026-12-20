@@ -77,7 +77,7 @@
   <button type="button" class="btn btn-outline-primary" id="cmViewSchemeBtn">{{ _("Схема") }}</button>
 </div>
 
-<div id="cmTreeView" class="bg-body p-3 rounded border" style="max-width:900px">
+<div id="cmTreeView" data-readings class="bg-body p-3 rounded border" style="max-width:900px">
   {{ cmtree.render_tree(tree, current_node_id=None, ancestor_ids=[], reconcile_default=reconcile_default, reconcile_garage_default=reconcile_garage_default) }}
 </div>
 

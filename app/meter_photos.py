@@ -1,7 +1,7 @@
 """Показания счётчиков по фото.
 
 Председатель на обходе (или собственник у себя в гараже) фотографирует
-счётчик телефоном прямо на сайте. Сайт находит на снимке надписи (OCR —
+счётчик телефоном прямо на сайте — в окне поверх любой страницы. Сайт находит на снимке надписи (OCR —
 отдельным процессом, app/meter_ocr.py), узнаёт по номеру счётчика гараж
 (app/meter_recognition.py) и предлагает показания. Человек проверяет их и
 подтверждает одной кнопкой: показания вносятся с начислением так же, как
@@ -29,7 +29,7 @@ import threading
 import uuid
 from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, send_from_directory, url_for
+from flask import Blueprint, abort, current_app, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 
 from . import database
 from .auth import login_required
@@ -306,15 +306,27 @@ def _photo_for_user(photo_id):
 @bp.route("/")
 @login_required
 def index():
-    garages = available_garages()
-    preselected = request.args.get("target")
-    if not preselected and request.args.get("garage_id", type=int):
-        preselected = f"g{request.args.get('garage_id', type=int)}"
+    """Отдельной страницы нет: ссылки сюда открывают окно поверх текущей
+    (static/meter_photo.js). Прямой заход — на карточку счётчика (или на
+    главную), где окно откроется само по #meter-photo."""
+    kind, target_id = parse_target_key(_requested_target())
+    if kind == "g":
+        page = url_for("garages.detail", garage_id=target_id, tab="account")
+    elif kind == "c" and is_board():
+        page = url_for("control_meters.detail", node_id=target_id)
+    else:
+        return redirect(url_for("main.index") + "#meter-photo")
+    return redirect(f"{page}#meter-photo={kind}{target_id}")
+
+
+@bp.route("/dialog")
+@login_required
+def dialog():
+    """Содержимое окна загрузки — с текущим списком счётчиков человека."""
     return render_template(
-        "meter_photos/index.html",
-        garages=[(garage, _current_meter(garage)) for garage in garages],
+        "meter_photos/_dialog.html",
+        garages=[(garage, _current_meter(garage)) for garage in available_garages()],
         control_meters=available_control_meters(),
-        preselected_target=preselected,
         today=dt.date.today(),
     )
 

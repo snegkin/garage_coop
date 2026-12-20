@@ -1,0 +1,119 @@
+{# Содержимое окна «Показания по фото»: приходит по щелчку на любую ссылку
+   meter_photos.index (static/meter_photo.js), отдельной страницы нет. #}
+{% macro target_options() %}
+  {% if control_meters %}<optgroup label="{{ _('Гаражи') }}">{% endif %}
+  {% for garage, meter in garages %}
+  <option value="g{{ garage.id }}">№{{ garage.number }} · {{ _("счётчик") }} {{ meter.meter_number }}</option>
+  {% endfor %}
+  {% if control_meters %}</optgroup>
+  <optgroup label="{{ _('Контрольные счётчики') }}">
+    {% for node in control_meters %}
+    <option value="c{{ node.id }}">{{ node.name }}{% if node.meter_number %} · {{ _("счётчик") }} {{ node.meter_number }}{% endif %}</option>
+    {% endfor %}
+  </optgroup>
+  {% endif %}
+{% endmacro %}
+<div class="modal-header">
+  <h5 class="modal-title">{{ _("Показания по фото") }}</h5>
+  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+</div>
+<div class="modal-body">
+{% if not garages and not control_meters %}
+  <p class="text-muted mb-0">{{ _("У вас нет гаражей со счётчиком.") }}</p>
+{% else %}
+  <div id="mpApp" data-recognize="{{ url_for('meter_photos.recognize') }}" data-base="{{ url_for('meter_photos.index') }}">
+    <div id="mpFor" class="fw-semibold mb-2" hidden></div>
+
+    <div id="mpPick">
+      <p class="text-muted small mb-2" id="mpHelp">
+        {{ _("Сфотографируйте счётчик так, чтобы были видны показания и номер счётчика.") }}
+        <span id="mpHelpAny">{{ _("Гараж найдётся по номеру счётчика.") }}{% if control_meters %} {{ _("Можно выбрать сразу несколько фото с обхода.") }}{% endif %}</span>
+      </p>
+      <div class="d-flex gap-2 flex-column flex-sm-row mb-3">
+        <label class="btn btn-primary flex-grow-1">
+          <i class="bi bi-camera" aria-hidden="true"></i> {{ _("Сфотографировать счётчик") }}
+          <input type="file" accept="image/*" capture="environment" id="mpFile" hidden>
+        </label>
+        <label class="btn btn-outline-primary flex-grow-1">
+          <i class="bi bi-images" aria-hidden="true"></i> {{ _("Загрузить фото") }}
+          <input type="file" accept="image/*" multiple id="mpFiles" hidden>
+        </label>
+      </div>
+    </div>
+
+    <div id="mpProgress" class="mb-3" role="status" hidden>
+      <div id="mpCount" class="small text-muted mb-1" hidden></div>
+      <ul class="list-unstyled mb-0">
+        {% for code, title in (("upload", _("Загрузка фото")), ("ocr", _("Распознавание")), ("ready", _("Готово"))) %}
+        <li data-step="{{ code }}" class="text-muted"><span class="d-inline-block text-center mp-step-icon" style="width: 1.5rem"><i class="bi bi-circle" aria-hidden="true"></i></span> {{ title }} <span class="mp-step-note small"></span></li>
+        {% endfor %}
+      </ul>
+      <div id="mpError" class="text-danger small mt-2" hidden></div>
+      <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="mpRetry" hidden>{{ _("Повторить") }}</button>
+    </div>
+
+    <button type="button" class="btn btn-success w-100 mb-3" id="mpConfirmAll" hidden></button>
+    <div id="mpCards"></div>
+  </div>
+
+  <template id="mpCardTpl">
+    <div class="mp-card border-top pt-3 mb-3">
+      <div class="mp-done text-success" hidden><i class="bi bi-check-circle-fill" aria-hidden="true"></i> <span class="mp-done-text"></span></div>
+      <form class="mp-form" data-no-ajax>
+        <div class="d-flex gap-3 mb-2">
+          <a href="#" target="_blank" class="flex-shrink-0 mp-photo-link">
+            <img alt="{{ _('Фото счётчика') }}" class="rounded border mp-photo" style="width: 9rem; height: 9rem; object-fit: contain">
+          </a>
+          <div class="flex-grow-1" style="min-width: 0">
+            <label class="form-label small mb-1">{{ _("Счётчик") if control_meters else _("Гараж") }}</label>
+            <select class="form-select form-select-sm mp-target" name="target" required>
+              <option value="">{{ _("— выберите —") }}</option>
+              {{ target_options() }}
+            </select>
+            <div class="small mt-1 mp-status"></div>
+            <div class="small text-muted mt-1 mp-baseline"></div>
+            <div class="small text-muted mt-1 text-break">{{ _("Распознано") }}: <span class="mp-found"></span></div>
+          </div>
+        </div>
+
+        <ul class="small text-warning-emphasis mb-2 ps-3 mp-warnings"></ul>
+
+        <div class="d-flex gap-2 flex-wrap">
+          <div class="flex-grow-1">
+            <label class="form-label small mb-1">{{ _("Показания, кВт·ч") }}</label>
+            <input class="form-control form-control-lg mp-reading" name="reading" inputmode="decimal" autocomplete="off" required>
+          </div>
+          {% if is_board() %}
+          <div>
+            <label class="form-label small mb-1">{{ _("Дата снятия показаний") }}</label>
+            <input class="form-control form-control-lg mp-date" type="date" name="reading_date" max="{{ today.isoformat() }}">
+          </div>
+          {% endif %}
+        </div>
+        <div class="small mt-1 mp-delta"></div>
+        <div class="d-flex flex-wrap gap-1 mt-2 mp-options"></div>
+
+        <div class="small text-danger mt-2 mp-error" hidden></div>
+        <div class="d-flex gap-2 mt-3">
+          <button type="submit" class="btn btn-success flex-grow-1 mp-confirm">{{ _("Внести показания") }}</button>
+          <button type="button" class="btn btn-outline-secondary mp-remove">{{ _("Другое фото") }}</button>
+        </div>
+      </form>
+    </div>
+  </template>
+
+  <script type="application/json" id="mpTexts">{{ {
+    "matched": _("Номер счётчика на фото совпал"),
+    "similar": _("Номер счётчика на фото почти совпал (1–2 цифры) — проверьте"),
+    "previous": _("Предыдущие показания"),
+    "noPrevious": _("Предыдущих показаний нет"),
+    "consumption": _("Расход"),
+    "tenths": _("последняя цифра — десятые"),
+    "failed": _("Не удалось отправить фото. Проверьте связь и попробуйте ещё раз."),
+    "kwh": _("кВт·ч"),
+    "count": _("Фото {n} из {total}"),
+    "ocrNote": _("до 20 секунд"),
+    "confirmAll": _("Внести все уверенные ({n})"),
+  }|tojson }}</script>
+{% endif %}
+</div>

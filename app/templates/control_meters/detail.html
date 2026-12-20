@@ -49,7 +49,7 @@
             <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#readingModal">+ {{ _("Внести показания") }}</button>
           </div>
         </div>
-        <table class="table table-sm bg-body sortable mb-0">
+        <table class="table table-sm bg-body sortable mb-0" data-readings>
           <thead><tr><th>{{ _("Дата") }}</th><th>{{ _("Показания, кВт·ч") }}</th><th>{{ _("Дельта") }}</th><th>{{ _("Комментарий") }}</th><th class="no-sort">{{ _("Действия") }}</th></tr></thead>
           <tbody>
             {% for r, delta in readings_with_deltas|reverse %}

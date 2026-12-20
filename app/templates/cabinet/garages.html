@@ -32,7 +32,7 @@
       {% set my_accounts = member_accounts_by_garage.get(garage.id, []) %}
       {% set elec = electricity_by_garage.get(garage.id) %}
       {% if my_accounts or elec %}
-      <table class="table table-sm mt-3 mb-0">
+      <table class="table table-sm mt-3 mb-0" data-readings>
         <thead><tr><th>{{ _("Вид взноса") }}</th><th class="text-end">{{ _("Счёт") }}</th><th class="text-end">{{ _("Баланс") }}</th><th class="no-sort"></th></tr></thead>
         <tbody>
           {% if elec %}

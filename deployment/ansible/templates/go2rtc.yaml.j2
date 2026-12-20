@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# Только нужное: источник RTSP и видео в браузер через WebSocket. Без exec,
+# ffmpeg, webrtc и своих RTSP-серверов; из API — лишь то, что зовут сайт и nginx.
+app:
+  modules: [api, ws, rtsp, mp4]
+api:
+  listen: "127.0.0.1:{{ go2rtc_port }}"
+  allow_paths: ["/", "/api/ws", "/api/streams"]
+rtsp:
+  listen: ""
+log:
+  level: warn

@@ -1,0 +1,39 @@
+# go2rtc: RTSP регистратора → видео в браузере (app/dvr_live.py). Настройки
+# потоков в файле нет: их заводит сайт при просмотре, пароль регистратора
+# живёт только в памяти go2rtc. location в nginx — nginx-site.conf.j2.
+
+- name: go2rtc — программа
+  ansible.builtin.get_url:
+    url: "https://github.com/AlexxIT/go2rtc/releases/download/v{{ go2rtc_version }}/go2rtc_linux_amd64"
+    dest: /usr/local/bin/go2rtc
+    checksum: "sha256:{{ go2rtc_sha256 }}"
+    mode: "0755"
+  register: go2rtc_bin
+
+- name: go2rtc — каталог настроек
+  ansible.builtin.file:
+    path: /etc/go2rtc
+    state: directory
+    mode: "0755"
+
+- name: go2rtc — настройки
+  ansible.builtin.template:
+    src: go2rtc.yaml.j2
+    dest: /etc/go2rtc/go2rtc.yaml
+    mode: "0644"
+  register: go2rtc_conf
+
+- name: go2rtc — служба
+  ansible.builtin.template:
+    src: go2rtc.service.j2
+    dest: /etc/systemd/system/go2rtc.service
+    mode: "0644"
+  register: go2rtc_unit
+
+- name: go2rtc запущен
+  ansible.builtin.systemd_service:
+    name: go2rtc
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if go2rtc_bin is changed or go2rtc_conf is changed or go2rtc_unit is changed else 'started' }}"
+  ignore_errors: "{{ ansible_check_mode }}"  # --check: службы ещё нет

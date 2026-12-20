@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+[Unit]
+Description=go2rtc: live video from garage cameras
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/go2rtc -config /etc/go2rtc/go2rtc.yaml
+DynamicUser=yes
+Restart=always
+RestartSec=5
+MemoryMax=200M
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

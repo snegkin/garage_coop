@@ -6,6 +6,14 @@ swap_size_mb: 1024                 # 0 — не создавать /swapfile
 ssh_port: 22
 install_ffmpeg: "{{ 'dvr_snapshot' in cron_enable or 'dvr_video' in cron_enable }}"  # кадры и видео с камер: ставится сам, если включены dvr_snapshot/dvr_video
 install_fail2ban: true
+# go2rtc — живое видео с камер на странице «Видеонаблюдение» (tasks/go2rtc.yml,
+# тег go2rtc). Слушает только 127.0.0.1, наружу — через nginx после проверки
+# входа на сайте. Один на все кооперативы сервера. Новая версия — вместе с sha256
+# файла go2rtc_linux_amd64 со страницы выпуска на GitHub.
+go2rtc_enabled: "{{ 'dvr_snapshot' in cron_enable }}"
+go2rtc_version: "1.11.0"
+go2rtc_sha256: 1929e3f41bbb9dae76e0180a25271f019c66e291aef316e225fd044fbb51686c
+go2rtc_port: 1984
 
 app_repo_url: git@github.com:snegkin/garage_coop.git
 app_branch: master

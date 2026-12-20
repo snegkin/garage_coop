@@ -1,0 +1,91 @@
+<script>
+// Живое видео на месте кадра камеры (app/dvr_live.py). Плеер go2rtc
+// (video-rtc.js) грузится при первом нажатии; он сам останавливает поток на
+// скрытой вкладке и переподключается после обрыва.
+// Обработчик — на document и один раз: скрипт перезапускается после
+// AJAX-сохранения формы регистратора (runContentScripts, base.html).
+(function () {
+  if (window.__dvrLiveWired) return;
+  window.__dvrLiveWired = true;
+  var base = {{ url_for("surveillance.view")|tojson }} + "live/";
+  var text = {
+    play: {{ _("Смотреть вживую")|tojson }}, stop: {{ _("Остановить")|tojson }},
+    wait: {{ _("Подключение к камере…")|tojson }},
+    retry: {{ _("Нет связи с камерой, пробую ещё раз…")|tojson }},
+    codec: {{ _("Этот браузер не показывает видео камеры (H.265).")|tojson }}
+  };
+  var player = null;
+  function loadPlayer() {
+    player = player || import(base + "video-rtc.js").then(function (m) {
+      class DvrLive extends m.VideoRTC {
+        constructor() { super(); this.mode = "mse,mp4"; this.media = "video"; this.failed = false; }
+        oninit() {
+          super.oninit();
+          this.video.muted = true;  // без этого телефон не начнёт воспроизведение сам
+          this.video.addEventListener("playing", () => this.say(""));
+        }
+        onopen() {
+          var modes = super.onopen();
+          this.onmessage.live = (msg) => {
+            if (msg.type === "mp4") this.say("");
+            if (msg.type !== "error") return;
+            this.failed = true;
+            this.say(/codec/i.test(msg.value) ? text.codec : text.retry);
+            if (!/codec/i.test(msg.value) && this.ws) this.ws.close();
+          };
+          return modes;
+        }
+        onclose() {
+          if (!this.failed) this.say(text.retry);
+          this.failed = false;
+          return super.onclose();
+        }
+        say(message) { this.note.textContent = message; this.note.hidden = !message; }
+      }
+      customElements.define("dvr-live", DvrLive);
+    }).catch(function (e) { player = null; throw e; });
+    return player;
+  }
+  function setButton(btn, on) {
+    btn.title = on ? text.stop : text.play;
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.firstElementChild.className = "bi " + (on ? "bi-stop-circle-fill text-danger" : "bi-play-circle");
+  }
+  function stop(btn, frame) {
+    var box = frame.querySelector(".js-live-box");
+    if (box) {
+      var live = box.querySelector("dvr-live");
+      if (live) live.ondisconnect();  // сразу, а не через 5 с после удаления из страницы
+      box.remove();
+    }
+    Array.prototype.forEach.call(frame.children, function (el) { el.classList.remove("d-none"); });
+    setButton(btn, false);
+  }
+  document.addEventListener("click", function (evt) {
+    var btn = evt.target.closest(".js-live-toggle");
+    if (!btn) return;
+    var frame = btn.closest(".card").querySelector(".js-live-frame");
+    if (frame.querySelector(".js-live-box")) { stop(btn, frame); return; }
+    Array.prototype.forEach.call(frame.children, function (el) { el.classList.add("d-none"); });
+    var box = document.createElement("div");
+    box.className = "js-live-box card-img-top position-relative";
+    box.style.cssText = "aspect-ratio:4/3;background:#000;overflow:hidden";
+    var note = document.createElement("div");
+    note.className = "position-absolute top-50 start-50 translate-middle text-white-50 small text-center w-100 px-2";
+    note.style.pointerEvents = "none";
+    note.textContent = text.wait;
+    box.appendChild(note);
+    frame.appendChild(box);
+    setButton(btn, true);
+    loadPlayer().then(function () {
+      if (!box.isConnected) return;  // успели остановить
+      var live = document.createElement("dvr-live");
+      live.note = note;
+      live.style.cssText = "display:block;width:100%;height:100%";
+      box.insertBefore(live, note);
+      live.src = base + btn.dataset.cameraId;
+    }).catch(function () { note.textContent = text.retry; });
+  });
+})();
+</script>

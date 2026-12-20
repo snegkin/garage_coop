@@ -199,6 +199,7 @@ COOP_VARS=vars.yml ansible-playbook -i inventory.ini site.yml
 | Добавить или изменить дополнительный кооператив | `deployment/add-coop.sh` (сам запустит `--tags instances`) |
 | Убрать дополнительный кооператив | `deployment/remove-coop.sh` — раздел «Удаление кооператива» |
 | Лендинг на свободном домене | `site.yml --tags landing` — раздел ниже |
+| Живое видео с камер (`go2rtc_enabled`) или новая версия go2rtc | `site.yml --tags go2rtc,nginx,app` — служба go2rtc, `location` в nginx и `GO2RTC_URL` в `.env`; дополнительным кооперативам — ещё `instances` |
 | Роутер кооператива в VPN или смена его подсети | `site.yml --tags vpn,app` — `vpn` пишет конфиг WireGuard (туннель перезапускается на пару секунд, если конфиг изменился), `app` — `GARAGE_MAP_LAN_SUBNETS` в `.env` |
 | Перезалить локальную БД и файлы поверх серверных | `site.yml --tags restore -e restore_force=true` при заданном `restore_db_file` — прежняя БД остаётся в `instance/backups/pre_restore_*.db` |
 | Агенты на этом компьютере (бэкап, ЭЗП) | `setup.sh --tags local` |

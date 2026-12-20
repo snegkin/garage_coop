@@ -49,6 +49,7 @@
       {% for camera in recorder.cameras %}
       <div class="col-sm-6 col-md-4 col-lg-3">
         <div class="card h-100">
+          <div class="js-live-frame">
           {% if camera.last_snapshot_at %}
           {# Клик — история кадров этой камеры, как у склеенного кадра регистратора
              выше (не лайтбокс по последним снимкам всех камер сразу). #}
@@ -61,9 +62,13 @@
           <div class="card-img-top d-flex align-items-center justify-content-center text-white-50 small"
                style="aspect-ratio:4/3; background:#222;">{{ _("Кадр пока не получен") }}</div>
           {% endif %}
+          </div>
           <div class="card-body py-2">
             <div class="d-flex flex-nowrap justify-content-between align-items-center gap-1">
               <div class="small me-auto">{{ camera.label }}</div>
+              {% if live %}
+              <button type="button" class="btn btn-link btn-sm p-0 js-live-toggle" data-camera-id="{{ camera.id }}" title="{{ _('Смотреть вживую') }}" aria-label="{{ _('Смотреть вживую') }}" aria-pressed="false"><i class="bi bi-play-circle" aria-hidden="true"></i></button>
+              {% endif %}
               <a href="{{ url_for('surveillance.camera_history', camera_id=camera.id) }}" class="small">{{ _("История") }}</a>
               {% if current_user and can("equipment") %}
               {% call actions.menu() %}
@@ -316,5 +321,6 @@
 </script>
 {% endif %}
 
+{% if live %}{% include "surveillance/_live_js.html" %}{% endif %}
 {% include "surveillance/_refresh_js.html" %}
 {% endblock %}

@@ -3,8 +3,8 @@
 смонтированный кадр (сетка из последних кадров всех камер) на каждый
 DVR/NVR-регистратор кооператива. Кадр раз в 5 минут, см.
 scripts/dvr_snapshot.py. По одной камере отдельно не смотрим — это
-неудобно, вся ценность в едином обзоре регистратора сразу; просмотр
-живого видео по клику не реализован, это отдельная задача на будущее.
+неудобно, вся ценность в едином обзоре регистратора сразу; живое
+видео — кнопкой на карточке камеры, см. app/dvr_live.py.
 
 Раздел ОБЩЕДОСТУПНЫЙ — виден и анонимному посетителю, без входа в систему
 (по прямой просьбе, как новости на странице входа), поэтому у роута
@@ -41,7 +41,7 @@ from urllib.parse import quote
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file, g, jsonify
 
-from . import database, dvr_device, dvr_video_requests
+from . import database, dvr_device, dvr_live, dvr_video_requests
 from .dvr_device import Device
 from .dvrip import DvripError
 from .i18n import translate as _
@@ -58,16 +58,16 @@ bp = Blueprint("surveillance", __name__, url_prefix="/surveillance")
 HISTORY_FRAME_NAME_RE = re.compile(r"^\d{8}_\d{6}\.jpg$")
 
 
-def rtsp_url(recorder: DvrRecorder, camera: DvrCamera) -> str:
-    """URL потока камеры для ffmpeg — используется и здесь (не сейчас — на
-    будущее для живого просмотра), и в scripts/dvr_snapshot.py. Логин/пароль
+def rtsp_url(recorder: DvrRecorder, camera: DvrCamera, stream: int | None = None) -> str:
+    """URL потока камеры для ffmpeg (scripts/dvr_snapshot.py) и живого
+    просмотра (app/dvr_live.py — там свой номер потока, stream). Логин/пароль
     экранируются (urlencode) — иначе спецсимвол в пароле (например "@" или
     ":") сломал бы разбор самого URL."""
     password = crypto.decrypt(recorder.password_encrypted) or ""
     auth = ""
     if recorder.username:
         auth = f"{quote(recorder.username, safe='')}:{quote(password, safe='')}@"
-    return f"rtsp://{auth}{recorder.host}:{recorder.port}/channel={camera.channel}_stream={camera.stream}.sdp"
+    return f"rtsp://{auth}{recorder.host}:{recorder.port}/channel={camera.channel}_stream={camera.stream if stream is None else stream}.sdp"
 
 
 def snapshot_dir(recorder_id: int) -> str:
@@ -137,7 +137,7 @@ def view():
             "m": dvr_video_requests,
         }
     return render_template("surveillance/view.html", recorders=recorders, combined_updated_at=combined_updated_at,
-                           video=video)
+                           video=video, live=g.user is not None and dvr_live.enabled())
 
 
 def _form_datetime(day: str, time: str) -> dt.datetime | None:
@@ -247,6 +247,23 @@ def snapshot(camera_id):
     # смены cache-busting параметра в src (см. surveillance/_refresh_js.html) при
     # повторном показе того же <img>.
     return send_file(path, mimetype="image/jpeg", max_age=0)
+
+
+@bp.route("/cameras/<int:camera_id>/live-auth")
+def live_auth(camera_id):
+    """Запрос nginx перед живым видео (auth_request): 204 и имя потока в
+    заголовке или отказ. Не @login_required — nginx понимает только 2xx/401/403."""
+    if g.user is None:
+        return "", 401
+    camera = database.db_session.get(DvrCamera, camera_id)
+    if camera is None or not dvr_live.enabled():
+        return "", 403
+    try:
+        name = dvr_live.ensure_stream(camera)
+    except dvr_live.LiveError as e:
+        current_app.logger.warning("Живое видео, камера %s: %s", camera_id, e)
+        return "", 403
+    return "", 204, {"X-Live-Stream": name, "Cache-Control": "no-store"}
 
 
 @bp.route("/cameras/<int:camera_id>/history")

@@ -128,6 +128,14 @@
       when: lan_vpn_enabled | bool
       tags: [vpn, system]
 
+    - name: Живое видео с камер (go2rtc)
+      ansible.builtin.include_tasks:
+        file: tasks/go2rtc.yml
+        apply:
+          tags: [go2rtc, system]
+      when: go2rtc_enabled | bool
+      tags: [go2rtc, system]
+
     - name: Код и окружение
       ansible.builtin.import_tasks: tasks/code.yml
       tags: app

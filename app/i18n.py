@@ -3105,6 +3105,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Видеонаблюдение": "Video surveillance",
         "Видеонаблюдение (снапшоты за последние 24 часа, с интервалом 5 минут)": "Video surveillance (snapshots for the last 24 hours, every 5 minutes)",
         "Добавить регистратор": "Add recorder",
+        "Смотреть вживую": "Watch live",
+        "Остановить": "Stop",
+        "Подключение к камере…": "Connecting to the camera…",
+        "Нет связи с камерой, пробую ещё раз…": "No connection to the camera, retrying…",
+        "Этот браузер не показывает видео камеры (H.265).": "This browser cannot play this camera's video (H.265).",
         "Регистраторы видеонаблюдения ещё не добавлены.": "No video recorders added yet.",
         "Удалить регистратор и все его камеры? Сохранённые кадры на диске тоже будут удалены.":
             "Delete the recorder and all its cameras? Saved frames on disk will also be deleted.",

@@ -948,7 +948,10 @@
     return null;
   }
 
-  mapPan(wrap, function () { return !editing; });
+  mapPan(wrap, {
+    enabled: function () { return !editing; }, min: 0.5, max: 6, redraw: render,
+    getZoom: function () { return zoom; }, setZoom: function (z) { zoom = z; store.set("gmZoom", String(z)); }
+  });
   svg.addEventListener("click", function (evt) {
     if (editing) return;
     var target = evt.target;

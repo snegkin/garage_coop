@@ -282,7 +282,10 @@
     }
 
     wrap.addEventListener("scroll", function () { scrollPos = [wrap.scrollLeft, wrap.scrollTop]; });
-    window.mapPan(wrap);
+    window.mapPan(wrap, {
+      min: 1, max: 12, redraw: draw,
+      getZoom: function () { return zoom; }, setZoom: function (z) { zoom = z; store.set("olMapZoom", String(z)); }
+    });
     svg.addEventListener("click", function (evt) {
       var t = evt.target;
       var grp = t.closest && t.closest(".gm-obj");

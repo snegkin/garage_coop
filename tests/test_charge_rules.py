@@ -1,13 +1,14 @@
 """Правила начисления взносов (app/charge_rules.py): группы гаражей и исключения с причиной."""
+import shutil
+
 from alembic import command
-from alembic.config import Config as AlembicConfig
 import sqlalchemy as sa
 import pytest
 
 from app.accounting import fee_exclusion_reason
 from app.charge_rules import parse_garage_spec
 from app.models import AuditLog, ElectricityMeter, FeeType, Garage, RoleEnum
-from tests.conftest import login, make_garage, make_user
+from tests.conftest import alembic_config, login, make_garage, make_user
 
 
 def _setup(db, client, role=RoleEnum.CHAIRMAN):
@@ -89,15 +90,10 @@ def test_parse_garage_spec():
 
 
 @pytest.mark.parametrize("outside_skipped", [2, 1])
-def test_migration_keeps_who_is_charged(tmp_path, outside_skipped):
+def test_migration_keeps_who_is_charged(db_template, tmp_path, outside_skipped):
     """Взнос исключён у всех гаражей за территорией — становится правилом, у части — остаётся исключениями."""
-    from app.database import run_migrations
-    url = f"sqlite:///{tmp_path / 'm.db'}"
-    run_migrations(url)
-    config = AlembicConfig("alembic.ini")
-    # без этого env.py берёт адрес из Config — то есть настоящую БД разработчика
-    config.attributes["db_url_override"] = url
-    config.attributes["configure_logger"] = False
+    url = f"sqlite:///{shutil.copyfile(db_template, tmp_path / 'm.db')}"
+    config = alembic_config(url)
     command.downgrade(config, "f3a8d1c6b2e9")
     engine = sa.create_engine(url)
     with engine.begin() as conn:

@@ -87,7 +87,7 @@ Pango/Cairo), просто пропустите её.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                 # полный прогон ~10 минут
+pytest                                 # полный прогон ~1,5 минуты
 pytest tests/test_penalty_amnesty.py   # точечно — по затронутым файлам
 ```
 

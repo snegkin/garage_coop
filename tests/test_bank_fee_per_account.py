@@ -8,12 +8,10 @@
 электричество — за вычетом % счёта, на который пришли деньги.
 """
 import datetime as dt
-import os
 from decimal import Decimal
 
 import sqlalchemy as sa
 from alembic import command
-from alembic.config import Config as AlembicConfig
 
 from app import bank_sync, database
 from app.accounting import (
@@ -23,7 +21,7 @@ from app.models import (
     BankAccount, BankStatementLine, Charge, Cooperative, FeeType, MemberAccount, PersonalAccount, RoleEnum,
 )
 
-from tests.conftest import make_person, make_garage, make_ownership, make_user, login
+from tests.conftest import alembic_config, make_person, make_garage, make_ownership, make_user, login
 
 
 def _make_coop(db, **kwargs):
@@ -287,11 +285,7 @@ def test_cooperative_form_no_longer_has_fee_field(db, client):
 
 def test_migration_moves_coop_fee_to_bank_accounts(tmp_path):
     uri = f"sqlite:///{tmp_path / 'coop.db'}"
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cfg = AlembicConfig(os.path.join(root, "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", uri)
-    cfg.attributes["db_url_override"] = uri
-    cfg.attributes["configure_logger"] = False
+    cfg = alembic_config(uri)
 
     command.upgrade(cfg, "b7e2d4f1a903")
     engine = sa.create_engine(uri)

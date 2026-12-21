@@ -513,7 +513,7 @@ BOARD_EVENT_GROUPS = {
     "finance": {
         "label": "Начисления, платежи, пени",
         "actions": (
-            "charge.*", "payment.*", "member_account.*", "penalty.*", "penalty_amnesty.*", "fee_type.*",
+            "charge.*", "charge_rules.*", "payment.*", "member_account.*", "penalty.*", "penalty_amnesty.*", "fee_type.*",
             "key_rate.*", "account_format.*", "legal.state_duty_charged", "legal.state_duty_printed",
             "sms.password_reset_charged",
         ),

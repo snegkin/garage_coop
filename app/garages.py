@@ -26,7 +26,7 @@ from .models import (
 from sqlalchemy.orm import joinedload
 from .accounting import (
     electricity_account_number, member_account_number, balance, current_tariff, garage_electricity_rate, reallocate_garage_charges,
-    meter_self_consumption_kwh,
+    meter_self_consumption_kwh, fee_exclusion_reason,
     charge_paid_amount, split_amount_by_shares, redistribute_member_account_balance, next_owner_index,
     transfer_member_account_balance, ensure_personal_member_accounts,
 )
@@ -76,8 +76,7 @@ def _ensure_member_accounts(garage: Garage, person_id: int, owner_index: int):
 
 
 def chargeable_fee_types() -> list[FeeType]:
-    """Виды взносов, которые можно включить/исключить гаражу за территорией
-    (форма гаража): гаражные, с лицевым счётом, кроме пени — она идёт за
+    """Виды взносов, для которых задаются правила начисления: гаражные, с лицевым счётом, кроме пени — она идёт за
     своим основным взносом сама, а электричество считается по показаниям."""
     return (
         database.db_session.query(FeeType)
@@ -87,21 +86,12 @@ def chargeable_fee_types() -> list[FeeType]:
     )
 
 
-bp.add_app_template_global(chargeable_fee_types, "garage_chargeable_fee_types")
+def fee_statuses(garage: Garage) -> list[tuple[str, str | None]]:
+    """[(вид взноса, почему не начисляется или None)] — строка на карточке гаража."""
+    return [(fee_type.name, fee_exclusion_reason(garage, fee_type)) for fee_type in chargeable_fee_types()]
 
 
-def _apply_territory_fields(garage: Garage, f) -> None:
-    """outside_territory и начисляемые взносы из формы гаража: у гаража за
-    территорией исключаются все неотмеченные виды взносов. Сняли отметку «за
-    территорией» — исключений больше нет; у обычного гаража, который таким и
-    был, они заданы не этой формой (в ней их не видно) — остаются."""
-    was_outside = garage.outside_territory
-    garage.outside_territory = bool(f.get("outside_territory"))
-    if garage.outside_territory:
-        charged = {int(x) for x in f.getlist("charged_fee_type_id") if x.isdigit()}
-        garage.excluded_fee_types = [ft for ft in chargeable_fee_types() if ft.id not in charged]
-    elif was_outside:
-        garage.excluded_fee_types = []
+bp.add_app_template_global(fee_statuses, "garage_fee_statuses")
 
 
 def _archive_owner_accounts_and_reuse(garage: Garage, new_person_id: int) -> None:
@@ -253,7 +243,7 @@ def create():
             land_privatization_date=dt.date.fromisoformat(f["land_privatization_date"]) if f.get("land_privatization_date") else None,
             comment=f.get("comment") or None,
         )
-        _apply_territory_fields(garage, f)
+        garage.outside_territory = bool(f.get("outside_territory"))
         open_garage(garage)
 
         # собственники, указанные прямо в форме создания
@@ -548,7 +538,7 @@ def edit(garage_id):
         garage.privatized_land_area = parse_decimal(f["privatized_land_area"]) if f.get("privatized_land_area") else None
         garage.land_privatization_date = dt.date.fromisoformat(f["land_privatization_date"]) if f.get("land_privatization_date") else None
         garage.comment = f.get("comment") or None
-        _apply_territory_fields(garage, f)
+        garage.outside_territory = bool(f.get("outside_territory"))
         audit.record("garage.edit", f"Изменены данные гаража №{garage.number}", entity_type="garage", entity_id=garage.id)
         database.db_session.commit()
         flash(_("Изменения сохранены."), "success")
@@ -978,7 +968,7 @@ def set_abandoned(garage_id):
     if garage.abandoned != wanted:
         garage.abandoned = wanted
         audit.record("garage.abandoned", f"Гараж №{garage.number} " + (
-            "отмечен заброшенным — взносы не начисляются" if wanted else "больше не заброшенный"),
+            "отмечен заброшенным" if wanted else "больше не заброшенный"),
             entity_type="garage", entity_id=garage.id)
         database.db_session.commit()
     flash(_("Изменения сохранены."), "success")
@@ -997,7 +987,7 @@ def set_power_off(garage_id):
     if garage.power_off != wanted:
         garage.power_off = wanted
         audit.record("garage.power_off", f"Гараж №{garage.number} " + (
-            "отключён от сети — взносы не начисляются" if wanted else "снова подключён к сети"),
+            "отключён от сети" if wanted else "снова подключён к сети"),
             entity_type="garage", entity_id=garage.id)
         database.db_session.commit()
     flash(_("Изменения сохранены."), "success")

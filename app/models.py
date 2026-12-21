@@ -2407,18 +2407,18 @@ class Garage(Base):
     # договор: электроэнергия по тарифу для членов плюс потери в линии до
     # кооператива (ElectricitySettings.outside_line_loss_percent, см.
     # accounting.garage_electricity_rate), а какие взносы ему начислять —
-    # решается по каждому виду отдельно (excluded_fee_types).
+    # решают правила начисления (accounting.fee_exclusion_reason).
     outside_territory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Гараж другого кооператива, попавший в реестр и на схему: проверка
-    # старших о нём не напоминает (supervisors.coverage). На начисления не влияет.
+    # старших о нём не напоминает (supervisors.coverage). Взносы — по правилам начисления.
     not_ours: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    # Заброшенный гараж: взносы и земельный налог не начисляются
-    # (accounting.garage_fee_excluded), в сводки, оплату по гаражам, бланки
+    # Заброшенный гараж: взносы и земельный налог, если правила начисления не
+    # говорят иного, не начисляются (accounting.fee_exclusion_reason), в сводки, оплату по гаражам, бланки
     # ведомостей и проверку старших не попадает. Прежние начисления и оплаты
     # остаются как были — отметку можно снять.
     abandoned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    # Отключён от электросети (счётчик остаётся — подключат снова): взносы не
-    # начисляются, кроме земельного налога (accounting.garage_fee_excluded),
+    # Отключён от электросети (счётчик остаётся — подключат снова): взносы по
+    # умолчанию не начисляются, кроме земельного налога (accounting.fee_exclusion_reason),
     # показания не принимаются. В реестре, сводках и ведомостях гараж есть.
     power_off: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     cadastral_number: Mapped[str | None] = mapped_column(String(50))       # кадастровый номер гаража
@@ -2443,10 +2443,8 @@ class Garage(Base):
     control_meter: Mapped["ControlMeter | None"] = relationship(
         foreign_keys=[control_meter_id], back_populates="garages"
     )
-    # Виды взносов, которые этому гаражу НЕ начисляются (массовое начисление,
-    # земельный налог) — задаются только у гаражей за территорией
-    # (outside_territory), у обычных список всегда пуст.
-    excluded_fee_types: Mapped[list["FeeType"]] = relationship(secondary="garage_fee_exclusion")
+    # Исключения из правил начисления для этого гаража (страница «Правила начисления»).
+    fee_exceptions: Mapped[list["GarageFeeExclusion"]] = relationship(cascade="all, delete-orphan")
     # Контрольные узлы, физически запитанные через щиток ЭТОГО гаража, а не
     # через дерево ControlMeter (см. ControlMeter.parent_garage_id) — напр.
     # общее освещение, подключённое не к вводу и не к другому узлу, а прямо
@@ -2457,11 +2455,14 @@ class Garage(Base):
 
 
 class GarageFeeExclusion(Base):
-    """Вид взноса, который не начисляется гаражу (см. Garage.excluded_fee_types)."""
+    """Исключение гаража из правила начисления взноса (app/charge_rules.py):
+    charge=False — не начислять, True — начислять всегда."""
     __tablename__ = "garage_fee_exclusion"
 
     garage_id: Mapped[int] = mapped_column(ForeignKey("garage.id", ondelete="CASCADE"), primary_key=True)
     fee_type_id: Mapped[int] = mapped_column(ForeignKey("fee_type.id", ondelete="CASCADE"), primary_key=True)
+    charge: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    reason: Mapped[str | None] = mapped_column(String(200))
 
 
 class GarageMapShape(Base):
@@ -3150,6 +3151,10 @@ class FeeType(Base):
     is_penalty: Mapped[bool] = mapped_column(Boolean, default=False)  # пеня по этому виду взноса
     # Цвет на диаграммах «Финансов за год» (#rrggbb); пусто — запасной.
     color: Mapped[str | None] = mapped_column(String(7))
+    # Каким группам гаражей взнос НЕ начисляется — коды через запятую
+    # (accounting.GARAGE_GROUPS). NULL — правило по умолчанию
+    # (accounting.no_charge_groups), пустая строка — начисляется всем.
+    no_charge_groups: Mapped[str | None] = mapped_column(String(100))
 
     # per_garage=False — счёт этого вида взноса один на ЧЕЛОВЕКА, а не на пару
     # (гараж, собственник), как обычно (см. MemberAccount.garage_id, теперь

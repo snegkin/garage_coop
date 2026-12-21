@@ -33,7 +33,7 @@
   <div class="d-flex gap-2">
     <form method="post" action="{{ url_for('garages.set_abandoned', garage_id=garage.id) }}" data-ajax>
       <input type="hidden" name="abandoned" value="{{ 0 if garage.abandoned else 1 }}">
-      <button class="btn btn-outline-secondary" title="{{ _('Заброшенному гаражу не начисляются взносы и налог, в сводках и ведомостях его нет. Прежние начисления и оплаты остаются.') }}">{{ _("Снять отметку «заброшен»") if garage.abandoned else _("Заброшен") }}</button>
+      <button class="btn btn-outline-secondary" title="{{ _('Заброшенного гаража нет в сводках и ведомостях, взносы — по правилам начисления. Прежние начисления и оплаты остаются.') }}">{{ _("Снять отметку «заброшен»") if garage.abandoned else _("Заброшен") }}</button>
     </form>
     <a class="btn btn-primary btn-icon-square" href="{{ url_for('garages.edit', garage_id=garage.id) }}" title="{{ _('Редактировать') }}"><i class="bi bi-pencil" aria-hidden="true"></i></a>
   </div>
@@ -68,11 +68,20 @@
         <p>
           <span class="badge text-bg-secondary">{{ _("За территорией") }}</span>
           {% if is_board() %}
-          {% set excluded_ids = garage.excluded_fee_types | map(attribute="id") | list %}
-          {% set charged = garage_chargeable_fee_types() | rejectattr("id", "in", excluded_ids) | map(attribute="name") | list %}
-          <span class="small text-muted ms-1">{{ _("Начисляются взносы") }}: {{ charged | join(", ") if charged else _("нет") }}; {{ _("электроэнергия — с учётом потерь в линии") }}</span>
+          <span class="small text-muted ms-1">{{ _("электроэнергия — с учётом потерь в линии") }}</span>
           {% endif %}
         </p>
+        {% endif %}
+        {% if is_board() %}
+        {% set fee_statuses = garage_fee_statuses(garage) %}
+        {% if fee_statuses %}
+        <p><strong>{{ _("Начисляются взносы") }}:</strong> {{ fee_statuses | selectattr(1, "none") | map(attribute=0) | join(", ") or _("нет") }}
+          {% if is_chairman() %}<a class="ms-1" href="{{ url_for('charge_rules.page', garage=garage.number) }}#exceptions" title="{{ _('Правила начисления') }}" aria-label="{{ _('Правила начисления') }}"><i class="bi bi-sliders" aria-hidden="true"></i></a>{% endif %}
+          {% for name, reason in fee_statuses if reason %}
+          <span class="d-block small text-muted">{{ _("{fee} не начисляется — {reason}", fee=name, reason=reason) }}</span>
+          {% endfor %}
+        </p>
+        {% endif %}
         {% endif %}
         <p><strong>{{ _("Земля приватизирована") }}:</strong> {{ _("да") if garage.land_privatized else _("нет") }}</p>
         {% if garage.land_privatized %}
@@ -539,7 +548,7 @@
       {% if is_board() and (current_meter or garage.power_off) %}
       <form method="post" action="{{ url_for('garages.set_power_off', garage_id=garage.id) }}" data-ajax>
         <input type="hidden" name="power_off" value="{{ 0 if garage.power_off else 1 }}">
-        <button class="btn btn-sm btn-outline-secondary" title="{{ _('Отключённому от сети гаражу не начисляются взносы (кроме земельного налога), показания не принимаются. Счётчик, прежние начисления и оплаты остаются.') }}">{{ _("Снова подключён") if garage.power_off else _("Отключён от сети") }}</button>
+        <button class="btn btn-sm btn-outline-secondary" title="{{ _('Показания отключённого от сети гаража не принимаются, взносы — по правилам начисления. Счётчик, прежние начисления и оплаты остаются.') }}">{{ _("Снова подключён") if garage.power_off else _("Отключён от сети") }}</button>
       </form>
       {% endif %}
     </div>

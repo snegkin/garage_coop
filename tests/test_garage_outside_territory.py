@@ -2,8 +2,8 @@
 Гаражи за территорией кооператива (Garage.outside_territory): отдельный
 договор, электроэнергия по тарифу для членов плюс потери в линии
 (ElectricitySettings.outside_line_loss_percent), а взносы — только те
-виды, что отмечены в форме гаража (остальные — Garage.excluded_fee_types,
-не начисляются массовым начислением и не участвуют в земельном налоге).
+виды, что положены по правилам начисления (tests/test_charge_rules.py;
+остальные не начисляются массовым начислением и не участвуют в земельном налоге).
 """
 import datetime as dt
 from decimal import Decimal
@@ -11,7 +11,7 @@ from decimal import Decimal
 from app.accounting import compute_land_tax, get_electricity_settings
 from app.models import (
     RoleEnum, Charge, Cooperative, ElectricityMeter, ElectricityReading, ElectricityTariff, ElectricityTariffKind,
-    FeeType, Garage, MemberAccount,
+    FeeType, Garage, GarageFeeExclusion, MemberAccount,
 )
 
 from tests.conftest import make_garage, make_person, make_ownership, make_user, login
@@ -26,35 +26,26 @@ def _fee_types(db):
     return membership, target, land_tax
 
 
-def test_create_outside_garage_with_only_target_fee(db, client):
-    membership, target, land_tax = _fee_types(db)
+def _skip(garage, *fee_types):
+    garage.fee_exceptions = [GarageFeeExclusion(fee_type_id=ft.id) for ft in fee_types]
+
+
+def test_garage_form_keeps_exceptions(db, client):
+    membership, _target, _land_tax = _fee_types(db)
     make_user(db, "board_out1", "pass12345", role=RoleEnum.BOARD)
     db.commit()
     login(client, "board_out1", "pass12345")
-
-    resp = client.post("/garages/new", data={
-        "number": "В-1", "area_sqm": "20", "coefficient": "1",
-        "outside_territory": "on", "charged_fee_type_id": [str(target.id)],
-    })
-    assert resp.status_code == 302
+    data = {"number": "В-1", "area_sqm": "20", "coefficient": "1"}
+    assert client.post("/garages/new", data={**data, "outside_territory": "on"}).status_code == 302
     garage = db.query(Garage).filter_by(number="В-1").one()
     assert garage.outside_territory is True
-    assert {ft.id for ft in garage.excluded_fee_types} == {membership.id, land_tax.id}
-
-    # снятие флажка «за территорией» убирает все исключения
-    resp = client.post(f"/garages/{garage.id}/edit", data={"number": "В-1", "area_sqm": "20", "coefficient": "1"})
-    assert resp.status_code == 302
+    _skip(garage, membership)
+    db.commit()
+    client.post(f"/garages/{garage.id}/edit", data=data)
     db.expire_all()
     garage = db.get(Garage, garage.id)
     assert garage.outside_territory is False
-    assert garage.excluded_fee_types == []
-
-    # исключения обычного гаража (заданы не формой) сохранение карточки не сбрасывает
-    garage.excluded_fee_types = [membership]
-    db.commit()
-    client.post(f"/garages/{garage.id}/edit", data={"number": "В-1", "area_sqm": "21", "coefficient": "1"})
-    db.expire_all()
-    assert [ft.id for ft in db.get(Garage, garage.id).excluded_fee_types] == [membership.id]
+    assert [x.fee_type_id for x in garage.fee_exceptions] == [membership.id]
 
 
 def test_mass_charge_skips_excluded_and_charges_included_with_coefficient(db, client):
@@ -62,7 +53,7 @@ def test_mass_charge_skips_excluded_and_charges_included_with_coefficient(db, cl
     person = make_person(db, full_name="Загородный Гараж Гаражевич")
     inside = make_garage(db, number="50")
     outside = make_garage(db, number="51", coefficient=Decimal("0.5"), outside_territory=True)
-    outside.excluded_fee_types = [membership]
+    _skip(outside, membership)
     accounts = {}
     for garage in (inside, outside):
         make_ownership(db, garage, person)
@@ -101,7 +92,7 @@ def test_land_tax_excluded_garage_not_in_common_area_split(db):
     a = make_garage(db, number="60")
     b = make_garage(db, number="61")
     outside = make_garage(db, number="62", outside_territory=True)
-    outside.excluded_fee_types = [land_tax]
+    _skip(outside, land_tax)
     db.commit()
 
     result = compute_land_tax(2026)
@@ -181,7 +172,7 @@ def test_board_sets_line_loss_percent(db, client):
 def test_pages_render_with_outside_garage(db, client):
     membership, target, _land_tax = _fee_types(db)
     garage = make_garage(db, number="80", outside_territory=True)
-    garage.excluded_fee_types = [membership]
+    _skip(garage, membership)
     db.add(ElectricityTariff(kind=ElectricityTariffKind.MEMBER, rate=Decimal("6"), effective_date=dt.date(2020, 1, 1)))
     make_user(db, "chair_out2", "pass12345", role=RoleEnum.CHAIRMAN)
     db.commit()
@@ -189,8 +180,8 @@ def test_pages_render_with_outside_garage(db, client):
 
     detail = client.get(f"/garages/{garage.id}").get_data(as_text=True)
     assert "За территорией" in detail and "Целевой взнос" in detail
-    edit = client.get(f"/garages/{garage.id}/edit").get_data(as_text=True)
-    assert f'value="{target.id}" id="chargedFee{target.id}"\n           checked' in edit
+    assert "Членский взнос не начисляется" in detail
+    assert client.get(f"/garages/{garage.id}/edit").status_code == 200
     for url in ("/garages/", "/garages/new", "/finance/mass-charge"):
         assert client.get(url).status_code == 200, url
     power = client.get("/power/").get_data(as_text=True)

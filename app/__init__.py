@@ -397,6 +397,8 @@ def create_app(config_class=Config):
     app.register_blueprint(annual_reports_bp)
     app.register_blueprint(year_report_bp)
     app.register_blueprint(system_logs_bp)
+    from .charge_rules import bp as charge_rules_bp
+    app.register_blueprint(charge_rules_bp)
     app.register_blueprint(meter_photos_bp)
     app.register_blueprint(offline_bp)
     app.register_blueprint(offline_sync_bp)

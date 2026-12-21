@@ -27,7 +27,7 @@ def test_power_off(client, db):
     mass = {"year": "2027", "strategy": "total_area", "fee_type_id": fee.id, "total_amount": "1000", "garage_id": [g1.id, g2.id]}
     body = client.post("/finance/mass-charge", data=mass).get_data(as_text=True)
     assert [(c.account_id, c.amount) for c in db.query(Charge)] == [(a1.id, Decimal("1000"))]
-    assert "отключены от сети" in body
+    assert "отключён от сети: №902" in body
     assert not garage_fee_excluded(garage, FeeType(code="land_tax", name="Земельный налог"))
 
     # показания не принимаются, формы нет

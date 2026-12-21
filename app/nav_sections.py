@@ -70,6 +70,7 @@ SECTIONS: tuple[Section, ...] = (
         Item("Расчётные счета", "finance.bank_accounts", "bank", "Выписки и движение денег"),
         Item("Пеня", "penalty.view", "percent", "Расчёт пени за просрочку"),
         Item("Массовое начисление", "finance.mass_charge", "receipt", "Начислить взносы всем сразу", is_chairman),
+        Item("Правила начисления", "charge_rules.page", "sliders", "Каким гаражам какие взносы начисляются", is_chairman),
         Item("Бланки ведомостей", "collection_sheets.view", "table", "Печать для сбора взносов и оплаты света",
              _prints_sheets),
     )),

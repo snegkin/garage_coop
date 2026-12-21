@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Правила начисления") }}{% endblock %}
+{% macro garage_links(garages) %}{% for x in garages %}<a href="{{ url_for('garages.detail', garage_id=x.id) }}" title="{{ x.ownerships | map(attribute='person.full_name') | join(', ') }}">{{ x.number }}</a>{{ ", " if not loop.last }}{% endfor %}{% endmacro %}
+{% block content %}
+<h3 class="mb-3">{{ _("Правила начисления") }}</h3>
+<p class="text-muted">{{ _("Отметьте, каким гаражам начисляется каждый взнос. Гараж из нескольких групп платит, только если отмечены все его группы. Уже сделанные начисления не меняются.") }}</p>
+
+<form method="post" action="{{ url_for('charge_rules.save') }}" data-ajax class="bg-body p-3 rounded border mb-4" id="chargeRulesForm">
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>{{ _("Вид взноса") }}</th>
+          {% for label, _r in groups.values() %}<th class="text-center small">{{ _(label) }}</th>{% endfor %}
+          <th class="text-end">{{ _("Начисляется гаражам") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rule in rules %}
+        <tr>
+          <th scope="row"><input type="hidden" name="fee_{{ rule.fee_type.id }}" value="1">{{ rule.fee_type.name }}</th>
+          {% for code, group in groups.items() %}
+          <td class="text-center">
+            <input class="form-check-input" type="checkbox" name="on_{{ rule.fee_type.id }}_{{ code }}" value="1" {{ "checked" if code not in rule.off }}
+                   aria-label="{{ rule.fee_type.name }}: {{ _(group[0]) }}" onchange="this.form.requestSubmit()">
+          </td>
+          {% endfor %}
+          <td class="text-end text-nowrap">{{ _("{n} из {total}", n=rule.charged, total=total) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ groups | length + 2 }}" class="text-muted">{{ _("Пока не заведено ни одного вида взноса.") }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</form>
+
+<h5>{{ _("Кому не начисляется") }}</h5>
+<div class="bg-body p-3 rounded border mb-4">
+  {% for rule in rules %}
+  <details class="mb-2">
+    <summary><strong>{{ rule.fee_type.name }}</strong> — {{ total - rule.charged }}</summary>
+    {% for reason, garages in rule.excluded %}
+    <div class="small ms-3 mt-1"><span class="text-muted">{{ reason }} ({{ garages | length }}):</span> {{ garage_links(garages) }}</div>
+    {% else %}
+    <div class="small ms-3 mt-1 text-muted">{{ _("Начисляется всем гаражам.") }}</div>
+    {% endfor %}
+  </details>
+  {% endfor %}
+</div>
+
+<h5 id="exceptions">{{ _("Исключения для отдельных гаражей") }}</h5>
+<form method="post" action="{{ url_for('charge_rules.set_exceptions') }}" data-ajax class="bg-body p-3 rounded border mb-3" id="exceptionForm">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label" for="excGarages">{{ _("Гаражи") }}</label>
+      <input class="form-control" name="garages" id="excGarages" value="{{ preselect }}" placeholder="149, 152, 127-129" required>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="excFee">{{ _("Вид взноса") }}</label>
+      <select class="form-select" name="fee_type_id" id="excFee" required>
+        {% for ft in fee_types %}<option value="{{ ft.id }}">{{ ft.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label" for="excAction">{{ _("Что делать") }}</label>
+      <select class="form-select" name="action" id="excAction">
+        <option value="skip">{{ _("Не начислять") }}</option>
+        <option value="charge">{{ _("Начислять всегда") }}</option>
+        <option value="rule">{{ _("По правилам") }}</option>
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="excReason">{{ _("Причина") }}</label>
+      <input class="form-control" name="reason" id="excReason" maxlength="200" placeholder="{{ _('например, старший по ряду') }}">
+    </div>
+    <div class="col-md-1"><button class="btn btn-primary w-100" title="{{ _('Сохранить') }}" aria-label="{{ _('Сохранить') }}"><i class="bi bi-check-lg" aria-hidden="true"></i></button></div>
+  </div>
+</form>
+{% if exceptions %}
+<div class="table-responsive">
+<table class="table bg-body align-middle">
+  <thead><tr><th>{{ _("Вид взноса") }}</th><th>{{ _("Гаражи") }}</th><th>{{ _("Причина") }}</th><th></th></tr></thead>
+  <tbody>
+    {% for row in exceptions %}
+    <tr>
+      <td>{{ row.fee_type.name }}<div class="small text-muted">{{ _("Начислять всегда") if row.charge else _("Не начислять") }}</div></td>
+      <td>{{ garage_links(row.garages) }}</td>
+      <td>{{ row.reason or _("причина не указана") }}{% if row.redundant %}<div class="small text-muted">{{ _("по правилам то же самое — исключение можно снять") }}</div>{% endif %}</td>
+      <td class="text-end text-nowrap">
+        <button type="button" class="btn btn-sm btn-outline-primary js-exc-edit" title="{{ _('Изменить') }}" aria-label="{{ _('Изменить') }}"
+                data-garages="{{ row.garages | map(attribute='number') | join(', ') }}" data-fee="{{ row.fee_type.id }}"
+                data-action="{{ 'charge' if row.charge else 'skip' }}" data-reason="{{ row.reason or '' }}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+        <form method="post" action="{{ url_for('charge_rules.set_exceptions') }}" class="d-inline" data-ajax>
+          <input type="hidden" name="action" value="rule">
+          <input type="hidden" name="fee_type_id" value="{{ row.fee_type.id }}">
+          <input type="hidden" name="garages" value="{{ row.garages | map(attribute='number') | join(', ') }}">
+          <button class="btn btn-sm btn-outline-danger" title="{{ _('Снять исключение — дальше по правилам') }}" aria-label="{{ _('Снять исключение — дальше по правилам') }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="text-muted">{{ _("Исключений нет — всё по правилам.") }}</p>
+{% endif %}
+<script>
+document.querySelectorAll(".js-exc-edit").forEach(function (button) {
+  button.addEventListener("click", function () {
+    var form = document.getElementById("exceptionForm");
+    form.elements.namedItem("garages").value = button.dataset.garages;
+    form.elements.namedItem("fee_type_id").value = button.dataset.fee;
+    form.elements.namedItem("action").value = button.dataset.action;
+    form.elements.namedItem("reason").value = button.dataset.reason;
+    form.scrollIntoView({ block: "center" });
+    form.elements.namedItem("reason").focus();
+  });
+});
+</script>
+{% endblock %}

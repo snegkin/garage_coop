@@ -174,7 +174,7 @@ def view():
             selectinload(Garage.ownerships).selectinload(GarageOwnership.person),
             selectinload(Garage.contacts).selectinload(GarageContact.person),
             selectinload(Garage.meters).selectinload(ElectricityMeter.readings),
-            selectinload(Garage.charges).selectinload(Charge.reading), selectinload(Garage.payments), selectinload(Garage.excluded_fee_types),
+            selectinload(Garage.charges).selectinload(Charge.reading), selectinload(Garage.payments), selectinload(Garage.fee_exceptions), selectinload(Garage.meters),
         ).filter(Garage.not_ours.is_(False)), key=garage_sort_key)
     if who == "all":
         groups = [(None, garages)]

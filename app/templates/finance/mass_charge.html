@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Массовое начисление") }}{% endblock %}
 {% block content %}
-<h3 class="mb-3">{{ _("Массовое начисление на лицевые счета") }}</h3>
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h3 class="mb-0">{{ _("Массовое начисление на лицевые счета") }}</h3>
+  <a class="btn btn-outline-primary btn-sm" href="{{ url_for('charge_rules.page') }}"><i class="bi bi-sliders me-1" aria-hidden="true"></i>{{ _("Правила начисления") }}</a>
+</div>
 
 <form method="post" class="row g-4" data-ajax>
   <div class="col-md-7">
@@ -52,13 +55,6 @@
             <label class="form-check-label" for="chargeAgain">{{ _("Начислить и тем, кому за этот год уже начислено") }}</label>
           </div>
           <div class="form-text">{{ _("Обычно такие счета пропускаются, чтобы взнос не начислился дважды. Отметьте, если это ещё один сбор за тот же год.") }}</div>
-        </div>
-
-        <div class="col-12" id="onlyWithMeterField">
-          <div class="form-check">
-            <input class="form-check-input" type="checkbox" name="only_with_meter" id="onlyWithMeter">
-            <label class="form-check-label" for="onlyWithMeter">{{ _("Не начислять на гаражи без счётчика") }}</label>
-          </div>
         </div>
 
         <div class="col-12"><hr></div>
@@ -139,7 +135,7 @@
 // (старшему — только свои, см. ownGarages).
 var garageData = [
 {% for g in all_garages %}
-  { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, meter: {{ "true" if g.meters else "false" }}, excluded: {{ ((fee_types | rejectattr("code", "equalto", "land_tax") if g.power_off else g.excluded_fee_types) | map(attribute="id") | list) | tojson }} },
+  { id: {{ g.id }}, number: "{{ g.number }}", area: {{ g.area_sqm }}, coefficient: {{ g.coefficient }}, owners: "{{ person_names.get(g.id) or '' }}", privatized: {{ g.land_privatized | lower }}, privatizedLandArea: {{ g.privatized_land_area if g.privatized_land_area is not none else 'null' }}, excluded: {{ fee_exclusions[g.id] | tojson }} },
 {% endfor %}
 ];
 {% set land_tax_ft = fee_types | selectattr("code", "equalto", "land_tax") | first %}
@@ -154,20 +150,15 @@ var coopData = {
 };
 
 var ownOnly = {{ own_only|tojson }};
-// «Не начислять на гаражи без счётчика»; к земельному налогу по кадастру не относится.
-function meterFits(g) {
-  return g.meter || !document.getElementById("onlyWithMeter").checked
-    || document.getElementById("strategyLandTax").checked;
-}
 // Кому начисляется: отмеченные, а без отметок — все доступные.
 function chargedGarages() {
   var available = garageData.filter(function (g) { return document.getElementById("garageCheck" + g.id); });
   var picked = available.filter(function (g) { return document.getElementById("garageCheck" + g.id).checked; });
-  return (picked.length ? picked : available).filter(meterFits);
+  return picked.length ? picked : available;
 }
 // Между кем делится общая сумма: у старшего — между всеми гаражами
 // кооператива, у председателя — между отмеченными (как finance.mass_charge).
-function shareGarages() { return ownOnly ? garageData.filter(meterFits) : chargedGarages(); }
+function shareGarages() { return ownOnly ? garageData : chargedGarages(); }
 
 (function () {
   const feeTypeField = document.getElementById("feeTypeField");
@@ -177,7 +168,6 @@ function shareGarages() { return ownOnly ? garageData.filter(meterFits) : charge
     const strategy = document.querySelector("input[name='strategy']:checked").value;
     feeTypeField.classList.toggle("d-none", strategy === "land_tax");
     feeTypeSelect.required = strategy !== "land_tax";
-    document.getElementById("onlyWithMeterField").classList.toggle("d-none", strategy === "land_tax");
     document.querySelectorAll(".strategy-field").forEach(function (el) { el.classList.add("d-none"); });
     document.querySelectorAll(".strategy-field-" + strategy).forEach(function (el) { el.classList.remove("d-none"); });
 
@@ -218,10 +208,14 @@ function updatePreview() {
   if (!container) return;
   var strategy = document.querySelector("input[name='strategy']:checked").value;
   var selectedGarages = chargedGarages();
-  // Гаражи за территорией, которым выбранный взнос не начисляется
-  // (Garage.excluded_fee_types) — как на бэкенде, выпадают из расчёта.
+  // Гаражи, которым взнос не начисляется (правила начисления), выпадают из
+  // расчёта, как на бэкенде; excluded — {id вида взноса: причина}.
   var previewFeeTypeId = strategy === "land_tax" ? landTaxFeeTypeId : parseInt(document.getElementById("feeTypeSelect").value, 10);
-  function isCharged(g) { return g.excluded.indexOf(previewFeeTypeId) === -1; }
+  function isCharged(g) { return !(previewFeeTypeId in g.excluded); }
+  var skippedByReason = {};
+  selectedGarages.forEach(function (g) {
+    if (!isCharged(g)) (skippedByReason[g.excluded[previewFeeTypeId]] = skippedByReason[g.excluded[previewFeeTypeId]] || []).push(g.number);
+  });
   selectedGarages = selectedGarages.filter(isCharged);
 
   var rows = "";
@@ -319,6 +313,13 @@ function updatePreview() {
     html += "<p class='mt-2 mb-0'><strong>Итого (без округления): " + total.toFixed(2) + " ₽</strong></p>";
   }
   container.innerHTML = html;
+  // Кому не начисляется и почему — текстом, причину пишут люди.
+  Object.keys(skippedByReason).forEach(function (reason) {
+    var line = document.createElement("div");
+    line.className = "small text-muted mt-2";
+    line.textContent = {{ _("Не начисляется")|tojson }} + " — " + reason + ": №" + skippedByReason[reason].join(", №");
+    container.appendChild(line);
+  });
 }
 
 // Update preview on input change
@@ -362,7 +363,7 @@ function updatePreview() {
   updateCount();
 
   // Update preview on input changes
-  document.querySelectorAll("input[name='base_amount'], input[name='base_amount_privatized'], input[name='total_amount'], select[name='round_up'], #onlyWithMeter").forEach(function(el) {
+  document.querySelectorAll("input[name='base_amount'], input[name='base_amount_privatized'], input[name='total_amount'], select[name='round_up']").forEach(function(el) {
     el.addEventListener("input", updatePreview);
     el.addEventListener("change", updatePreview);
   });
@@ -423,7 +424,7 @@ function updatePreview() {
       // По коэффициенту: сумма на гараж = сумма сметы / Σ коэффициентов
       // гаражей, которым этот взнос начисляется (как в предпросмотре).
       var feeId = parseInt(feeSelect.value, 10);
-      var coefficients = shareGarages().filter(function (g) { return g.excluded.indexOf(feeId) === -1; })
+      var coefficients = shareGarages().filter(function (g) { return !(feeId in g.excluded); })
         .reduce(function (sum, g) { return sum + g.coefficient; }, 0);
       var baseField = document.querySelector("input[name='base_amount']");
       baseField.value = coefficients ? (amount / coefficients).toFixed(2) : "";
@@ -446,7 +447,7 @@ function updatePreview() {
   var labelSqm = {{ _("{name}: {amount} ₽ за м²")|tojson }};
 
   function pickedGarages(feeId) {
-    return shareGarages().filter(function (g) { return g.excluded.indexOf(feeId) === -1; });
+    return shareGarages().filter(function (g) { return !(feeId in g.excluded); });
   }
 
   function refreshApproved() {
@@ -560,9 +561,9 @@ function updatePreview() {
         <p class="text-muted small">{{ _("Счета заводятся автоматически при добавлении собственника — проверьте вид взноса и код счёта.") }}</p>
         {{ result_table(results.skipped_rows, _("Сумма"), _("Пропущено (нет лицевого счёта)")) }}
         {% endif %}
-        {% if results.excluded_numbers %}
-        <p class="text-muted small mt-4 mb-0">{{ _("Не начислялось гаражам, которым этот взнос не начисляется (отключены от сети, за территорией): {list}.", list="№" ~ results.excluded_numbers|join(", №")) }}</p>
-        {% endif %}
+        {% for reason, numbers in results.excluded %}
+        <p class="text-muted small {{ 'mt-4' if loop.first else 'mt-1' }} mb-0">{{ _("Не начисляется") }} — {{ reason }}: №{{ numbers | join(", №") }}</p>
+        {% endfor %}
       </div>
       <div class="modal-footer">
         {% if results.charged_rows or results.already_rows or results.skipped_rows %}

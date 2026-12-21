@@ -28,7 +28,7 @@ from .accounting import (
     bank_accounts_with_history,
     get_settings, electricity_account_number, member_account_number, person_member_account_number,
     owner_index_for, balance as _balance,
-    compute_land_tax, garage_fee_excluded, reallocate_member_charges, dues_due_date, get_primary_bank_account,
+    compute_land_tax, fee_exclusion_reason, garage_fee_excluded, reallocate_member_charges, dues_due_date, get_primary_bank_account,
     split_amount_by_shares,
 )
 
@@ -2273,8 +2273,8 @@ def mass_charge():
     площади при этом — на весь кооператив, он начисляет своим их долю.
     Счета, которым за этот год взнос уже начислен, пропускаются: начисления
     старших и председателя не складываются. Второй сбор того же вида за год —
-    отметкой charge_again. Отметка only_with_meter — только гаражам со счётчиком.
-    Отключённым от сети (Garage.power_off) не начисляется и без неё.
+    отметкой charge_again. Кому взнос не начисляется, решают «Правила
+    начисления» (accounting.fee_exclusion_reason).
     """
     fee_types_list = database.db_session.query(FeeType).filter(
         FeeType.type_code.isnot(None), FeeType.is_penalty.is_(False), FeeType.per_garage.is_(True)
@@ -2283,10 +2283,18 @@ def mass_charge():
     # % банка для предпросмотра земельного налога — как в compute_land_tax:
     # основного счёта, на который выставляются ПД-4.
     primary_bank_account = get_primary_bank_account()
-    # Заброшенным не начисляется ничего — их нет и в выборе, и в делении сумм.
     all_garages = sorted(
-        database.db_session.query(Garage).options(selectinload(Garage.meters)).filter(Garage.abandoned.is_(False)),
+        database.db_session.query(Garage).options(
+            selectinload(Garage.meters), selectinload(Garage.fee_exceptions),
+            selectinload(Garage.ownerships).selectinload(GarageOwnership.person)),
         key=garage_sort_key)
+    # {гараж: {вид взноса: почему не начисляется}} — для предпросмотра.
+    fee_exclusions = {
+        garage.id: {ft.id: reason for ft in fee_types_list if (reason := fee_exclusion_reason(garage, ft)) is not None}
+        for garage in all_garages
+    }
+    # Заброшенных, которым не начисляется ничего, нет и в выборе.
+    all_garages = [x for x in all_garages if not x.abandoned or len(fee_exclusions[x.id]) < len(fee_types_list)]
     person_names = {
         garage.id: ", ".join(o.person.full_name for o in garage.ownerships)
         for garage in all_garages
@@ -2294,12 +2302,10 @@ def mass_charge():
     own_ids = supervised_garage_ids(g.user.person_id) if g.user.role != RoleEnum.CHAIRMAN else None
     own_garages = all_garages if own_ids is None else [x for x in all_garages if x.id in own_ids]
 
-    page_garages, page_all_garages = own_garages, all_garages
-
     def render(results=None):
         return render_template(
             "finance/mass_charge.html", fee_types=fee_types_list, results=results, coop=coop,
-            garages=page_garages, all_garages=page_all_garages, own_only=own_ids is not None,
+            garages=own_garages, all_garages=all_garages, fee_exclusions=fee_exclusions, own_only=own_ids is not None,
             person_names=person_names, primary_bank_account=primary_bank_account,
             budget_hints=budget_hints, approved_fees=approved_fees,
         )
@@ -2317,12 +2323,6 @@ def mass_charge():
         f = request.form
         year = int(f["year"])
         strategy = f["strategy"]
-
-        # «Не начислять на гаражи без счётчика» — их нет и в делении общей
-        # суммы. Земельный налог по кадастру от электричества не зависит.
-        if f.get("only_with_meter") and strategy != "land_tax":
-            own_garages = [x for x in own_garages if x.meters and not x.power_off]
-            all_garages = [x for x in all_garages if x.meters and not x.power_off]
 
         selected_ids = [int(x) for x in f.getlist("garage_id")]
         garages = [x for x in own_garages if x.id in set(selected_ids)] if selected_ids else own_garages
@@ -2369,7 +2369,7 @@ def mass_charge():
             fee_type_id = int(f["fee_type_id"])
             fee_type = database.db_session.get(FeeType, fee_type_id)
             total_amount = parse_decimal(f["total_amount"])
-            # Гаражи, которым этот взнос не начисляется (за территорией),
+            # Гаражи, которым этот взнос не начисляется (правила начисления),
             # не участвуют и в делении общей суммы.
             total_area = sum(
                 (garage.area_sqm for garage in (garages if own_ids is None else all_garages) if not garage_fee_excluded(garage, fee_type)), Decimal("0"),
@@ -2388,7 +2388,11 @@ def mass_charge():
                 return Decimal(int_value).quantize(Decimal("0.01"))
             return Decimal(int_value + step - remainder).quantize(Decimal("0.01"))
 
-        excluded_numbers = [g.number for g in garages if garage_fee_excluded(g, fee_type)]
+        excluded: dict[str, list[str]] = {}
+        for garage in garages:
+            reason = fee_exclusion_reason(garage, fee_type)
+            if reason is not None:
+                excluded.setdefault(reason, []).append(garage.number)
         garages = [g for g in garages if not garage_fee_excluded(g, fee_type)]
         already = {} if f.get("charge_again") else _charged_for_year(fee_type, year)
         for garage in garages:
@@ -2460,7 +2464,7 @@ def mass_charge():
             "charged_rows": charged_rows,
             "skipped_rows": skipped_rows,
             "already_rows": already_rows,
-            "excluded_numbers": excluded_numbers,
+            "excluded": list(excluded.items()),
             "total": sum((amount for _n, _g, amount in charged_rows), Decimal("0")),
         }
 

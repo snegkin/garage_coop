@@ -1141,13 +1141,57 @@ def night_hours(latitude: Decimal | float, start: dt.date, end: dt.date) -> Deci
     return Decimal(str(round(total, 1)))
 
 
+# Группы гаражей для правил начисления: код → (название на странице правил,
+# причина у гаража). Порядок — какая причина называется первой.
+GARAGE_GROUPS: dict[str, tuple[str, str]] = {
+    "abandoned": ("Заброшенные", "заброшен"),
+    "not_ours": ("Другого кооператива", "другого кооператива"),
+    "outside": ("За территорией", "за территорией"),
+    "power_off": ("Отключённые от сети", "отключён от сети"),
+    "no_meter": ("Без счётчика", "без счётчика"),
+}
+
+
+def no_charge_groups(fee_type: FeeType | None) -> set[str]:
+    """Каким группам гаражей взнос не начисляется (FeeType.no_charge_groups).
+    Правило не задано — заброшенным и отключённым от сети; земельный налог от
+    электричества не зависит — только заброшенным."""
+    if fee_type is not None and fee_type.no_charge_groups is not None:
+        return {code for code in fee_type.no_charge_groups.split(",") if code in GARAGE_GROUPS}
+    if fee_type is not None and fee_type.code == "land_tax":
+        return {"abandoned"}
+    return {"abandoned", "power_off"}
+
+
+def group_exclusion(garage: Garage, fee_type: FeeType | None) -> str | None:
+    """Почему взнос не начисляется гаражу по правилу (без исключений); None — начисляется."""
+    off = no_charge_groups(fee_type)
+    belongs = {
+        "abandoned": lambda: garage.abandoned, "not_ours": lambda: garage.not_ours,
+        "outside": lambda: garage.outside_territory, "power_off": lambda: garage.power_off,
+        "no_meter": lambda: not garage.meters,
+    }
+    for code, (_label, reason) in GARAGE_GROUPS.items():
+        if code in off and belongs[code]():
+            return _(reason)
+    return None
+
+
+def fee_exclusion_reason(garage: Garage, fee_type: FeeType | None) -> str | None:
+    """Почему взнос не начисляется гаражу; None — начисляется. Исключение
+    гаража (Garage.fee_exceptions) главнее правила (страница «Правила
+    начисления», app/charge_rules.py)."""
+    if fee_type is not None:
+        for exception in garage.fee_exceptions:
+            if exception.fee_type_id == fee_type.id:
+                if exception.charge:
+                    return None
+                return _("исключение: {reason}", reason=exception.reason or _("причина не указана"))
+    return group_exclusion(garage, fee_type)
+
+
 def garage_fee_excluded(garage: Garage, fee_type: FeeType | None) -> bool:
-    """Вид взноса не начисляется этому гаражу: он заброшен, отключён от сети
-    (кроме земельного налога — он от электричества не зависит) либо взнос у
-    него исключён (Garage.excluded_fee_types — у гаражей за территорией)."""
-    if garage.power_off and (fee_type is None or fee_type.code != "land_tax"):
-        return True
-    return garage.abandoned or fee_type is not None and any(ft.id == fee_type.id for ft in garage.excluded_fee_types)
+    return fee_exclusion_reason(garage, fee_type) is not None
 
 
 def bank_fee_multiplier(bank_account) -> Decimal:
@@ -1233,8 +1277,8 @@ def compute_land_tax(year: int) -> dict[int, Decimal] | None:
     if coop.common_area is None:
         return None
 
-    # Гаражи, которым земельный налог не начисляется (за территорией, см.
-    # Garage.excluded_fee_types), не участвуют и в делении общей территории.
+    # Гаражи, которым земельный налог не начисляется (правила начисления, см.
+    # fee_exclusion_reason), не участвуют и в делении общей территории.
     land_tax_type = database.db_session.query(FeeType).filter_by(code="land_tax").first()
     garages = [g for g in database.db_session.query(Garage).all() if not garage_fee_excluded(g, land_tax_type)]
     if len(garages) == 0:

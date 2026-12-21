@@ -141,10 +141,11 @@ def test_supervisor_charges_own_garages_and_chairman_does_not_double(app, db, cl
 
 
 def test_only_with_meter(app, db, client):
-    """Отметка «не начислять на гаражи без счётчика»: сумма делится только между гаражами со счётчиком."""
+    """Правило «без счётчика не начислять»: сумма делится только между гаражами со счётчиком."""
     fee = FeeType(code="membership", name="Членский взнос", type_code="2")
     db.add(fee)
     db.flush()
+    fee.no_charge_groups = "no_meter"
     accounts = []
     for n in ("1", "2", "3"):
         garage, person = make_garage(db, number=n), make_person(db, f"Владелец Гаража{n}")
@@ -165,13 +166,16 @@ def test_only_with_meter(app, db, client):
     data = {"year": "2027", "fee_type_id": str(fee.id), "round_up": "0"}
     area = {**data, "strategy": "total_area", "total_amount": "3000"}
     # выбран только гараж без счётчика — не начисляется никому
-    client.post("/finance/mass-charge", data={**area, "only_with_meter": "on", "garage_id": str(accounts[2].garage_id)})
+    client.post("/finance/mass-charge", data={**area, "garage_id": str(accounts[2].garage_id)})
     assert amounts() == [[], [], []]
-    body = client.post("/finance/mass-charge", data={**area, "only_with_meter": "on"}).get_data(as_text=True)
+    body = client.post("/finance/mass-charge", data=area).get_data(as_text=True)
     assert amounts() == [[1500], [1500], []]
     # в форме после начисления гараж без счётчика остаётся в списке
     assert f'id="garageCheck{accounts[2].garage_id}"' in body
-    # без отметки — всем, кому ещё не начислено
+    assert "без счётчика" in body
+    # начисляется всем — и тому, кому ещё не начислено
+    fee.no_charge_groups = ""
+    db.commit()
     client.post("/finance/mass-charge", data={**data, "strategy": "coefficient", "base_amount": "100"})
     assert amounts() == [[1500], [1500], [100]]
 

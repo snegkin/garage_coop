@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Список coop_extra_instances в vars.yml — для add-coop.sh и remove-coop.sh.
+"""Список кооперативов coops в vars.yml — для add-coop.sh и remove-coop.sh.
+
+coops — единый список кооперативов сервера, основной (владелец общего кода)
+первым. Эти команды трогают только дополнительные кооперативы (coops[1:]);
+основной (coops[0]) правится в vars.yml руками.
 
     coop_vars.py add VARS_FILE DEFAULTS_FILE [INVENTORY_FILE]
-        меню: новый кооператив (имя, домен — кириллицу в punycode, алиасы,
-        порт, ключи генерируются) или правка существующего; все поля
-        coop_extra_instances (reCAPTCHA, cron, бэкап, Яндекс.Диск, перенос БД,
-        env_extra). Перед записью — та же проверка, что в плейбуке
+        меню: новый дополнительный кооператив (имя, домен — кириллицу в
+        punycode, алиасы, порт, ключи генерируются) или правка существующего;
+        все поля (reCAPTCHA, cron, бэкап, Яндекс.Диск, перенос БД, env_extra).
+        Перед записью — та же проверка, что в плейбуке
         (ansible/filter_plugins/coop.py), и DNS
     coop_vars.py list VARS_FILE
-        «имя<TAB>домен<TAB>порт» — по строке на кооператив
+        «имя<TAB>домен<TAB>порт» — по строке на дополнительный кооператив
     coop_vars.py remove VARS_FILE NAME
-        убрать кооператив из списка
+        убрать дополнительный кооператив из списка
 
-Остальной vars.yml с комментариями не трогается: элемент вставляется или
-вырезается текстом, затем файл перечитывается и сравнивается с ожидаемым —
-не совпало, файл не меняется.
+Остальной vars.yml с комментариями (и основной кооператив) не трогается:
+элемент вставляется или вырезается текстом, затем файл перечитывается и
+сравнивается с ожидаемым — не совпало, файл не меняется.
 """
 import importlib.util
 import json
@@ -29,7 +33,7 @@ import yaml
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 DOMAIN_RE = re.compile(r"^[A-Za-z0-9.-]+$")
-KEY_RE = re.compile(r"^coop_extra_instances:[ \t]*(?P<value>[^#\n]*?)[ \t]*(?:#.*)?$", re.M)
+KEY_RE = re.compile(r"^coops:[ \t]*(?P<value>[^#\n]*?)[ \t]*(?:#.*)?$", re.M)
 
 
 def die(message):
@@ -78,21 +82,17 @@ def inventory_host(path):
 
 
 def insert_item(text, item_lines):
-    """Текст vars.yml с новым элементом в конце списка coop_extra_instances."""
+    """Текст vars.yml с новым элементом в конце списка coops."""
     match = KEY_RE.search(text)
     if not match:
-        block = (
-            "\n# Дополнительные кооперативы (добавлены deployment/add-coop.sh):\n"
-            "coop_extra_instances:\n" + "".join(f"  {line}\n" for line in item_lines)
-        )
-        return text.rstrip("\n") + "\n" + block
+        die("в vars.yml нет списка coops (основной — первым) — добавьте его вручную (ansible/README.md)")
     value = match.group("value")
     if value not in ("", "[]"):
-        die("coop_extra_instances в vars.yml записан в одну строку — перепишите списком «- name: …» и запустите снова")
+        die("coops в vars.yml записан в одну строку — перепишите списком «- name: …» и запустите снова")
     lines = text.splitlines(keepends=True)
     start = text.count("\n", 0, match.start())
     if value == "[]":
-        lines[start] = "coop_extra_instances:\n"
+        lines[start] = "coops:\n"
     # Конец блока — первая непустая строка с колонки 0, кроме «- » (элементы
     # без отступа); вставка — после последней строки блока, включая
     # комментарии внутри элемента, но до комментариев с колонки 0.
@@ -127,22 +127,24 @@ def load_vars(vars_path):
         config = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
         die(f"{vars_path} не читается как YAML: {exc}")
-    existing = config.get("coop_extra_instances") or []
-    if not isinstance(existing, list):
-        die("coop_extra_instances в vars.yml — не список")
-    return text, config, existing
+    coops = config.get("coops")
+    if not isinstance(coops, list):
+        die("в vars.yml нет списка coops (основной — первым) — см. ansible/README.md")
+    if not coops:
+        die("список coops пуст — первым должен быть основной кооператив (ansible/README.md)")
+    return text, config, coops
 
 
 def write_vars(vars_path, old_config, new_text, expected_list):
-    """Записать new_text, если в нём изменился только coop_extra_instances
-    и стал ровно expected_list."""
+    """Записать new_text, если в нём изменился только coops (и стал ровно
+    expected_list — основной на месте), остальные настройки не задеты."""
     try:
         new_config = yaml.safe_load(new_text) or {}
     except yaml.YAMLError as exc:
         die(f"после правки vars.yml не читается ({exc}) — файл не изменён")
-    rest = {k: v for k, v in old_config.items() if k != "coop_extra_instances"}
-    new_rest = {k: v for k, v in new_config.items() if k != "coop_extra_instances"}
-    if (new_config.get("coop_extra_instances") or []) != expected_list or new_rest != rest:
+    rest = {k: v for k, v in old_config.items() if k != "coops"}
+    new_rest = {k: v for k, v in new_config.items() if k != "coops"}
+    if (new_config.get("coops") or []) != expected_list or new_rest != rest:
         die("правка задела другие настройки — файл не изменён; поправьте vars.yml вручную (ansible/README.md)")
     mode = os.stat(vars_path).st_mode & 0o777
     directory = os.path.dirname(os.path.abspath(vars_path))
@@ -154,14 +156,14 @@ def write_vars(vars_path, old_config, new_text, expected_list):
 
 
 def cmd_list(vars_path):
-    _, _, existing = load_vars(vars_path)
-    for inst in existing:
+    _, _, coops = load_vars(vars_path)
+    for inst in coops[1:]:   # основной (coops[0]) правится руками — не в списке
         print(f"{inst.get('name')}\t{inst.get('domain')}\t{inst.get('port')}")
 
 
 def _item_ranges(text):
-    """(строка «coop_extra_instances:», строки файла, [[первая, после
-    последней], …] — строки каждого элемента списка); None — списка нет."""
+    """(строка «coops:», строки файла, [[первая, после последней], …] —
+    строки каждого элемента списка, основной первым); None — списка нет."""
     match = KEY_RE.search(text)
     if not match:
         return None
@@ -198,13 +200,14 @@ def _first_matching(candidates, expected):
             parsed = yaml.safe_load(candidate) or {}
         except yaml.YAMLError:
             continue
-        if (parsed.get("coop_extra_instances") or []) == expected:
+        if (parsed.get("coops") or []) == expected:
             return candidate
     return None
 
 
 def remove_item(text, name, existing):
-    """Текст vars.yml без элемента name; None — не удалось вырезать."""
+    """Текст vars.yml без элемента name (основной остаётся — expected его
+    сохраняет, поэтому вырезан будет только нужный); None — не удалось."""
     found = _item_ranges(text)
     if found is None:
         return None
@@ -215,7 +218,7 @@ def remove_item(text, name, existing):
         for first, last in items:
             candidate_lines = lines[:first] + lines[last:]
             if len(expected) == 0:
-                candidate_lines[start] = "coop_extra_instances: []\n"
+                candidate_lines[start] = "coops: []\n"
             yield "".join(candidate_lines)
 
     return _first_matching(candidates(), expected)
@@ -240,16 +243,20 @@ def replace_item(text, name, existing, item_lines):
 
 
 def cmd_remove(vars_path, name):
-    text, config, existing = load_vars(vars_path)
-    if name not in [str(i.get("name")) for i in existing]:
-        print(f"{name} в coop_extra_instances нет — vars.yml не изменён")
+    text, config, coops = load_vars(vars_path)
+    extras = coops[1:]
+    if name not in [str(i.get("name")) for i in extras]:
+        if coops and name == str(coops[0].get("name")):
+            print(f"{name} — основной кооператив, его так не убрать; vars.yml не изменён")
+        else:
+            print(f"{name} в coops нет — vars.yml не изменён")
         return
-    expected = [i for i in existing if str(i.get("name")) != name]
-    new_text = remove_item(text, name, existing)
+    expected = [i for i in coops if str(i.get("name")) != name]
+    new_text = remove_item(text, name, coops)
     if new_text is None:
-        die(f"не удалось вырезать {name} из vars.yml — удалите его запись из coop_extra_instances вручную")
+        die(f"не удалось вырезать {name} из vars.yml — удалите его запись из coops вручную")
     write_vars(vars_path, config, new_text, expected)
-    print(f"{name} убран из coop_extra_instances в {vars_path}")
+    print(f"{name} убран из coops в {vars_path}")
 
 
 # --- запись кооператива --------------------------------------------------------
@@ -633,13 +640,15 @@ class Editor:
 def cmd_add(vars_path, defaults_path, inventory):
     with open(defaults_path, encoding="utf-8") as f:
         defaults = yaml.safe_load(f) or {}
-    text, config, existing = load_vars(vars_path)
+    text, config, coops = load_vars(vars_path)
+    primary_raw = coops[0]            # основной — правится руками, здесь не трогается
+    extras = coops[1:]                # эти кооперативы и правит инструмент
 
     def setting(key):
         return config.get(key, defaults.get(key))
 
-    app_user = str(setting("app_user") or "coop")
-    app_port = int(setting("app_port") or 8000)
+    app_user = str(primary_raw.get("name") or setting("app_user") or "coop")
+    app_port = int(primary_raw.get("port") or setting("app_port") or 8000)
     service_name = str(setting("service_name") or "garage-coop")
     all_jobs = setting("cron_jobs") or []
     jobs = [j for j in all_jobs if not j.get("retired")]
@@ -647,24 +656,25 @@ def cmd_add(vars_path, defaults_path, inventory):
         die("в vars.yml нет certbot_email — без него сертификат новому домену не выпустить")
 
     print(f"Файл настроек: {vars_path}")
+    print(f"Основной кооператив: {app_user} ({_show_domain(str(primary_raw.get('domain') or '—'))}, порт {app_port}) — правится в vars.yml руками.")
     target = None
-    if existing:
+    if extras:
         print("\n   0) Добавить новый кооператив")
-        for n, inst in enumerate(existing, 1):
+        for n, inst in enumerate(extras, 1):
             print(f"  {n:2}) Изменить {inst.get('name')} ({_show_domain(str(inst.get('domain')))}, порт {inst.get('port')})")
         while True:
             raw = ask("Пункт", "0")
-            if raw.isdigit() and int(raw) <= len(existing):
+            if raw.isdigit() and int(raw) <= len(extras):
                 break
             print("  Нет такого пункта.")
         if int(raw):
             target = int(raw) - 1
 
-    others = [i for n, i in enumerate(existing) if n != target]
+    others = [i for n, i in enumerate(extras) if n != target]
     taken = {
         "names": {app_user} | {str(i.get("name")) for i in others},
         "ports": {app_port} | {int(i["port"]) for i in others if str(i.get("port", "")).isdigit()},
-        "domains": {config.get("coop_domain")} | set(config.get("coop_domain_aliases") or []),
+        "domains": {primary_raw.get("domain")} | set(primary_raw.get("aliases") or []),
         "service_name": service_name,
     }
     for inst in others:
@@ -673,7 +683,7 @@ def cmd_add(vars_path, defaults_path, inventory):
 
     if target is None:
         item = {"secret_key": secrets.token_hex(32), "bank_api_encryption_key": secrets.token_hex(32)}
-        index = len(existing) + 1
+        index = len(extras) + 1
         editor = Editor(item, index, taken, jobs, is_new=True)
         print()
         editor.ask_name()
@@ -681,21 +691,21 @@ def cmd_add(vars_path, defaults_path, inventory):
         editor.edit_aliases()
         editor.edit_port()
     else:
-        item = dict(existing[target])
+        item = dict(extras[target])
         index = target + 1
         editor = Editor(item, index, taken, jobs, is_new=False)
         print(f"Имя {item.get('name')} не меняется: для другого имени — remove-coop.sh и новый кооператив.")
 
     primary = {
-        "app_user": app_user, "app_port": app_port, "coop_domain": config.get("coop_domain") or "",
-        "coop_domain_aliases": config.get("coop_domain_aliases") or [],
-        "app_secret_key": setting("app_secret_key"), "service_name": service_name, "cron_jobs": all_jobs,
+        "app_user": app_user, "app_port": app_port, "coop_domain": primary_raw.get("domain") or "",
+        "coop_domain_aliases": primary_raw.get("aliases") or [],
+        "app_secret_key": primary_raw.get("secret_key"), "service_name": service_name, "cron_jobs": all_jobs,
     }
     filters = _filter_module()
 
-    def candidate_list(candidate):
+    def new_extras(candidate):
         new = yaml.safe_load("\n".join(item_lines(candidate)))[0]
-        result = list(existing)
+        result = list(extras)
         if target is None:
             result.append(new)
         else:
@@ -704,7 +714,7 @@ def cmd_add(vars_path, defaults_path, inventory):
 
     def validate(candidate):
         try:
-            filters.coop_instances(candidate_list(candidate), primary)
+            filters.coop_instances(new_extras(candidate), primary)
         except Exception as exc:  # AnsibleFilterError
             return str(exc)
         return None
@@ -713,10 +723,10 @@ def cmd_add(vars_path, defaults_path, inventory):
         die("отменено, vars.yml не изменён")
 
     lines = item_lines(item)
-    expected = candidate_list(item)
+    expected = [primary_raw] + new_extras(item)
     print()
     check_dns([item["domain"]] + item.get("aliases", []), inventory)
-    print("\nБудет записано в coop_extra_instances:")
+    print("\nБудет записано в coops:")
     for line in lines:
         key = line.lstrip("- ").split(":")[0]
         hidden = key in ("secret_key", "bank_api_encryption_key", "recaptcha_secret_key", "rclone_yandex_token")
@@ -727,7 +737,7 @@ def cmd_add(vars_path, defaults_path, inventory):
     if target is None:
         new_text = insert_item(text, lines)
     else:
-        new_text = replace_item(text, item["name"], existing, lines)
+        new_text = replace_item(text, item["name"], coops, lines)
         if new_text is None:
             die(f"не удалось заменить {item['name']} в vars.yml — файл не изменён; поправьте его вручную")
     write_vars(vars_path, config, new_text, expected)

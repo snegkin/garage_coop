@@ -1,53 +1,75 @@
 # Копия — в ~/.config/garage-coop/vars.yml (вне git, chmod 600). Все
 # остальные настройки и их значения по умолчанию — defaults.yml.
 
-coop_domain: coop.example.ru       # A-запись должна уже смотреть на новый сервер — иначе certbot не выдаст сертификат
+certbot_email: admin@example.ru
 # Кириллический домен — в punycode (xn--…), и в certbot_email тоже:
 #   python3 -c "print('пример.рф'.encode('idna').decode())"
-certbot_email: admin@example.ru
-# Другие домены кооператива — тот же сертификат и 301 на coop_domain
-# (A-записи — на этот же сервер):
-# coop_domain_aliases: [coop-example.ru]
 
 app_branch: master
 
 # Конфиг deploy.sh — в deployment/deploy/, а не в ~/.config/garage-coop:
 # deploy_conf_path: "{{ playbook_dir }}/../deploy/deploy.conf"
 
-deploy_ssh_pubkeys:
-  - "{{ lookup('file', '~/.ssh/id_rsa.pub') }}"
-
+# Продовый .env на этом компьютере — из него берём ключи основного, без копий.
 # Ключи — ТЕ ЖЕ, что были на старом сервере. С другим BANK_API_ENCRYPTION_KEY
 # сохранённые в БД секреты (банк, почта, Telegram, eWeLink, регистраторы,
 # SMS Aero, web-push) не расшифруются — вводить заново. Другой SECRET_KEY
 # только разлогинит всех.
-#
-# Если продовый .env есть на этом компьютере — берём прямо из него, без копий:
 prod_env: /home/sne/work/garage_coop/.env
-app_secret_key: "{{ lookup('ansible.builtin.ini', 'SECRET_KEY', type='properties', file=prod_env) }}"
-app_bank_api_encryption_key: "{{ lookup('ansible.builtin.ini', 'BANK_API_ENCRYPTION_KEY', type='properties', file=prod_env) }}"
-# Ключи reCAPTCHA выпускаются на домен: новый домен — добавьте его в
-# консоли reCAPTCHA или выпустите новые.
-recaptcha_site_key: "{{ lookup('ansible.builtin.ini', 'RECAPTCHA_SITE_KEY', type='properties', file=prod_env, default='') }}"
-recaptcha_secret_key: "{{ lookup('ansible.builtin.ini', 'RECAPTCHA_SECRET_KEY', type='properties', file=prod_env, default='') }}"
 
-# Пути в .env — уже под новый сервер (на старом был /home/gmvoshod/...).
-app_env_extra:
-  SBERBANK_API_CA_BUNDLE: "{{ app_instance_dir }}/bundles/bundle.pem"
-  # Внешний бэкап на Яндекс.Диск (scripts/backup_offsite.py,
-  # docs/deployment.md, «Внешний бэкап»). Без RESTIC_REPOSITORY cron
-  # backup_offsite только готовит каталог для агента председателя.
-  # RESTIC_REPOSITORY: rclone:yadisk:coop-backup
-  # RESTIC_PASSWORD: "<openssl rand -hex 32 — сохранить и вне сервера>"
-  # Вместо Диска — Yandex Object Storage (S3):
-  # RESTIC_REPOSITORY: s3:https://storage.yandexcloud.net/<бакет>/coop
-  # AWS_ACCESS_KEY_ID: "<статический ключ сервисного аккаунта>"
-  # AWS_SECRET_ACCESS_KEY: "<секрет ключа>"
-  # AWS_DEFAULT_REGION: ru-central1
+# Все кооперативы сервера, основной (владелец общего кода, VPN, бота MAX и
+# лендингов) — первым: его name = пользователь ОС. Остальные — на том же коде,
+# каждый под своим пользователем ОС (= name), портом, доменом и сертификатом.
+# Поля — defaults.yml, добавить/убрать — deployment/add-coop.sh / remove-coop.sh.
+coops:
+  - name: coop                         # пользователь ОС основного, служба garage-coop
+    domain: coop.example.ru            # A-запись должна уже смотреть на сервер — иначе certbot не выдаст сертификат
+    # aliases: [coop-example.ru]       # тот же сертификат и 301 на domain (A-записи — на этот же сервер)
+    port: 8000
+    deploy_ssh_pubkeys:                # ключи для входа deploy.sh (только у основного)
+      - "{{ lookup('file', '~/.ssh/id_rsa.pub') }}"
+    secret_key: "{{ lookup('ansible.builtin.ini', 'SECRET_KEY', type='properties', file=prod_env) }}"
+    bank_api_encryption_key: "{{ lookup('ansible.builtin.ini', 'BANK_API_ENCRYPTION_KEY', type='properties', file=prod_env) }}"
+    # Ключи reCAPTCHA выпускаются на домен: новый домен — добавьте его в
+    # консоли reCAPTCHA или выпустите новые.
+    recaptcha_site_key: "{{ lookup('ansible.builtin.ini', 'RECAPTCHA_SITE_KEY', type='properties', file=prod_env, default='') }}"
+    recaptcha_secret_key: "{{ lookup('ansible.builtin.ini', 'RECAPTCHA_SECRET_KEY', type='properties', file=prod_env, default='') }}"
+    # Выключенные по умолчанию cron-задачи (список — cron_jobs в defaults.yml);
+    # с dvr_snapshot сам ставится ffmpeg:
+    cron_enable: [dvr_snapshot, poll_messengers, poll_ewelink]
+    # Данные со своего компьютера (только при первом прогоне; перенос — ещё
+    # -e restore_force=true):
+    restore_db_file: /home/sne/work/garage_coop/instance/coop.db
+    restore_source_instance_dir: /home/sne/work/garage_coop/instance
+    # Токен Яндекс.Диска: на компьютере с браузером `rclone authorize "yandex"`,
+    # вставить JSON из вывода (между ---> и <---) одной строкой в кавычках:
+    # rclone_yandex_token: '{"access_token":"…","token_type":"OAuth","refresh_token":"…","expiry":"…"}'
+    # Пути в .env — абсолютные на сервере; любые другие переменные .env:
+    env_extra:
+      SBERBANK_API_CA_BUNDLE: "{{ app_instance_dir }}/bundles/bundle.pem"
+      # Внешний бэкап на Яндекс.Диск (scripts/backup_offsite.py,
+      # docs/deployment.md, «Внешний бэкап»). Без RESTIC_REPOSITORY cron
+      # backup_offsite только готовит каталог для агента председателя.
+      # RESTIC_REPOSITORY: rclone:yadisk:coop-backup
+      # RESTIC_PASSWORD: "<openssl rand -hex 32 — сохранить и вне сервера>"
+      # Вместо Диска — Yandex Object Storage (S3):
+      # RESTIC_REPOSITORY: s3:https://storage.yandexcloud.net/<бакет>/coop
+      # AWS_ACCESS_KEY_ID: "<статический ключ сервисного аккаунта>"
+      # AWS_SECRET_ACCESS_KEY: "<секрет ключа>"
+      # AWS_DEFAULT_REGION: ru-central1
 
-# Токен Яндекс.Диска: на компьютере с браузером `rclone authorize "yandex"`,
-# вставить JSON из вывода (между ---> и <---) одной строкой в кавычках:
-# rclone_yandex_token: '{"access_token":"…","token_type":"OAuth","refresh_token":"…","expiry":"…"}'
+  # Дополнительные кооперативы на этом же сервере (общий код). Добавлять лучше
+  # через deployment/add-coop.sh (сам сгенерирует ключи и проверит поля):
+  # - name: coop2                          # [a-z][a-z0-9-]*, не как у основного
+  #   domain: xn--...xn--p1ai              # обязателен, punycode
+  #   aliases: [coop2-example.ru]          # необязательно
+  #   port: 8001                           # свой, не как у основного
+  #   secret_key: "<openssl rand -hex 32>"           # свои, ≥32 символов
+  #   bank_api_encryption_key: "<openssl rand -hex 32>"
+  #   recaptcha_site_key: ""               # необязательные, как у основного
+  #   recaptcha_secret_key: ""
+  #   cron_enable: []
+  #   env_extra: {}
 
 # Обмен режима белых списков через Яндекс Диск: Client secret приложения
 # Яндекса (oauth.yandex.ru) — админ подключает Диск кнопкой на странице логов
@@ -75,20 +97,9 @@ app_env_extra:
 # ezp_production: false
 
 # Агент бэкапа на ДРУГОМ компьютере (ставится руками, agents/backup/README.md) —
-# его открытый ключ. Для агента на этом компьютере не нужно:
-# backup_agent_pubkeys:
-#   - "ssh-ed25519 AAAA… coop-backup"
+# его открытый ключ кладётся в backup_agent_pubkeys нужного кооператива выше
+# (поле элемента coops). Для агента на этом компьютере не нужно.
 
-# Дополнительные кооперативы на этом же сервере (общий код) — поля и
-# пояснения в defaults.yml, README.md «Несколько кооперативов»:
-# coop_extra_instances:
-#   - name: coop2
-#     domain: xn--...xn--p1ai
-#     aliases: [coop2-example.ru]
-#     port: 8001
-#     secret_key: "<openssl rand -hex 32>"
-#     bank_api_encryption_key: "<openssl rand -hex 32>"
-#
 # Один бот MAX на все кооперативы сервера (бота создаёт только организация с
 # юрлицом): основной принимает сообщения MAX и пересылает остальным их
 # сообщения. Токен бота в «Настройках MAX» каждого кооператива — тот же.
@@ -102,14 +113,6 @@ app_env_extra:
 #     aliases: [www.xn--...xn--p1ai]
 # landing_email: "почта@пример.рф"
 
-# Данные со своего компьютера
-restore_db_file: /home/sne/work/garage_coop/instance/coop.db
-restore_source_instance_dir: /home/sne/work/garage_coop/instance
-
-# Выключенные по умолчанию cron-задачи (список — cron_jobs в defaults.yml);
-# с dvr_snapshot сам ставится ffmpeg:
-cron_enable: [dvr_snapshot, poll_messengers, poll_ewelink]
-
 # VPN от сервера до роутера кооператива (схема территории видит камеры,
 # регистратор, щиты) — README.md «VPN до роутера кооператива»:
 # lan_vpn_peers:
@@ -118,7 +121,7 @@ cron_enable: [dvr_snapshot, poll_messengers, poll_ewelink]
 #     address: 10.77.0.2
 #     subnets: [192.168.2.0/24]
 #     coop: ""        # чей роутер: "" — основной кооператив, иначе name из
-#                     # coop_extra_instances (подсеть уйдёт в его .env)
+#                     # coops (подсеть уйдёт в его .env)
 #   - name: router-coop2                  # роутер другого кооператива:
 #     public_key: "<ключ, напечатанный openwrt.sh>"
 #     address: 10.77.0.3                  # свой у каждого роутера

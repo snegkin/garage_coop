@@ -4,7 +4,7 @@
 # подтвердить вводом имени. Затем запускает ansible/remove_coop.yml
 # (служба, cron, vhost, сертификат, sudo; данные в архив и копия на этот
 # компьютер, потом удаляется пользователь) и после успеха убирает
-# кооператив из coop_extra_instances в vars.yml. Можно запускать двойным
+# кооператив из списка coops в vars.yml. Можно запускать двойным
 # щелчком, как setup.sh.
 #
 #   ./remove-coop.sh
@@ -31,7 +31,7 @@ fi
 
 LIST="$(python3 -I "$SCRIPT_DIR/coop_vars.py" list "$VARS_FILE")" || exit 1
 if [ -z "$LIST" ]; then
-    echo "В $VARS_FILE нет дополнительных кооперативов (coop_extra_instances)."
+    echo "В $VARS_FILE нет дополнительных кооперативов (coops со второго элемента)."
     echo "Основной кооператив этим скриптом не удаляется."
     exit 1
 fi

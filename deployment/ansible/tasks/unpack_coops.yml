@@ -1,0 +1,30 @@
+# Единый список кооперативов coops из vars.yml (основной — первый): его поля
+# раскладываются в прежние переменные основного и в coop_extra_instances
+# (= coops[1:]), после чего плейбук работает как раньше — все кооперативы
+# равнозначны, основной просто стоит первым в списке.
+#
+# Если coops не задан, работает прежняя схема: верхнеуровневые coop_domain,
+# app_secret_key, cron_enable, … и отдельный coop_extra_instances.
+- name: Разложить coops (основной — первый) в переменные
+  vars:
+    primary_coop: "{{ coops[0] }}"
+  ansible.builtin.set_fact:
+    app_user: "{{ primary_coop.name }}"
+    coop_domain: "{{ primary_coop.domain | default('') }}"
+    coop_domain_aliases: "{{ primary_coop.aliases | default([]) }}"
+    app_port: "{{ primary_coop.port | default(app_port) }}"
+    app_secret_key: "{{ primary_coop.secret_key }}"
+    app_bank_api_encryption_key: "{{ primary_coop.bank_api_encryption_key }}"
+    recaptcha_site_key: "{{ primary_coop.recaptcha_site_key | default('') }}"
+    recaptcha_secret_key: "{{ primary_coop.recaptcha_secret_key | default('') }}"
+    app_env_extra: "{{ primary_coop.env_extra | default({}) }}"
+    cron_enable: "{{ primary_coop.cron_enable | default([]) }}"
+    cron_disable: "{{ primary_coop.cron_disable | default([]) }}"
+    backup_agent_pubkeys: "{{ primary_coop.backup_agent_pubkeys | default([]) }}"
+    rclone_yandex_token: "{{ primary_coop.rclone_yandex_token | default('') }}"
+    restore_db_file: "{{ primary_coop.restore_db_file | default('') }}"
+    restore_source_instance_dir: "{{ primary_coop.restore_source_instance_dir | default('') }}"
+    deploy_ssh_pubkeys: "{{ primary_coop.deploy_ssh_pubkeys | default(deploy_ssh_pubkeys) }}"
+    coop_extra_instances: "{{ coops[1:] }}"
+  when: coops | default([]) | length > 0
+  tags: always

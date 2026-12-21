@@ -30,6 +30,15 @@ coop_domain: ""                    # пусто — без HTTPS, сайт по 
 coop_domain_aliases: []
 certbot_email: ""
 
+# Единый список кооперативов сервера, основной — первым (его name = app_user,
+# он владелец общего кода, VPN, бота MAX и лендингов). Поля — как у
+# coop_extra_instances ниже, плюс у основного deploy_ssh_pubkeys. Если coops
+# задан, его первый элемент заменяет верхнеуровневые coop_domain,
+# app_secret_key, cron_enable и т. п., а coops[1:] — coop_extra_instances;
+# так Восход стоит в списке наравне с остальными. Пример — vars.example.yml.
+# Пусто — работает старая схема (верхнеуровневые поля + coop_extra_instances).
+coops: []
+
 # Дополнительные кооперативы на этом же сервере (docs/deployment.md,
 # «Несколько кооперативов на одном сервере»). Код и venv — общие (app_dir
 # основного), у каждого: пользователь ОС = name, /home/NAME/coop.env (0600)

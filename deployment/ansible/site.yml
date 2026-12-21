@@ -24,6 +24,11 @@
     - "{{ lookup('env', 'COOP_VARS') or lookup('env', 'HOME') + '/.config/garage-coop/vars.yml' }}"
 
   pre_tasks:
+    # coops (основной — первым) → прежние переменные основного и
+    # coop_extra_instances; без coops работает старая схема vars.yml.
+    - name: Разложить единый список кооперативов
+      ansible.builtin.import_tasks: tasks/unpack_coops.yml
+
     - name: Обязательные настройки заданы
       ansible.builtin.assert:
         that:
@@ -293,6 +298,12 @@
          'service_name': service_name, 'cron_jobs': cron_jobs}) }}
 
   tasks:
+    # То же, что в play сервера: coops → переменные основного (нужны
+    # local_backup_server_host и local_backup_instances ниже).
+    - name: Разложить единый список кооперативов
+      ansible.builtin.import_tasks: tasks/unpack_coops.yml
+      tags: local
+
     - name: Агент локального бэкапа
       ansible.builtin.include_tasks:
         file: tasks/local_backup_agent.yml

@@ -14,8 +14,11 @@
 
 - name: "[{{ service_name }}] Дополнительные домены: в сертификате и нет"
   ansible.builtin.set_fact:
-    site_cert_aliases: "{{ aliases | intersect(names) }}"
-    site_cert_missing: "{{ aliases | difference(names) if site_https | bool else [] }}"
+    # intersect/difference дают порядок множества (недетерминирован — nginx
+    # «дребезжит» перестановкой server_name на каждом прогоне); select/reject
+    # сохраняют порядок aliases из vars.yml.
+    site_cert_aliases: "{{ aliases | select('in', names) | list }}"
+    site_cert_missing: "{{ aliases | reject('in', names) | list if site_https | bool else [] }}"
   vars:
     aliases: "{{ (coop_domain_aliases | default([])) if coop_domain else [] }}"
     names: "{{ cert_san.stdout | default('') | regex_findall('DNS:([^,\\s]+)') }}"

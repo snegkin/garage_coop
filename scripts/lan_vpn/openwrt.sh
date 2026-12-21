@@ -9,13 +9,38 @@
 # роутера — так ответ дойдёт даже у камер со странным шлюзом).
 # Журнал роутера отправляет на сервер (адрес .1 в туннеле, UDP 514) и
 # пересылает туда журналы остальных OpenWrt кооператива (openwrt_log.sh).
+# Если в зоне wan есть LTE-модем (хоть и резервом к Wi-Fi), она смотрит прямо
+# в интернет: журналы соседних устройств принимаются только из lan. Определяется
+# само; задать вручную — LOG_RELAY_ZONES="lan wan" sh openwrt.sh …
 # Копии настроек: /etc/config/{network,firewall}.bak-<дата>.
 set -eu
 SERVER_KEY="${1:?ключ сервера}"; SERVER_IP="${2:?IP сервера}"; ADDR="${3:-10.77.0.2}"; PORT=51820
 
+# Есть ли в зоне wan интерфейс сотового модема
+wan_has_modem() {
+    local sec net
+    sec=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='wan'$/\1/p" | head -n1)
+    [ -n "$sec" ] || return 1
+    for net in $(uci -q get "firewall.$sec.network"); do
+        case "$(uci -q get "network.$net.proto")" in
+            modemmanager|qmi|mbim|ncm|xmm|3g|wwan) return 0 ;;
+        esac
+    done
+    return 1
+}
+if [ -z "${LOG_RELAY_ZONES:-}" ]; then
+    if wan_has_modem; then LOG_RELAY_ZONES=lan; else LOG_RELAY_ZONES="lan wan"; fi
+fi
+
 if ! command -v wg >/dev/null; then
-    opkg update
-    opkg install kmod-wireguard wireguard-tools
+    if command -v apk >/dev/null; then      # OpenWrt 25.12 и новее
+        apk update
+        apk add kmod-wireguard wireguard-tools
+    else
+        opkg update
+        opkg install kmod-wireguard wireguard-tools
+    fi
+    NEW_PROTO=1
 fi
 STAMP=$(date +%F-%H%M)
 cp /etc/config/network /etc/config/network.bak-$STAMP
@@ -79,7 +104,7 @@ HOOK
 # с адреса роутера (иного источника сервер не примет). Файл на сервере — по
 # имени узла, поэтому имена узлам нужны разные.
 if ! uci show firewall | grep -q "name='Coop-Log-Relay"; then
-    for zone in lan wan; do
+    for zone in $LOG_RELAY_ZONES; do
         r=$(uci add firewall redirect)
         uci set firewall.$r.name=Coop-Log-Relay-$zone
         uci set firewall.$r.src=$zone
@@ -91,7 +116,11 @@ if ! uci show firewall | grep -q "name='Coop-Log-Relay"; then
         uci set firewall.$r.reflection=0
         uci set firewall.$r.target=DNAT
         # из lan — только адресованное самому роутеру (а не чужим серверам журналов)
-        [ $zone = lan ] && uci set firewall.$r.src_dip="$(uci get network.lan.ipaddr)"
+        # (адрес бывает с маской: 192.168.10.1/24)
+        if [ $zone = lan ]; then
+            lan_ip="$(uci get network.lan.ipaddr)"; lan_ip="${lan_ip%% *}"
+            uci set firewall.$r.src_dip="${lan_ip%%/*}"
+        fi
     done
     n=$(uci add firewall nat)
     uci set firewall.$n.name=Coop-Log-Relay-SNAT
@@ -103,5 +132,11 @@ if ! uci show firewall | grep -q "name='Coop-Log-Relay"; then
     uci set firewall.$n.snat_ip="$ADDR"
     uci commit firewall
     /etc/init.d/firewall reload
+fi
+# Новый протокол netifd видит только после перезапуска сети (reload мало).
+# Связь рвётся на несколько секунд, поэтому — отдельным процессом и в конце.
+if [ -n "${NEW_PROTO:-}" ]; then
+    echo "Перезапуск сети через 3 с — связь с роутером ненадолго прервётся"
+    (trap '' HUP; sleep 3; /etc/init.d/network restart) </dev/null >/dev/null 2>&1 &
 fi
 echo "Ключ роутера: $(uci get network.wgcoop.private_key | wg pubkey)"

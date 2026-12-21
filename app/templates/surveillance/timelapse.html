@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Ролики: {name}", name=recorder.name) }}{% endblock %}
+{% macro player(video) %}
+<video class="w-100 rounded" style="background:#000" controls muted playsinline preload="metadata"
+       src="{{ url_for('surveillance.timelapse_video', recorder_id=recorder.id, filename=video.name) }}"></video>
+{% endmacro %}
+{% block content %}
+<a data-back-link data-back-label="&larr; {{ _('Назад') }}" href="{{ url_for('surveillance.view') }}" class="d-inline-block mb-3">&larr; {{ _("Ко всем регистраторам") }}</a>
+
+<h3 class="mb-3">{{ _("Ролики: {name}", name=recorder.name) }}</h3>
+
+{% if not latest %}
+<p class="text-muted">{{ _("Роликов пока нет: они собираются ночью.") }}</p>
+{% endif %}
+
+{% for title, video in latest %}
+<div class="mb-4">
+  <h5>{{ title }} <span class="text-muted small fw-normal">{{ fmt_date(video.first) }}{% if video.last != video.first %} – {{ fmt_date(video.last) }}{% endif %}</span></h5>
+  {{ player(video) }}
+</div>
+{% endfor %}
+
+{% if days %}
+<h5>{{ _("Прошлые сутки") }}</h5>
+<div class="d-flex flex-wrap gap-2">
+  {% for video in days %}
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('surveillance.timelapse', recorder_id=recorder.id, day=video.first.isoformat()) }}">{{ fmt_date(video.first) }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

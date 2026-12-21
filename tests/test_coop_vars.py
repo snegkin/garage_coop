@@ -4,6 +4,7 @@
 
 import importlib.util
 import os
+from pathlib import Path
 
 import pytest
 
@@ -136,3 +137,13 @@ def test_editor_validates_with_playbook_filter():
     good[0]["cron_enable"] = ["nope"]
     with pytest.raises(Exception, match="nope"):
         filters.coop_instances(good, primary)
+
+
+def test_every_play_unpacks_coops():
+    """Play, работающий с кооперативами, сначала раскладывает coops — иначе
+    coop_extra_instances пуст (так сломалось удаление кооператива)."""
+    ansible = Path(__file__).resolve().parent.parent / "deployment" / "ansible"
+    for name in ("site.yml", "remove_coop.yml"):
+        for play in yaml.safe_load((ansible / name).read_text(encoding="utf-8")):
+            tasks = play.get("pre_tasks") or play["tasks"]
+            assert tasks[0].get("ansible.builtin.import_tasks") == "tasks/unpack_coops.yml", (name, play["name"])

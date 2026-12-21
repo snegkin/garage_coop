@@ -1,4 +1,4 @@
-# Убрать дополнительный кооператив (coop_extra_instances) с сервера. Обычно
+# Убрать дополнительный кооператив (в coops — со второго) с сервера. Обычно
 # запускается из deployment/remove-coop.sh: тот спрашивает имя и
 # подтверждение, а после успешного прогона убирает запись из vars.yml.
 #
@@ -31,6 +31,10 @@
     coop_archive_local_dir: "{{ lookup('env', 'HOME') }}/garage-coop-archive"
 
   tasks:
+    # coops → переменные основного и coop_extra_instances, как в site.yml.
+    - name: Разложить единый список кооперативов
+      ansible.builtin.import_tasks: tasks/unpack_coops.yml
+
     - name: Кооперативы из vars.yml
       ansible.builtin.set_fact:
         all_instances: >-
@@ -39,14 +43,14 @@
              'app_secret_key': app_secret_key,
              'service_name': service_name, 'cron_jobs': cron_jobs}) }}
 
-    - name: Кооператив для удаления есть в coop_extra_instances
+    - name: Кооператив для удаления есть среди дополнительных
       ansible.builtin.assert:
         that:
           - coop_remove | length > 0
           - coop_remove != app_user
           - coop_remove in all_instances | map(attribute='name')
         fail_msg: >-
-          Укажите -e coop_remove=ИМЯ одного из coop_extra_instances
+          Укажите -e coop_remove=ИМЯ одного из дополнительных кооперативов
           ({{ all_instances | map(attribute='name') | join(', ') or 'список пуст' }}).
           Основной кооператив ({{ app_user }}) так не удаляется.
         quiet: true

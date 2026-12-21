@@ -156,7 +156,7 @@
 # --- первый проход и таймер ----------------------------------------------------
 
 # Агенту нужен instance/backup_staging/ — его создаёт backup_offsite (cron
-# в 03:20). На свежем сервере — запустить сейчас (как и в tasks/service.yml:
+# в 03:20). На свежем сервере — запустить сейчас (как и в tasks/instance.yml:
 # при --tags local тот шаг не выполняется).
 - name: "[бэкап] Снимок на сервере есть (backup_offsite)"
   ansible.builtin.command: "{{ app_dir }}/scripts/backup_offsite.sh"

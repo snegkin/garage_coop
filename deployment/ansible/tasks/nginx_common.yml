@@ -1,6 +1,7 @@
-# Сертификат — certbot certonly --webroot, а TLS в конфиге пишет сам
-# шаблон: certbot --nginx правил бы файл, который плейбук при следующем
-# прогоне перезаписал бы обратно.
+# Общесерверная часть nginx (один раз, не на кооператив): версия/HTTP-2,
+# каталог проверки Let's Encrypt, снятие сайта по умолчанию, хук перечитывания
+# после продления сертификата. Сам vhost каждого кооператива — nginx_site.yml
+# из per-coop цикла (tasks/instance.yml).
 
 - name: Версия nginx
   ansible.builtin.command: nginx -v
@@ -28,19 +29,6 @@
     path: /etc/nginx/sites-enabled/default
     state: absent
   notify: reload nginx
-
-# Свой vhost, сертификат — tasks/nginx_site.yml (тот же файл — для
-# дополнительных кооперативов). Факт site_https — вход и выход.
-- name: Есть ли HTTPS у основного кооператива
-  ansible.builtin.set_fact:
-    site_https: "{{ https_enabled }}"
-
-- name: vhost основного кооператива
-  ansible.builtin.import_tasks: nginx_site.yml
-
-- name: HTTPS основного — для .env (FORCE_HTTPS) и итога
-  ansible.builtin.set_fact:
-    https_enabled: "{{ site_https }}"
 
 - name: Каталог хуков certbot
   ansible.builtin.file:

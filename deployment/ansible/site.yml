@@ -54,7 +54,7 @@
       failed_when: not local_db.stat.exists
       tags: always
 
-    # Здесь, а не в tasks/nginx.yml: от этого зависит и .env (FORCE_HTTPS),
+    # Здесь, а не в per-coop цикле: от этого зависит и .env (FORCE_HTTPS),
     # а он генерируется и при --tags app.
     - name: Есть ли сертификат
       ansible.builtin.stat:
@@ -77,6 +77,26 @@
              'coop_domain': coop_domain, 'coop_domain_aliases': coop_domain_aliases,
              'app_secret_key': app_secret_key,
              'service_name': service_name, 'cron_jobs': cron_jobs}) }}
+      tags: always
+
+    # Единый список всех кооперативов сервера, основной первым: один цикл
+    # (tasks/instance.yml) обслуживает всех одинаково. is_primary / owns_code —
+    # у основного (владелец общего кода): .env в app_dir, cron без ENV_FILE и
+    # без сдвига минут, служба без префикса, он же default_server nginx.
+    - name: Все кооперативы (основной первым)
+      ansible.builtin.set_fact:
+        all_coops: >-
+          {{ {'app_user': app_user, 'app_port': app_port, 'coop_domain': coop_domain,
+              'coop_domain_aliases': coop_domain_aliases, 'app_secret_key': app_secret_key,
+              'app_bank_api_encryption_key': app_bank_api_encryption_key,
+              'recaptcha_site_key': recaptcha_site_key, 'recaptcha_secret_key': recaptcha_secret_key,
+              'app_env_extra': app_env_extra, 'cron_enable': cron_enable, 'cron_disable': cron_disable,
+              'backup_agent_pubkeys': backup_agent_pubkeys, 'rclone_yandex_token': rclone_yandex_token,
+              'restore_db_file': restore_db_file, 'restore_source_instance_dir': restore_source_instance_dir,
+              'service_name': service_name, 'cron_jobs': cron_jobs,
+              'app_dir': app_dir, 'app_instance_dir': app_instance_dir}
+             | coop_all(coop_extra_instances) }}
+        coops_multi: "{{ coop_extra_instances | length > 0 }}"
       tags: always
 
     - name: Для сертификатов дополнительных кооперативов нужен certbot_email
@@ -140,17 +160,9 @@
       ansible.builtin.import_tasks: tasks/code.yml
       tags: app
 
-    - name: Перенос БД и файлов
-      ansible.builtin.import_tasks: tasks/restore.yml
-      tags: restore
-
-    - name: nginx и HTTPS
-      ansible.builtin.import_tasks: tasks/nginx.yml
+    - name: Общесерверная часть nginx (один раз, не на кооператив)
+      ansible.builtin.import_tasks: tasks/nginx_common.yml
       tags: nginx
-
-    - name: .env, служба, cron
-      ansible.builtin.import_tasks: tasks/service.yml
-      tags: app
 
     # Создаётся один раз; список кооперативов в нём (SERVICES, HEALTH_URLS,
     # BACKUP_ENV_FILES) — по extra_instances.
@@ -158,27 +170,50 @@
       ansible.builtin.import_tasks: tasks/deploy_conf.yml
       tags: [app, instances]
 
-    # Код и venv — общие, из app_dir основного; поэтому app_dir и
-    # app_instance_dir переопределяются явно (иначе app_dir пересчитался бы
-    # от app_user = name). Переменные include перекрывают и vars.yml, и
-    # set_fact; handlers основного здесь не используются.
-    - name: Общие пути для дополнительных кооперативов
+    # Код и venv — общие (app_dir основного, его ставит code.yml); каждый
+    # кооператив (и основной) ссылается на них. primary_app_user — под ним
+    # заходит deploy.sh и перезапускает службы.
+    - name: Общие пути (код основного)
       ansible.builtin.set_fact:
         shared_app_dir: "{{ app_dir }}"
         shared_instance_dir: "{{ app_instance_dir }}"
         primary_app_user: "{{ app_user }}"
-      when: extra_instances | length > 0
       tags: [instances, app]
 
-    - name: Дополнительные кооперативы
+    # Несколько кооперативов: общая блокировка cron (scripts/_common.sh) — на
+    # сервере в 1 ГБ одновременно не больше одного скрипта. Файл заранее и на
+    # чтение всем: flock открывает его без записи.
+    - name: Каталог общей блокировки cron
+      ansible.builtin.file:
+        path: "{{ coop_cron_lock | dirname }}"
+        state: directory
+        mode: "0755"
+      when: coops_multi
+      tags: [instances, app]
+
+    - name: Файл общей блокировки cron
+      ansible.builtin.file:
+        path: "{{ coop_cron_lock }}"
+        state: touch
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
+      when: coops_multi
+      tags: [instances, app]
+
+    # Один цикл на все кооперативы, основной первым (all_coops). owns_code —
+    # владелец общего кода (основной): tasks/instance.yml для него пропускает
+    # то, что уже делает code.yml (home 0711, ключи, sudoers), и ведёт .env/cron
+    # по-своему. Переменные include перекрывают и vars.yml, и set_fact.
+    - name: Кооперативы (основной и дополнительные)
       ansible.builtin.include_tasks:
         file: tasks/instance.yml
         apply:
-          tags: [instances, app]
-      loop: "{{ extra_instances }}"
+          tags: [instances, app, restore]
+      loop: "{{ all_coops }}"
       loop_control:
         loop_var: inst
-        label: "{{ inst.name }} ({{ inst.domain }})"
+        label: "{{ inst.name }} ({{ inst.domain }}){{ ' — основной' if inst.is_primary else '' }}"
       vars:
         app_user: "{{ inst.user }}"
         app_dir: "{{ shared_app_dir }}"
@@ -193,12 +228,12 @@
         recaptcha_site_key: "{{ inst.recaptcha_site_key }}"
         recaptcha_secret_key: "{{ inst.recaptcha_secret_key }}"
         app_env_extra: "{{ inst.env_extra }}"
-        lan_vpn_coop: "{{ inst.name }}"
+        lan_vpn_coop: "{{ '' if inst.owns_code else inst.name }}"
         rclone_yandex_token: "{{ inst.rclone_yandex_token }}"
         restore_db_file: "{{ inst.restore_db_file }}"
         restore_source_instance_dir: "{{ inst.restore_source_instance_dir }}"
-        nginx_default_server: false
-      tags: [instances, app]
+        nginx_default_server: "{{ inst.is_primary }}"
+      tags: [instances, app, restore]
 
     - name: Лендинги на свободных доменах
       ansible.builtin.include_tasks:

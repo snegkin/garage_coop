@@ -153,6 +153,10 @@ def coop_all(primary, instances):
     coop_instances (та же схема). Всем добавляются is_primary / owns_code."""
     extras = [{**item, "is_primary": False, "owns_code": False}
               for item in coop_instances(instances, primary)]
+    cron_names = {job["name"] for job in primary.get("cron_jobs") or []}
+    bad_cron = sorted((set(primary.get("cron_enable") or []) | set(primary.get("cron_disable") or [])) - cron_names)
+    if cron_names and bad_cron:
+        raise AnsibleFilterError(f"основной кооператив: нет таких задач в cron_jobs: {', '.join(bad_cron)}")
     user = str(primary["app_user"])
     home = f"/home/{user}"
     primary_entry = {

@@ -349,7 +349,7 @@ def timelapse(recorder_id):
     latest = [(_("Сутки"), shown)] if shown else []
     for kind, title in (("week", _("Неделя")), ("month", _("Месяц"))):
         latest += [(title, v) for v in videos if v.kind == kind][:1]
-    return render_template("surveillance/timelapse.html", recorder=recorder, latest=latest,
+    return render_template("surveillance/timelapse.html", recorder=recorder, latest=latest, fps=dvr_timelapse.FPS,
                            days=[v for v in days if v is not shown])
 
 

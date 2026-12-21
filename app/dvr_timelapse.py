@@ -96,7 +96,9 @@ def _filter(size: tuple[int, int]) -> str:
             f"pad={w}:{h}:-1:-1,setsar=1,format=yuv420p")
 
 
-ENCODE = ["-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "26"]
+# Опорный кадр каждые 2 секунды (-g): без него шаг на кадр назад на странице
+# заставляет браузер раскодировать до 20 секунд ролика. Цена — +30 % размера.
+ENCODE = ["-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "26", "-g", str(FPS * 2)]
 
 
 def _run_ffmpeg(args: list[str], out_path: str) -> None:

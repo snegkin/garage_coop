@@ -179,6 +179,7 @@ def test_pages_only_for_logged_in(app, db, client):
     html = client.get(page).get_data(as_text=True)
     assert video in html and "week_20261214_20261220.mp4" in html
     assert f"{page}?day=2026-12-19" in html
+    assert 'data-fps="12"' in html and "frame_step.js" in html
     assert "day_20261219_20261219.mp4" in client.get(f"{page}?day=2026-12-19").get_data(as_text=True)
     resp = client.get(video, headers={"Range": "bytes=2-4"})  # iPhone без Range видео не играет
     assert resp.status_code == 206 and resp.data == b"234"

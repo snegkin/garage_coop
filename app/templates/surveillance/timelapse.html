@@ -1,8 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Ролики: {name}", name=recorder.name) }}{% endblock %}
 {% macro player(video) %}
-<video class="w-100 rounded" style="background:#000" controls muted playsinline preload="metadata"
-       src="{{ url_for('surveillance.timelapse_video', recorder_id=recorder.id, filename=video.name) }}"></video>
+<div class="js-frame-step">
+  <video class="w-100 rounded" style="background:#000" controls muted playsinline preload="metadata" data-fps="{{ fps }}"
+         src="{{ url_for('surveillance.timelapse_video', recorder_id=recorder.id, filename=video.name) }}"></video>
+  <div class="d-flex justify-content-center gap-2 mt-1">
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="-1" title="{{ _('Предыдущий кадр') }} (,)" aria-label="{{ _('Предыдущий кадр') }}"><i class="bi bi-skip-start-fill" aria-hidden="true"></i></button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="1" title="{{ _('Следующий кадр') }} (.)" aria-label="{{ _('Следующий кадр') }}"><i class="bi bi-skip-end-fill" aria-hidden="true"></i></button>
+  </div>
+</div>
 {% endmacro %}
 {% block content %}
 <a data-back-link data-back-label="&larr; {{ _('Назад') }}" href="{{ url_for('surveillance.view') }}" class="d-inline-block mb-3">&larr; {{ _("Ко всем регистраторам") }}</a>
@@ -28,4 +34,5 @@
   {% endfor %}
 </div>
 {% endif %}
+{% if latest %}<script src="{{ url_for('static', filename='frame_step.js') }}"></script>{% endif %}
 {% endblock %}

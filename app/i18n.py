@@ -3142,6 +3142,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Видеонаблюдение (снапшоты за последние 24 часа, с интервалом 5 минут)": "Video surveillance (snapshots for the last 24 hours, every 5 minutes)",
         "Добавить регистратор": "Add recorder",
         "Смотреть вживую": "Watch live",
+        "Предыдущий кадр": "Previous frame",
+        "Следующий кадр": "Next frame",
         "Ролики: {name}": "Time-lapse: {name}",
         "Роликов пока нет: они собираются ночью.": "No time-lapse videos yet: they are built overnight.",
         "Прошлые сутки": "Previous days",

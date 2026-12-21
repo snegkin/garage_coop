@@ -641,7 +641,7 @@
                 </div>
                 <div class="col-md-6">
                   <label class="form-label">{{ _("Дата установки") }}</label>
-                  <input class="form-control form-control-sm" type="date" name="installed_date">
+                  <input class="form-control form-control-sm" type="date" name="installed_date" value="{{ today.isoformat() }}">
                 </div>
                 <div class="col-md-6">
                   <label class="form-label">{{ _("Дата опломбировки") }}</label>

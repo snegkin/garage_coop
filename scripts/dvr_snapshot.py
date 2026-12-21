@@ -45,7 +45,8 @@
      реально есть на диске, даже если конкретно в этом прогоне съёмка
      камеры не удалась (тот же принцип, что last_snapshot_at) — иначе
      единственная недоступная камера выбивала бы общий кадр регистратора
-     целиком. Копируется в историю регистратора и подчищается
+     целиком. Уменьшенная копия (COMBINED_HISTORY_WIDTH) — в историю
+     регистратора, подчищается
      _prune_history.
 
 Требует системный бинарник ffmpeg (не входит в requirements.txt — не
@@ -64,7 +65,7 @@ from itertools import groupby
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import create_app, database, notifications
+from app import create_app, database, dvr_timelapse, notifications
 from app.models import DvrCamera
 from app.surveillance import (
     rtsp_url, snapshot_dir, snapshot_path, history_dir,
@@ -77,6 +78,10 @@ HISTORY_RETENTION_HOURS = 24  # глубина хранения истории �
 # идёт после полуночи, и начало дня к ней не должно быть удалено. В галерее —
 # по-прежнему сутки (app/surveillance.py: combined_history).
 COMBINED_RETENTION_HOURS = 27
+# В истории общий кадр уменьшен до ширины ролика: подробности есть в истории
+# самих камер, а в полном размере (5172 точки у шести камер) сутки занимали
+# 187 МБ вместо ~70. Текущий общий кадр остаётся в полном размере.
+COMBINED_HISTORY_WIDTH = dvr_timelapse.WIDTH
 # Кадр уменьшается до 75% по каждой стороне (2304×1296 → 1728×972): мелкие
 # детали полного разрешения — шум матрицы/сжатия камеры, а файл (и история
 # за сутки, и общий кадр, собранный из этих же файлов) становится ~в 1,5 раза меньше.
@@ -210,6 +215,26 @@ def _build_combined_snapshot(image_paths: list[str], out_path: str) -> bool:
     return True
 
 
+def _save_combined_history(source: str, target: str) -> None:
+    """Общий кадр — в историю, шириной не больше COMBINED_HISTORY_WIDTH. Не
+    вышло уменьшить — копия как есть: лучше большой кадр, чем пропуск."""
+    tmp_path = target[:-len(".jpg")] + ".tmp.jpg"
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-i", source, "-vf", f"scale='min({COMBINED_HISTORY_WIDTH},iw)':-2", "-q:v", "4", tmp_path],
+            capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS,
+        )
+        ok = result.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0
+    except (subprocess.TimeoutExpired, OSError):
+        ok = False
+    if ok:
+        os.replace(tmp_path, target)
+        return
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+    shutil.copyfile(source, target)
+
+
 def _update_combined_snapshot(recorder_id: int, cameras: list[DvrCamera]) -> None:
     """Общий смонтированный кадр ОДНОГО регистратора — по кадрам его камер,
     которые реально есть на диске (в т.ч. с прошлых прогонов, если
@@ -237,7 +262,7 @@ def _update_combined_snapshot(recorder_id: int, cameras: list[DvrCamera]) -> Non
     try:
         hist_dir = combined_history_dir(recorder_id)
         os.makedirs(hist_dir, exist_ok=True)
-        shutil.copyfile(combined_target, os.path.join(hist_dir, now.strftime("%Y%m%d_%H%M%S") + ".jpg"))
+        _save_combined_history(combined_target, os.path.join(hist_dir, now.strftime("%Y%m%d_%H%M%S") + ".jpg"))
         _prune_history(hist_dir, now, COMBINED_RETENTION_HOURS)
     except OSError:
         pass

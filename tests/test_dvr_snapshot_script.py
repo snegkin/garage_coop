@@ -398,3 +398,24 @@ def test_update_combined_snapshot_scopes_to_its_own_recorder(app, db, dvr_snapsh
     assert os.path.exists(combined_snapshot_path(recorder1.id))
     assert not os.path.exists(combined_snapshot_path(recorder2.id))
     assert snapshot_path(camera2.recorder_id, camera2.id) not in captured["cmd"]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="нет ffmpeg")
+@pytest.mark.parametrize("size,expected", [("2400x900", "1920,720"), ("640x360", "640,360")])
+def test_combined_history_is_reduced_to_video_width(dvr_snapshot_module, tmp_path, size, expected):
+    source, target = str(tmp_path / "snapshot.jpg"), str(tmp_path / "h" / "20261221_120000.jpg")
+    os.makedirs(tmp_path / "h")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc=size={size}",
+                    "-frames:v", "1", source], check=True)
+    dvr_snapshot_module._save_combined_history(source, target)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", target],
+                           capture_output=True, text=True, check=True)
+    assert probe.stdout.strip() == expected
+    assert os.listdir(tmp_path / "h") == ["20261221_120000.jpg"]
+
+
+def test_combined_history_falls_back_to_copy(dvr_snapshot_module, tmp_path):
+    source, target = tmp_path / "snapshot.jpg", tmp_path / "20261221_120000.jpg"
+    source.write_bytes(b"not a jpeg")
+    dvr_snapshot_module._save_combined_history(str(source), str(target))
+    assert target.read_bytes() == b"not a jpeg"

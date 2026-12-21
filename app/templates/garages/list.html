@@ -94,8 +94,9 @@
     let visibleCount = 0;
     rows.forEach(function (row) {
       const match = (!q || row.getAttribute("data-filter-text").includes(q))
-        && (group ? row.getAttribute("data-groups").split(" ").includes(group)
-          : q || row.getAttribute("data-groups") !== "abandoned");  // заброшенные — по своей плашке и в поиске
+        && (group ? row.getAttribute("data-groups").split(" ").includes(group) : true);
+      // Без выбранной плашки показываем все гаражи, включая заброшенных (они серые, с меткой
+      // «заброшен»): хозяин неизвестен, взносы не начисляются, но в общем реестре они должны быть видны.
       row.classList.toggle("d-none", !match);
       if (match) visibleCount++;
     });

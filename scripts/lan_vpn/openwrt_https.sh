@@ -9,6 +9,9 @@
 # Ставит xray и свою службу coop-tunnel (от подписок RF5G Toolbox не зависит):
 # WireGuard шлёт пакеты на 127.0.0.1:51821, xray — по WebSocket на сервер.
 # Адреса, ключи и файрвол туннеля прежние.
+# Ставит и coop-time: время — из заголовка Date сайта. NTP (UDP) белые списки не
+# пропускают, батарейки у часов роутера нет, а WireGuard отвергает подключение,
+# если часы ушли назад. Роутер раздаёт время камерам по NTP (адрес — сам роутер).
 set -eu
 DIR=/etc/coop-tunnel; PORT=51821; WG_PORT=51820
 uci -q get network.wgserver >/dev/null || { echo "Сначала openwrt.sh: нет network.wgserver" >&2; exit 1; }
@@ -32,6 +35,8 @@ if ! command -v xray >/dev/null; then
     /etc/init.d/xray disable 2>/dev/null || true
     /etc/init.d/xray stop 2>/dev/null || true
 fi
+
+command -v curl >/dev/null || { if command -v apk >/dev/null; then apk add curl; else opkg update; opkg install curl; fi; }
 
 mkdir -p $DIR; chmod 700 $DIR
 cur="$(uci get network.wgserver.endpoint_host)"
@@ -77,8 +82,48 @@ start_service() {
 }
 EOF
 chmod 755 /etc/init.d/coop-tunnel
-for f in $DIR/ /etc/init.d/coop-tunnel; do grep -qx "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf; done
+for f in $DIR/ /etc/init.d/coop-tunnel /usr/bin/coop-time /etc/hotplug.d/iface/91-coop-time; do grep -qx "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf; done
 /etc/init.d/coop-tunnel enable; /etc/init.d/coop-tunnel restart
+
+echo "$DOMAIN" > $DIR/domain
+cat > /usr/bin/coop-time <<'EOF'
+#!/bin/sh
+# Время из заголовка Date сайта кооператива (openwrt_https.sh). -k: при сбитых
+# часах сертификат не проверить. Соединения проходят не с первого раза — повторы.
+exec 9>/var/lock/coop-time; flock -n 9 || exit 0
+D=$(cat /etc/coop-tunnel/domain) || exit 1
+n=0
+while [ $n -lt 15 ]; do
+	n=$((n + 1))
+	h=$(curl -s -k -m 8 -o /dev/null -D - "https://$D/" | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -1)
+	t=$(date -u -D '%a, %d %b %Y %H:%M:%S GMT' -d "$h" +%s 2>/dev/null)
+	if [ -n "$h" ] && [ -n "$t" ]; then
+		d=$((t - $(date +%s)))
+		[ $d -ge -2 ] && [ $d -le 2 ] && exit 0
+		date -u -s "@$t" >/dev/null && logger -t coop-time "часы поправлены на $d с"
+		exit 0
+	fi
+	sleep 3
+done
+logger -t coop-time "сайт не ответил — время не проверено"
+exit 1
+EOF
+chmod 755 /usr/bin/coop-time
+cat > /etc/hotplug.d/iface/91-coop-time <<'EOF'
+[ "$ACTION" = ifup ] || exit 0
+case "$INTERFACE" in loopback|lan|wgcoop) ;; *) (sleep 3; /usr/bin/coop-time) </dev/null >/dev/null 2>&1 & ;; esac
+EOF
+crontab -l 2>/dev/null | grep -q coop-time || { crontab -l 2>/dev/null; echo '*/10 * * * * /usr/bin/coop-time'; } | crontab -
+/etc/init.d/cron restart
+# без списка серверов ntpd раздаёт часы роутера (с серверами, но без ответа от
+# них — помечал бы время как неточное, и камеры его не взяли бы)
+uci set system.ntp.enabled=1
+uci set system.ntp.enable_server=1
+uci set system.ntp.use_dhcp=0
+uci set system.ntp.interface=lan
+uci -q delete system.ntp.server || true
+uci commit system
+/etc/init.d/sysntpd restart
 
 uci set network.wgserver.endpoint_host=127.0.0.1
 uci set network.wgserver.endpoint_port=$PORT

@@ -712,7 +712,8 @@ access_token тоже не подтверждён (`SBERBANK_API_TOKEN_URL`).
 принимает. Если в буфере есть и текст (Word, Excel), вставляется текст. Чаты —
 сами (`initChatWidget`): миниатюра над полем ввода, поле `image` запроса,
 `image_filename` сообщения. Из чата правления фото уходит в группы Telegram и
-MAX с подписью (до `IMAGE_TEXT_MAX` знаков); фото из групп на сайт не переносятся.
+MAX с подписью (до `IMAGE_TEXT_MAX` знаков), фото из групп
+приходят на сайт (`uploads.download_image`).
 
 ## Inline-картинки в теле новости/вики (`NewsAttachment`/`WikiAttachment`)
 AJAX-загрузка на лету (POST `/news|wiki/attachments/upload`, board-only,

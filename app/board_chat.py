@@ -2,9 +2,9 @@
 Чат правления — общий групповой чат для BOARD/ACCOUNTANT/CHAIRMAN
 (is_board()), доступный плавающим виджетом на любой странице (см.
 base.html). Простой хронологический лог (BoardChatMessage). К сообщению с
-сайта можно приложить картинку (вставка из буфера обмена, image_filename) — в
-группы она уходит фотографией с подписью; вложения из групп на сайт не
-переносятся. Разметка (ссылки, жирный и т. п.) — app/chat_markup.py: в БД
+сайта можно приложить картинку (кнопкой или из буфера обмена, image_filename)
+— в группы она уходит фотографией с подписью; картинки из групп так же
+приходят на сайт, от прочих вложений — только пометка. Разметка (ссылки, жирный и т. п.) — app/chat_markup.py: в БД
 текст как написан, на сайт и в группы — HTML.
 
 Опрос новых сообщений (GET /messages) одновременно и есть "прочтение" —
@@ -233,16 +233,23 @@ def find_external(source: str, original_id=None, copy_id=None) -> BoardChatMessa
     return None
 
 
-def ingest_external_edit(source: str, external_message_id, text: str) -> BoardChatMessage | None:
+def ingest_external_edit(source: str, external_message_id, text: str,
+                         mark: str = "") -> BoardChatMessage | None:
     """Правка в группе правления сообщения, пришедшего оттуда, -> новый
     текст на сайте и в копии в другой группе. Неизвестное/удалённое
-    сообщение и тот же текст — пропуск. Без commit."""
-    body = (text or "").strip()
-    if not body or external_message_id is None:
+    сообщение и тот же текст — пропуск. mark — как у ingest_external. Без commit."""
+    if external_message_id is None:
         return None
     message = database.db_session.query(BoardChatMessage).filter_by(
         source=source, external_message_id=str(external_message_id)).first()
-    if message is None or message.deleted_at is not None or message.body == body:
+    if message is None or message.deleted_at is not None:
+        return None
+    body = (text or "").strip()
+    if not message.image_filename:
+        body = f"{mark} {body}".strip()
+        if not body:
+            return None
+    if message.body == body:
         return None
     message.body = body
     message.edited_at = dt.datetime.utcnow()
@@ -253,13 +260,15 @@ def ingest_external_edit(source: str, external_message_id, text: str) -> BoardCh
 
 def ingest_external(source: str, external_message_id, external_user_id, display_name: str | None,
                     text: str, reply_to: BoardChatMessage | None = None,
-                    reply_quote: str | None = None) -> BoardChatMessage | None:
+                    reply_quote: str | None = None, mark: str = "", fetch_image=None) -> BoardChatMessage | None:
     """Сообщение из группы правления в мессенджере -> чат правления на сайте
     и пересылка в другие группы. Повторный апдейт (тот же id) и пустой
-    текст пропускаются. Без commit — вызывающий (опрос бота) коммитит вместе
-    с курсором апдейтов. -> созданное сообщение или None."""
+    текст пропускаются. fetch_image() -> имя скачанной картинки или None;
+    mark — пометка «[вложение в …]», ставится, если картинки нет или она не
+    скачалась. Без commit (кроме скачивания, см. ниже) — вызывающий (опрос
+    бота) коммитит вместе с курсором апдейтов. -> созданное сообщение или None."""
     body = (text or "").strip()
-    if not body:
+    if not body and not mark:
         return None
     external_message_id = str(external_message_id) if external_message_id is not None else None
     if external_message_id is not None:
@@ -267,11 +276,19 @@ def ingest_external(source: str, external_message_id, external_user_id, display_
             source=source, external_message_id=external_message_id).first()
         if exists:
             return None
+    image_filename = None
+    if fetch_image is not None:
+        # Скачивание — секунды: не держать на это время SQLite занятой записью.
+        database.db_session.commit()
+        image_filename = fetch_image()
+    if not image_filename:
+        body = f"{mark} {body}".strip()
     user = _find_board_user(source, external_user_id)
     message = BoardChatMessage(
         author_id=user.id if user else None,
         author=user,
         body=body,
+        image_filename=image_filename,
         source=source,
         external_author=None if user else ((display_name or "").strip()[:128] or None),
         external_message_id=external_message_id,

@@ -41,7 +41,7 @@ from urllib.parse import quote
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, current_app, send_file, g, jsonify
 
-from . import database, dvr_device, dvr_live, dvr_video_requests
+from . import database, dvr_device, dvr_live, dvr_timelapse, dvr_video_requests
 from .dvr_device import Device
 from .dvrip import DvripError
 from .i18n import translate as _
@@ -330,6 +330,40 @@ def combined_history_frame(recorder_id, filename):
         abort(404)
     # Кадры истории неизменны после создания (в отличие от "живого" snapshot) — кэш браузера безопасен.
     return send_file(path, mimetype="image/jpeg", max_age=3600)
+
+
+@bp.route("/recorders/<int:recorder_id>/timelapse")
+@login_required
+def timelapse(recorder_id):
+    """Ролики из общих снимков (app/dvr_timelapse.py). Только вошедшим: по
+    ним видно, когда чья машина приезжает. ?day=ГГГГ-ММ-ДД — другие сутки."""
+    recorder = database.db_session.get(DvrRecorder, recorder_id)
+    if recorder is None:
+        abort(404)
+    videos = dvr_timelapse.videos(recorder_id)
+    days = [v for v in videos if v.kind == "day"]
+    shown = next((v for v in days if v.first.isoformat() == request.args.get("day")), days[0] if days else None)
+    latest = [(_("Сутки"), shown)] if shown else []
+    for kind, title in (("week", _("Неделя")), ("month", _("Месяц"))):
+        latest += [(title, v) for v in videos if v.kind == kind][:1]
+    return render_template("surveillance/timelapse.html", recorder=recorder, latest=latest,
+                           days=[v for v in days if v is not shown])
+
+
+@bp.route("/recorders/<int:recorder_id>/timelapse/<filename>")
+@login_required
+def timelapse_video(recorder_id, filename):
+    if database.db_session.get(DvrRecorder, recorder_id) is None:
+        abort(404)
+    if not dvr_timelapse.VIDEO_NAME_RE.match(filename):  # защита от path traversal
+        abort(404)
+    path = os.path.join(dvr_timelapse.video_dir(recorder_id), filename)
+    if not os.path.exists(path):
+        abort(404)
+    response = send_file(path, mimetype="video/mp4", max_age=3600)
+    response.cache_control.public = False
+    response.cache_control.private = True  # только вошедшим — не для общих кэшей
+    return response
 
 
 # --- сервисные функции устройств (меню «⋮» регистратора и камер):

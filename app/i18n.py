@@ -652,6 +652,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "You can paste a screenshot or a copied image straight into the text: Ctrl+V.",
         "Подпись к фото — не длиннее {n} знаков. Отправьте текст отдельным сообщением.":
             "A photo caption can be up to {n} characters. Send the text as a separate message.",
+        "Прикрепить фото": "Attach a photo",
         "Убрать фото": "Remove photo",
         "Не удалось отправить сообщение.": "Could not send the message.",
         "При правке сообщения фото не добавить — отправьте его новым сообщением.":
@@ -3141,6 +3142,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Видеонаблюдение (снапшоты за последние 24 часа, с интервалом 5 минут)": "Video surveillance (snapshots for the last 24 hours, every 5 minutes)",
         "Добавить регистратор": "Add recorder",
         "Смотреть вживую": "Watch live",
+        "Ролики: {name}": "Time-lapse: {name}",
+        "Роликов пока нет: они собираются ночью.": "No time-lapse videos yet: they are built overnight.",
+        "Прошлые сутки": "Previous days",
+        "Ролики за сутки, неделю, месяц": "Time-lapse for a day, week, month",
+        "Сутки": "Day",
+        "Неделя": "Week",
         "Остановить": "Stop",
         "Подключение к камере…": "Connecting to the camera…",
         "Нет связи с камерой, пробую ещё раз…": "No connection to the camera, retrying…",

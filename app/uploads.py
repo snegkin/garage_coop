@@ -1,8 +1,17 @@
 """Общая функция сохранения загруженного файла на диск (без привязки к модели)."""
+import io
+import logging
 import os
+import time
 import uuid
 
+import requests
+from PIL import Image
+
+from .api_log import mask_secrets_in_text
 from .images import shrink_image
+
+log = logging.getLogger(__name__)
 
 # Дефолтный белый список для "документных" загрузок (новости, протоколы,
 # документы, акты сверки и т.п.). Раньше все вызовы save_upload() шли без
@@ -59,5 +68,40 @@ def save_upload(file_storage, upload_folder: str, allowed_ext: set[str] | None =
     path = os.path.join(upload_folder, stored_name)
     file_storage.save(path)
     # Фото с телефона — до MAX_SIDE px и пережать (app/images.py).
+    shrink_image(path)
+    return stored_name
+
+
+DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024  # больше Telegram боту и не отдаёт
+DOWNLOAD_SECONDS = 30
+_IMAGE_FORMAT_EXT = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}
+
+
+def download_image(url: str, upload_folder: str, **request_kwargs) -> str | None:
+    """Скачивает картинку в upload_folder -> имя файла. Не вышло (сеть, не
+    картинка, слишком большая) — None и строка в логе: вызывающий обходится
+    без картинки. Тип — по содержимому, адресу и заголовкам не верим."""
+    data = bytearray()
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    try:
+        with requests.get(url, timeout=10, stream=True, **request_kwargs) as resp:
+            if resp.status_code != 200:
+                raise ValueError(f"HTTP {resp.status_code}")
+            for chunk in resp.iter_content(64 * 1024):
+                data += chunk
+                if len(data) > DOWNLOAD_MAX_BYTES or time.monotonic() > deadline:
+                    raise ValueError("слишком большая или долго качается")
+        with Image.open(io.BytesIO(data)) as img:
+            ext = _IMAGE_FORMAT_EXT.get(img.format)
+            img.verify()
+        if ext is None:
+            raise ValueError("формат не поддерживается")
+    except (requests.RequestException, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        log.warning("картинка не скачана: %s", mask_secrets_in_text(str(exc)))
+        return None
+    stored_name = f"{uuid.uuid4().hex}{ext}"
+    path = os.path.join(upload_folder, stored_name)
+    with open(path, "wb") as fh:
+        fh.write(data)
     shrink_image(path)
     return stored_name

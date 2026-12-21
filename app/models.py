@@ -4264,7 +4264,7 @@ class BoardChatMessage(Base):
     # (BoardChatReaction): опрос виджета по нему отдаёт обновлённые
     # сообщения, которые виджет уже показывает.
     changed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, index=True)
-    # Картинка (файл в UPLOAD_FOLDER), вставленная на сайте; body тогда может быть пустым.
+    # Картинка (файл в UPLOAD_FOLDER), с сайта или из группы мессенджера; body тогда может быть пустым.
     image_filename: Mapped[str | None] = mapped_column(String(255))
 
     author: Mapped["User | None"] = relationship(foreign_keys=[author_id])

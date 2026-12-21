@@ -1335,6 +1335,25 @@ function initChatWidget(cfg) {
       input.focus();
     }));
   }
+  // Кнопка выбора фото — слева от поля ввода (с телефона вставлять неудобно).
+  var photoInput = document.createElement("input");
+  photoInput.type = "file";
+  photoInput.accept = "image/jpeg,image/png,image/webp,image/gif";
+  photoInput.className = "d-none";
+  photoInput.addEventListener("change", function () {
+    if (photoInput.files[0]) attachImage(photoInput.files[0]);
+    photoInput.value = "";
+  });
+  var photoBtn = document.createElement("button");
+  photoBtn.type = "button";
+  photoBtn.className = "btn btn-sm btn-outline-secondary chat-widget-emoji-btn";
+  photoBtn.title = cfg.attachLabel;
+  photoBtn.setAttribute("aria-label", cfg.attachLabel);
+  photoBtn.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i>';
+  photoBtn.addEventListener("click", function () { photoInput.click(); });
+  form.insertBefore(photoBtn, form.firstChild);
+  form.appendChild(photoInput);
+
   function attachImage(file) {
     if (compose && compose.mode === "edit") { renderAttach(pendingImage, cfg.imageEditLabel); return; }
     renderAttach(file);
@@ -1815,6 +1834,7 @@ function initChatWidget(cfg) {
   initChatWidget({
     prefix: "board",
     imageLabel: "{{ _('Фото') }}",
+    attachLabel: "{{ _('Прикрепить фото') }}",
     removeImageLabel: "{{ _('Убрать фото') }}",
     imageEditLabel: "{{ _('При правке сообщения фото не добавить — отправьте его новым сообщением.') }}",
     closeLabel: "{{ _('Закрыть') }}",
@@ -1883,6 +1903,7 @@ function initChatWidget(cfg) {
   initChatWidget({
     prefix: "revision",
     imageLabel: "{{ _('Фото') }}",
+    attachLabel: "{{ _('Прикрепить фото') }}",
     removeImageLabel: "{{ _('Убрать фото') }}",
     imageEditLabel: "{{ _('При правке сообщения фото не добавить — отправьте его новым сообщением.') }}",
     closeLabel: "{{ _('Закрыть') }}",

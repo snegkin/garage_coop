@@ -29,12 +29,14 @@ import os
 import re
 
 import requests
+from flask import current_app
 
 from . import database
 from .api_log import mask_secrets_in_text
 from .bank_api import crypto
 from .messenger_errors import MessengerError, MessengerUncertain, is_connect_stage
 from .models import News, Person, TelegramSettings
+from .uploads import download_image
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,23 @@ def _token(settings: TelegramSettings) -> str:
 def _api(settings: TelegramSettings, token: str, method: str) -> str:
     base = (settings.api_base_url or API_BASE).rstrip("/")
     return f"{base}/bot{token}/{method}"
+
+
+def download_photo(settings: TelegramSettings, file_id: str, upload_folder: str) -> str | None:
+    """Картинка из сообщения -> имя файла в upload_folder или None. Файлы
+    отдаёт не /bot…, а /file/bot… — ретранслятор должен пропускать и его."""
+    try:
+        token = _token(settings)
+        resp = requests.get(_api(settings, token, "getFile"), params={"file_id": file_id},
+                            timeout=REQUEST_TIMEOUT, **_net(settings))
+        if resp.status_code != 200:
+            raise _status_error(resp)
+        file_path = resp.json()["result"]["file_path"]
+    except (requests.RequestException, TelegramError, ValueError, KeyError) as exc:
+        logger.warning("Telegram: файл не получен: %s", mask_secrets_in_text(str(exc)))
+        return None
+    base = (settings.api_base_url or API_BASE).rstrip("/")
+    return download_image(f"{base}/file/bot{token}/{file_path}", upload_folder, **_net(settings))
 
 
 def _net(settings: TelegramSettings) -> dict:
@@ -190,7 +209,20 @@ def send_group_message(settings: TelegramSettings, chat_id: int | str, text: str
             if quote:
                 reply["quote"] = quote
             data["reply_parameters"] = json.dumps(reply)
-        return _first_message_id(_upload(settings, "sendPhoto", data, {"photo": (os.path.basename(photo), photo)}))
+        files = {"photo": (os.path.basename(photo), photo)}
+        if _visible_length(text) <= CAPTION_LIMIT:
+            return _first_message_id(_upload(settings, "sendPhoto", data, files))
+        # Из MAX текст бывает длиннее подписи — фото следом, ответом на текст.
+        # Его сбой не поднимаем: повтор из очереди задвоил бы текст.
+        message_id = send_message(settings, chat_id, text, parse_mode="HTML", reply_to=target, quote=quote)
+        data = {"chat_id": chat_id}
+        if message_id is not None:
+            data["reply_parameters"] = json.dumps({"message_id": message_id, "allow_sending_without_reply": True})
+        try:
+            _upload(settings, "sendPhoto", data, files)
+        except TelegramError as exc:
+            logger.warning("Telegram: фото к длинному сообщению не отправлено: %s", exc)
+        return message_id
 
     if quote and target is not None:
         try:
@@ -216,7 +248,9 @@ def edit_group_message(settings: TelegramSettings, chat_id, external_id: str, te
               {"chat_id": chat_id, "message_id": _message_id(external_id),
                "caption" if caption else "text": text, "parse_mode": "HTML"})
     except TelegramError as exc:
-        if "not modified" not in str(exc):
+        if caption and "no caption" in str(exc):  # длинный текст ушёл отдельно от фото
+            edit_group_message(settings, chat_id, external_id, text)
+        elif "not modified" not in str(exc):
             raise
 
 
@@ -295,6 +329,16 @@ def _display_name(user: dict) -> str:
 _ATTACHMENT_KEYS = ("photo", "document", "video", "voice", "audio", "sticker", "animation", "video_note")
 
 
+def _image_file_id(message: dict) -> str | None:
+    """file_id картинки: фото (самый большой размер) или картинка, присланная файлом."""
+    if message.get("photo"):
+        return message["photo"][-1].get("file_id")
+    document = message.get("document") or {}
+    if document.get("mime_type") in ("image/jpeg", "image/png", "image/webp"):
+        return document.get("file_id")
+    return None
+
+
 def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     """Сообщение из группы правления (TelegramSettings.board_chat_id) -> чат
     правления на сайте (app/board_chat.py: ingest_external; edited — правка,
@@ -307,8 +351,9 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     sender = message.get("from") or {}
     if sender.get("is_bot") or text.startswith("/"):
         return True
-    # Вложения из группы на сайт не переносим — только
-    # подпись и пометка, чтобы на сайте было видно, что что-то прислали.
+    # Картинку переносим на сайт; от остальных вложений (и если картинка не
+    # скачалась) — подпись и пометка, чтобы было видно, что что-то прислали.
+    mark, fetch_image = "", None
     attachment = any(message.get(k) for k in _ATTACHMENT_KEYS)
     # Форматирование (жирный, ссылки текстом и т. п.) — в разметку чата
     # (app/chat_markup.py), иначе на сайте и в MAX оно бы пропало.
@@ -320,12 +365,17 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
         # Картинку стикера не переносим — только его эмодзи.
         body = f"[стикер {message['sticker'].get('emoji') or ''}]".replace(" ]", "]")
     elif attachment:
-        body = f"[вложение в Telegram] {body}".strip()
-    if not body:
+        mark = "[вложение в Telegram]"
+        file_id = _image_file_id(message)
+        if file_id:
+            def fetch_image():
+                return download_photo(get_settings(), file_id, current_app.config["UPLOAD_FOLDER"])
+    if not body and not mark:
         return True  # сервисное сообщение (вступил/вышел, закреп и т. п.)
     chat_id = message["chat"]["id"]
     if edited:
-        board_chat.ingest_external_edit(board_chat.SOURCE_TELEGRAM, f"{chat_id}:{message['message_id']}", body)
+        board_chat.ingest_external_edit(board_chat.SOURCE_TELEGRAM, f"{chat_id}:{message['message_id']}", body,
+                                        mark=mark)
         return True
     reply_to = None
     replied = message.get("reply_to_message")
@@ -336,7 +386,7 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     board_chat.ingest_external(
         board_chat.SOURCE_TELEGRAM, f"{chat_id}:{message['message_id']}",
         sender.get("id"), _display_name(sender), body, reply_to=reply_to,
-        reply_quote=(message.get("quote") or {}).get("text"),
+        reply_quote=(message.get("quote") or {}).get("text"), mark=mark, fetch_image=fetch_image,
     )
     return True
 

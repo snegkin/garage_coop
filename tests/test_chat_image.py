@@ -7,12 +7,13 @@ import json
 
 from PIL import Image
 
-from app import messenger_outbox, telegram_bot
+from app import max_bot, messenger_outbox, telegram_bot
 from app.models import BoardChatMessage, MessengerOutbox, RevisionChatMessage, RoleEnum
 
 from tests.conftest import login, make_person, make_user
 from tests.test_board_chat_bridge import MAX_GROUP, TG_GROUP, _board_user, _bridges
 from tests.test_max_news import FakeMax
+from tests.test_max_notifications import _updates as _max_updates
 from tests.test_revision_chat import _commission_member
 from tests.test_telegram_notifications import FakeResponse
 
@@ -109,3 +110,93 @@ def test_revision_chat_image(db, client):
     client.post("/auth/logout")
     login(client, "member1", "pass1234")
     assert client.get(url).status_code == 302
+
+
+# --- Из групп на сайт ---
+
+def _photo_message(message_id=6, **extra):
+    return {"message_id": message_id, "chat": {"id": int(TG_GROUP)}, "from": {"id": 5001, "first_name": "Пётр"},
+            "photo": [{"file_id": "small"}, {"file_id": "big"}], **extra}
+
+
+class _Download:
+    def __init__(self, content, status_code=200):
+        self.content, self.status_code = content, status_code
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_content(self, size):
+        yield self.content
+
+
+def _tg_get(monkeypatch, updates, download):
+    urls = []
+
+    def get(url, params=None, **kw):
+        if url.endswith("/getUpdates"):
+            return FakeResponse(200, {"ok": True, "result": updates})
+        urls.append((url, params))
+        if url.endswith("/getFile"):
+            return FakeResponse(200, {"ok": True, "result": {"file_path": "photos/f.jpg"}})
+        return download
+
+    monkeypatch.setattr(telegram_bot.requests, "get", get)
+    return urls
+
+
+def test_telegram_photo_comes_to_site_and_max(app, db, client, monkeypatch):
+    _bridges(db)
+    _board_user(db)
+    urls = _tg_get(monkeypatch, [{"update_id": 1, "message": _photo_message(caption="смотрите")},
+                                 {"update_id": 2, "message": _photo_message(caption="смотрите")},
+                                 {"update_id": 3, "edited_message": _photo_message(caption="правка")}],
+                   _Download(_png().read()))
+    telegram_bot.poll_and_link_accounts()
+
+    message = db.query(BoardChatMessage).one()
+    assert message.body == "правка" and message.image_filename.endswith(".png")
+    assert urls == [("https://api.telegram.org/bot1:A/getFile", {"file_id": "big"}),
+                    ("https://api.telegram.org/file/bot1:A/photos/f.jpg", None)]
+    login(client, "board1", "pass1234")
+    assert client.get(f"/board-chat/messages/{message.id}/image").status_code == 200
+    fake = FakeMax(monkeypatch)
+    messenger_outbox.process(app.config["UPLOAD_FOLDER"])
+    assert fake.messages[0]["body"]["attachments"][0]["type"] == "image"
+
+
+def test_failed_or_fake_photo_leaves_mark(app, db, monkeypatch):
+    _bridges(db, max_=False)
+    for n, download in enumerate((_Download(b"", 404), _Download(b"<script>"))):
+        _tg_get(monkeypatch, [{"update_id": n + 1, "message": _photo_message(n + 1)}], download)
+        telegram_bot.poll_and_link_accounts()
+    assert [(m.body, m.image_filename) for m in db.query(BoardChatMessage)] == [("[вложение в Telegram]", None)] * 2
+
+
+def test_max_photo_with_long_text_goes_to_telegram_separately(app, db, monkeypatch):
+    _bridges(db)
+    fake = FakeMax(monkeypatch)
+    monkeypatch.setattr(max_bot.requests, "get", lambda url, **kw: _Download(_png().read()))
+    image = {"type": "image", "payload": {"url": "https://i.example/1"}}
+    text = "я" * 1500
+    _max_updates(monkeypatch, fake, {"updates": [{"update_type": "message_created", "message": {
+        "sender": {"user_id": 42, "name": "Иван"}, "recipient": {"chat_id": int(MAX_GROUP), "chat_type": "chat"},
+        "body": {"mid": "mid.1", "text": text, "attachments": [image, image]}}}], "marker": 2})
+    max_bot.poll_updates()
+    message = db.query(BoardChatMessage).one()
+    assert message.image_filename and message.body == text + "\n[ещё вложений в MAX: 1]"
+
+    calls = []
+
+    def post(url, json=None, data=None, files=None, **kw):
+        calls.append((url.rsplit("/", 1)[-1], json or data))
+        return FakeResponse(200, {"ok": True, "result": {"message_id": 40 + len(calls)}})
+
+    monkeypatch.setattr(telegram_bot.requests, "post", post)
+    assert messenger_outbox.process(app.config["UPLOAD_FOLDER"]) == (1, 0)
+    assert [c[0] for c in calls] == ["sendMessage", "sendPhoto"]
+    assert "caption" not in calls[1][1]
+    assert db.query(MessengerOutbox).one().external_id == "41"

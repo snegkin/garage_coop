@@ -36,7 +36,7 @@ coops:
     recaptcha_secret_key: "{{ lookup('ansible.builtin.ini', 'RECAPTCHA_SECRET_KEY', type='properties', file=prod_env, default='') }}"
     # Выключенные по умолчанию cron-задачи (список — cron_jobs в defaults.yml);
     # с dvr_snapshot сам ставится ffmpeg:
-    cron_enable: [dvr_snapshot, poll_messengers, poll_ewelink]
+    cron_enable: [dvr_snapshot, dvr_timelapse, poll_messengers, poll_ewelink]
     # Данные со своего компьютера (только при первом прогоне; перенос — ещё
     # -e restore_force=true):
     restore_db_file: /home/sne/work/garage_coop/instance/coop.db

@@ -64,7 +64,7 @@ from itertools import groupby
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import create_app, database, notifications
+from app import create_app, database, dvr_timelapse, notifications
 from app.models import DvrCamera
 from app.surveillance import (
     rtsp_url, snapshot_dir, snapshot_path, history_dir,
@@ -235,6 +235,7 @@ def _update_combined_snapshot(recorder_id: int, cameras: list[DvrCamera]) -> Non
         os.makedirs(hist_dir, exist_ok=True)
         shutil.copyfile(combined_target, os.path.join(hist_dir, now.strftime("%Y%m%d_%H%M%S") + ".jpg"))
         _prune_history(hist_dir, now)
+        dvr_timelapse.archive_hourly(recorder_id)  # кадры для роликов за неделю и месяц
     except OSError:
         pass
 

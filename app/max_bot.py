@@ -43,6 +43,7 @@ from .api_log import mask_secrets_in_text
 from .bank_api import crypto
 from .messenger_errors import MessengerError, MessengerUncertain, is_connect_stage
 from .models import MaxSettings, News, Person
+from .uploads import download_image
 
 API_BASE = "https://platform-api2.max.ru"
 REQUEST_TIMEOUT = 10
@@ -408,16 +409,26 @@ def _ingest_board_chat(message: dict, edited: bool = False) -> None:
     if text.startswith("/"):
         return
     attachments = body.get("attachments") or []
+    mark, fetch_image = "", None
     if attachments and all(a.get("type") == "sticker" for a in attachments):
         text = f"[стикер] {text}".strip()
     elif attachments:
-        text = f"[вложение в MAX] {text}".strip()
-    if not text:
+        mark = "[вложение в MAX]"
+        image_url = next((a["payload"]["url"] for a in attachments
+                          if a.get("type") == "image" and (a.get("payload") or {}).get("url")), None)
+        if image_url:
+            # У сообщения на сайте одна картинка — об остальных только пометка.
+            if len(attachments) > 1:
+                text = f"{text}\n[ещё вложений в MAX: {len(attachments) - 1}]".strip()
+
+            def fetch_image():
+                return download_image(image_url, current_app.config["UPLOAD_FOLDER"])
+    if not text and not mark:
         return
     name = sender.get("name") or " ".join(
         p for p in (sender.get("first_name"), sender.get("last_name")) if p) or sender.get("username")
     if edited:
-        board_chat.ingest_external_edit(board_chat.SOURCE_MAX, body.get("mid"), text)
+        board_chat.ingest_external_edit(board_chat.SOURCE_MAX, body.get("mid"), text, mark=mark)
         return
     reply_to = None
     link = message.get("link") or {}
@@ -426,7 +437,7 @@ def _ingest_board_chat(message: dict, edited: bool = False) -> None:
         if mid:
             reply_to = board_chat.find_external(board_chat.SOURCE_MAX, original_id=mid, copy_id=mid)
     board_chat.ingest_external(board_chat.SOURCE_MAX, body.get("mid"), sender.get("user_id"), name, text,
-                               reply_to=reply_to)
+                               reply_to=reply_to, mark=mark, fetch_image=fetch_image)
 
 
 def poll_updates() -> tuple[int, int]:

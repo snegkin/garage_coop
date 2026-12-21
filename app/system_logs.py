@@ -54,7 +54,7 @@ SECTIONS = {
     },
     "surveillance": {
         "label": "Видеонаблюдение", "back": "surveillance.view",
-        "logs": ("dvr_snapshot",), "api_hosts": (),
+        "logs": ("dvr_snapshot", "dvr_timelapse"), "api_hosts": (),
     },
     "penalty": {
         "label": "Пеня и ключевая ставка", "back": "penalty.view",

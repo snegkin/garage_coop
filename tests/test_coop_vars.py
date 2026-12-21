@@ -1,6 +1,6 @@
-"""deployment/coop_vars.py: вставка и удаление кооператива в
-coop_extra_instances текстом, не задевая остальной vars.yml. Модуль
-загружается по пути."""
+"""deployment/coop_vars.py: вставка и удаление кооператива в списке coops
+(основной — первым) текстом, не задевая остальной vars.yml и основной
+кооператив. Модуль загружается по пути."""
 
 import importlib.util
 import os
@@ -23,58 +23,60 @@ def _item(name, port):
 
 
 @pytest.mark.parametrize("text", [
-    # списка нет (в образце он закомментирован)
-    "a: 1\n# coop_extra_instances:\n#   - name: x\nb: [2]\n",
-    # пустой
-    "a: 1\ncoop_extra_instances: []\nb: [2]\n",
-    # с отступом, комментарий внутри элемента и после блока
-    "a: 1\ncoop_extra_instances:\n  - name: coop2\n    domain: coop2.ru\n    port: 8002\n"
+    # пустой список (основной добавится потом; insert_item работает и так)
+    "a: 1\ncoops: []\nb: [2]\n",
+    # основной + комментарий внутри элемента и после блока
+    "a: 1\ncoops:\n  - name: coop\n    domain: main.ru\n    port: 8000\n"
     "    # внутри\n# после блока\nb: [2]\n",
     # без отступа
-    "a: 1\ncoop_extra_instances:\n- name: coop2\n  domain: coop2.ru\n  port: 8002\nb: [2]\n",
+    "a: 1\ncoops:\n- name: coop\n  domain: main.ru\n  port: 8000\nb: [2]\n",
 ])
 def test_insert_then_remove_keeps_rest(text):
     before = yaml.safe_load(text)
-    existing = before.get("coop_extra_instances") or []
+    existing = before.get("coops") or []
 
     added = coop_vars.insert_item(text, ITEM)
     after = yaml.safe_load(added)
-    assert after["coop_extra_instances"] == existing + [{"name": "coop3", "domain": "c3.ru", "port": 8003}]
-    assert {k: v for k, v in after.items() if k != "coop_extra_instances"} == \
-        {k: v for k, v in before.items() if k != "coop_extra_instances"}
+    assert after["coops"] == existing + [{"name": "coop3", "domain": "c3.ru", "port": 8003}]
+    assert {k: v for k, v in after.items() if k != "coops"} == \
+        {k: v for k, v in before.items() if k != "coops"}
 
-    removed = coop_vars.remove_item(added, "coop3", after["coop_extra_instances"])
+    removed = coop_vars.remove_item(added, "coop3", after["coops"])
     assert removed is not None
     final = yaml.safe_load(removed)
-    assert (final.get("coop_extra_instances") or []) == existing
+    assert (final.get("coops") or []) == existing
     assert final["a"] == 1 and final["b"] == [2]
     assert "подсказка" not in removed
     if "после блока" in text:
         assert "# после блока" in removed
 
 
-def test_remove_middle_and_last():
-    text = ("coop_extra_instances:\n"
-            "  - name: a\n    domain: a.ru\n    port: 8001\n"
+def test_insert_requires_coops_list():
+    # нет списка coops (в образце он закомментирован) — insert_item отказывает
+    with pytest.raises(SystemExit):
+        coop_vars.insert_item("a: 1\n# coops:\n#   - name: x\nb: [2]\n", ITEM)
+
+
+def test_remove_keeps_primary_and_middle():
+    # основной (coop) — первым; remove_item вырезает только названный
+    text = ("coops:\n"
+            "  - name: coop\n    domain: coop.ru\n    port: 8000\n"
             "  - name: b\n    domain: b.ru\n    port: 8002\n"
             "  - name: c\n    domain: c.ru\n    port: 8003\n"
             "z: 1\n")
-    items = [_item("a", 8001), _item("b", 8002), _item("c", 8003)]
-    for item in items:
-        item["domain"] = item["name"] + ".ru"
+    coop = _item("coop", 8000)
+    items = [coop, _item("b", 8002), _item("c", 8003)]
 
     without_b = coop_vars.remove_item(text, "b", items)
-    assert yaml.safe_load(without_b)["coop_extra_instances"] == [items[0], items[2]]
+    assert yaml.safe_load(without_b)["coops"] == [items[0], items[2]]
 
-    only_a = coop_vars.remove_item(without_b, "c", [items[0], items[2]])
-    none_left = coop_vars.remove_item(only_a, "a", [items[0]])
-    assert "coop_extra_instances: []" in none_left
-    assert yaml.safe_load(none_left) == {"coop_extra_instances": [], "z": 1}
+    only_primary = coop_vars.remove_item(without_b, "c", [items[0], items[2]])
+    assert yaml.safe_load(only_primary)["coops"] == [coop]
 
 
 def test_one_line_list_is_refused():
     with pytest.raises(SystemExit):
-        coop_vars.insert_item("coop_extra_instances: [{name: a}]\n", ITEM)
+        coop_vars.insert_item("coops: [{name: a}]\n", ITEM)
 
 
 def test_punycode():
@@ -111,14 +113,14 @@ def test_item_lines_round_trip():
 
 
 def test_replace_item_keeps_rest():
-    text = ("a: 1\ncoop_extra_instances:\n"
-            "  - name: a\n    domain: a.ru\n    port: 8001\n    # внутри\n"
+    text = ("a: 1\ncoops:\n"
+            "  - name: coop\n    domain: coop.ru\n    port: 8000\n    # внутри\n"
             "  - name: b\n    domain: b.ru\n    port: 8002\n"
             "# после\nz: [1]\n")
-    items = [_item("a", 8001), _item("b", 8002)]
-    new = dict(items[0], cron_disable=["dvr_snapshot"])
-    result = coop_vars.replace_item(text, "a", items, coop_vars.item_lines(new))
-    assert yaml.safe_load(result) == {"a": 1, "coop_extra_instances": [new, items[1]], "z": [1]}
+    items = [_item("coop", 8000), _item("b", 8002)]
+    new = dict(items[1], cron_disable=["dvr_snapshot"])
+    result = coop_vars.replace_item(text, "b", items, coop_vars.item_lines(new))
+    assert yaml.safe_load(result) == {"a": 1, "coops": [items[0], new], "z": [1]}
     assert "# после" in result
 
 

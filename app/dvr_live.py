@@ -7,8 +7,8 @@
 вошедший. В ответе — имя потока в go2rtc, его nginx и подставляет в запрос;
 адреса и пароля регистратора браузер не видит и выбрать чужой поток не может.
 
-Всегда дополнительный поток (stream=1, обычно 640×360): он лёгкий для канала
-территории и телефона. Звук не берём — только видео. К регистратору go2rtc
+Номер потока — в настройках камеры (DvrCamera.live_stream), по умолчанию
+дополнительный (1, обычно 640×360): он лёгкий для канала территории и телефона. Звук не берём — только видео. К регистратору go2rtc
 подключается, пока кто-то смотрит, и одним соединением на всех зрителей.
 """
 import hashlib
@@ -18,7 +18,6 @@ from flask import current_app
 
 from .models import DvrCamera
 
-LIVE_STREAM = 1
 TIMEOUT = 3
 
 
@@ -41,7 +40,7 @@ def ensure_stream(camera: DvrCamera) -> str:
     go2rtc список пуст), и возвращает имя."""
     from .surveillance import rtsp_url
 
-    source = rtsp_url(camera.recorder, camera, stream=LIVE_STREAM) + "#media=video"
+    source = rtsp_url(camera.recorder, camera, stream=camera.live_stream) + "#media=video"
     name = stream_name(source)
     url = current_app.config["GO2RTC_URL"].rstrip("/") + "/api/streams"
     try:

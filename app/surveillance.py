@@ -410,6 +410,13 @@ def camera_device_action(camera_id, action):
     return dvr_device.run(_camera_device(cam), action)
 
 
+def _live_streams(count):
+    """Потоки видео по строкам камер. Страница, открытая до появления этого
+    поля, его не пришлёт — без дополнения zip() обрезал бы список камер."""
+    values = request.form.getlist("camera_live_stream")
+    return values + [""] * (count - len(values))
+
+
 @bp.route("/recorders/new", methods=["POST"])
 @grant_required("equipment")
 def create_recorder():
@@ -442,14 +449,16 @@ def create_recorder():
     labels = request.form.getlist("camera_label")
     channels = request.form.getlist("camera_channel")
     streams = request.form.getlist("camera_stream")
+    live_streams = _live_streams(len(channels))
     added = 0
-    for label, channel_raw, stream_raw in zip(labels, channels, streams):
+    for label, channel_raw, stream_raw, live_raw in zip(labels, channels, streams, live_streams):
         channel_raw = channel_raw.strip()
         if not channel_raw:
             continue  # пустая строка камеры (например, убрали кнопкой на клиенте, но строка осталась) — пропускаем
         try:
             channel = int(channel_raw)
             stream = int(stream_raw) if stream_raw.strip() else 0
+            live_stream = int(live_raw) if live_raw.strip() else 1
         except ValueError:
             continue
         database.db_session.add(DvrCamera(
@@ -457,6 +466,7 @@ def create_recorder():
             label=label.strip() or _("Камера {n}", n=added + 1),
             channel=channel,
             stream=stream,
+            live_stream=live_stream,
             sort_order=added,
         ))
         added += 1
@@ -514,16 +524,19 @@ def edit_recorder(recorder_id):
     labels = request.form.getlist("camera_label")
     channels = request.form.getlist("camera_channel")
     streams = request.form.getlist("camera_stream")
+    live_streams = _live_streams(len(channels))
 
     seen_ids = set()
     sort_order = 0
-    for cam_id_raw, label, channel_raw, stream_raw in zip(camera_ids, labels, channels, streams):
+    for cam_id_raw, label, channel_raw, stream_raw, live_raw in zip(
+            camera_ids, labels, channels, streams, live_streams):
         channel_raw = channel_raw.strip()
         if not channel_raw:
             continue  # пустая строка камеры (убрали кнопкой на клиенте, но строка осталась) — пропускаем
         try:
             channel = int(channel_raw)
             stream = int(stream_raw) if stream_raw.strip() else 0
+            live_stream = int(live_raw) if live_raw.strip() else 1
         except ValueError:
             continue
         camera_label = label.strip() or _("Камера {n}", n=sort_order + 1)
@@ -533,12 +546,13 @@ def edit_recorder(recorder_id):
             camera.label = camera_label
             camera.channel = channel
             camera.stream = stream
+            camera.live_stream = live_stream
             camera.sort_order = sort_order
             seen_ids.add(cam_id)
         else:
             database.db_session.add(DvrCamera(
                 recorder_id=recorder.id, label=camera_label,
-                channel=channel, stream=stream, sort_order=sort_order,
+                channel=channel, stream=stream, live_stream=live_stream, sort_order=sort_order,
             ))
         sort_order += 1
 

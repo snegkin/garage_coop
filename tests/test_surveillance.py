@@ -173,6 +173,7 @@ def test_chairman_creates_recorder_with_cameras(app, db, client):
         "camera_label": ["Въезд", "Двор"],
         "camera_channel": ["1", "2"],
         "camera_stream": ["0", "1"],
+        "camera_live_stream": ["1", "0"],
     })
     assert resp.status_code == 302
     db.expire_all()
@@ -188,6 +189,7 @@ def test_chairman_creates_recorder_with_cameras(app, db, client):
     assert len(cameras) == 2
     assert cameras[0].label == "Въезд" and cameras[0].channel == 1 and cameras[0].stream == 0
     assert cameras[1].label == "Двор" and cameras[1].channel == 2 and cameras[1].stream == 1
+    assert [c.live_stream for c in cameras] == [1, 0]
 
 
 def test_create_recorder_skips_blank_camera_rows(app, db, client):
@@ -202,6 +204,7 @@ def test_create_recorder_skips_blank_camera_rows(app, db, client):
         "camera_label": ["Камера А", ""],
         "camera_channel": ["1", ""],
         "camera_stream": ["0", ""],
+        "camera_live_stream": ["1", "0"],
     })
     assert resp.status_code == 302
     db.expire_all()
@@ -319,6 +322,7 @@ def test_edit_recorder_updates_existing_camera_by_id_without_recreating_it(app, 
         "camera_label": ["Новое название"],
         "camera_channel": ["2"],
         "camera_stream": ["1"],
+        "camera_live_stream": ["1"],
     })
     assert resp.status_code == 302
     db.expire_all()
@@ -329,6 +333,21 @@ def test_edit_recorder_updates_existing_camera_by_id_without_recreating_it(app, 
     assert updated_camera.label == "Новое название"
     assert updated_camera.channel == 2
     assert updated_camera.stream == 1
+
+
+def test_edit_recorder_from_page_without_live_stream_keeps_cameras(app, db, client):
+    """Страница открыта до появления поля «Поток видео» — камеры не пропадают."""
+    recorder = make_recorder(db)
+    camera = make_camera(db, recorder)
+    make_user(db, "chair13b", "pass12345", role=RoleEnum.CHAIRMAN, is_admin=True)
+    db.commit()
+    login(client, "chair13b", "pass12345")
+    client.post(f"/surveillance/recorders/{recorder.id}/edit", data={
+        "name": recorder.name, "host": recorder.host, "camera_id": [str(camera.id)],
+        "camera_label": ["Камера 1"], "camera_channel": ["1"], "camera_stream": ["0"],
+    })
+    db.expire_all()
+    assert database.db_session.get(DvrCamera, camera.id).live_stream == 1
 
 
 def test_edit_recorder_adds_new_camera_alongside_existing(app, db, client):
@@ -344,6 +363,7 @@ def test_edit_recorder_adds_new_camera_alongside_existing(app, db, client):
         "camera_label": ["Камера 1", "Камера 2"],
         "camera_channel": ["1", "2"],
         "camera_stream": ["0", "0"],
+        "camera_live_stream": ["1", "0"],
     })
     assert resp.status_code == 302
     db.expire_all()
@@ -380,6 +400,7 @@ def test_edit_recorder_removes_camera_missing_from_form_and_its_snapshot_file(ap
         "camera_label": ["Оставили"],
         "camera_channel": ["1"],
         "camera_stream": ["0"],
+        "camera_live_stream": ["1"],
     })
     assert resp.status_code == 302
     db.expire_all()

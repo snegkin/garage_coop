@@ -3689,6 +3689,8 @@ class DvrCamera(Base):
     label: Mapped[str] = mapped_column(String(100))
     channel: Mapped[int] = mapped_column(Integer)
     stream: Mapped[int] = mapped_column(Integer, default=0)
+    # Поток живого видео на сайте (app/dvr_live.py); stream выше — для кадров.
+    live_stream: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     # Заполняются cron-скриптом (scripts/dvr_snapshot.py) на каждой попытке
     # снять кадр — last_error НЕ очищает последний удачный снимок с диска

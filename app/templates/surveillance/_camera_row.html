@@ -2,19 +2,23 @@
    камер (в модалке редактирования, camera=DvrCamera), и в <template> для
    клиентского клонирования новых строк (camera не передан). camera_id —
    скрытое поле для сверки на сервере (см. surveillance.py: edit_recorder —
-   по нему различаем "обновить существующую" от "добавить новую"). #}
-<div class="row g-2 align-items-center camera-row mb-2">
+   по нему различаем "обновить существующую" от "добавить новую"). Подписи
+   без for: строк несколько, поэтому поле лежит внутри label. #}
+<div class="row g-2 align-items-end camera-row mb-3">
   <input type="hidden" name="camera_id" value="{{ camera.id if camera else '' }}">
-  <div class="col-5">
+  <label class="col-12 col-md-4 small text-muted">{{ _("Название") }}
     <input class="form-control form-control-sm" name="camera_label" placeholder="{{ _('название, напр. Въезд') }}" value="{{ camera.label if camera else '' }}">
-  </div>
-  <div class="col-3">
-    <input class="form-control form-control-sm" type="number" name="camera_channel" placeholder="{{ _('номер камеры') }}" required value="{{ camera.channel if camera else '' }}">
-  </div>
-  <div class="col-3">
-    <input class="form-control form-control-sm" type="number" name="camera_stream" placeholder="{{ _('номер потока') }}" value="{{ camera.stream if camera else 0 }}">
-  </div>
-  <div class="col-1 text-end">
+  </label>
+  <label class="col small text-muted">{{ _("Камера №") }}
+    <input class="form-control form-control-sm" type="number" name="camera_channel" required value="{{ camera.channel if camera else '' }}">
+  </label>
+  <label class="col small text-muted">{{ _("Поток кадров") }}
+    <input class="form-control form-control-sm" type="number" min="0" name="camera_stream" value="{{ camera.stream if camera else 0 }}">
+  </label>
+  <label class="col small text-muted">{{ _("Поток видео") }}
+    <input class="form-control form-control-sm" type="number" min="0" name="camera_live_stream" value="{{ camera.live_stream if camera else 1 }}">
+  </label>
+  <div class="col-auto">
     <button type="button" class="btn btn-sm btn-outline-danger btn-icon-square remove-camera-row" title="{{ _('Удалить') }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
   </div>
 </div>

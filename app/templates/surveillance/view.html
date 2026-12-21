@@ -134,7 +134,7 @@
             <label class="form-label mb-0">{{ _("Камеры") }}</label>
             <button type="button" class="btn btn-sm btn-outline-primary js-add-camera-row" data-container="cameraRowsContainer-new">+ {{ _("Добавить камеру") }}</button>
           </div>
-          <p class="text-muted small">{{ _("Номер камеры и номер потока — как в пути RTSP регистратора (channel=N_stream=M.sdp); поток 0 обычно основной (высокое разрешение), 1 и далее — дополнительные.") }}</p>
+          <p class="text-muted small">{{ _("Номера — как в пути RTSP регистратора (channel=N_stream=M.sdp); поток 0 обычно основной (высокое разрешение), 1 и далее — дополнительные. «Поток кадров» — для снимков, «Поток видео» — для живого просмотра на сайте: основной поток сильнее нагружает связь, а в H.265 его покажет не всякий браузер.") }}</p>
           <div id="cameraRowsContainer-new"></div>
         </div>
         <div class="modal-footer d-flex justify-content-end">
@@ -192,7 +192,7 @@
             <label class="form-label mb-0">{{ _("Камеры") }}</label>
             <button type="button" class="btn btn-sm btn-outline-primary js-add-camera-row" data-container="cameraRowsContainer-{{ recorder.id }}">+ {{ _("Добавить камеру") }}</button>
           </div>
-          <p class="text-muted small">{{ _("Номер камеры и номер потока — как в пути RTSP регистратора (channel=N_stream=M.sdp); поток 0 обычно основной (высокое разрешение), 1 и далее — дополнительные.") }}</p>
+          <p class="text-muted small">{{ _("Номера — как в пути RTSP регистратора (channel=N_stream=M.sdp); поток 0 обычно основной (высокое разрешение), 1 и далее — дополнительные. «Поток кадров» — для снимков, «Поток видео» — для живого просмотра на сайте: основной поток сильнее нагружает связь, а в H.265 его покажет не всякий браузер.") }}</p>
           <div id="cameraRowsContainer-{{ recorder.id }}">
             {% for camera in recorder.cameras %}
               {% include "surveillance/_camera_row.html" %}

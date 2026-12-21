@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from app import dvr_live
+from app.models import DvrCamera
 from tests.conftest import login, make_person, make_user
 from tests.test_surveillance import make_camera, make_recorder
 
@@ -50,6 +51,14 @@ def test_member_gets_substream(live, client):
         resp.headers["X-Live-Stream"]: "rtsp://admin:secret@192.168.1.20:554/channel=3_stream=1.sdp#media=video"}
     page = client.get("/surveillance/").get_data(as_text=True)
     assert "js-live-toggle" in page and "secret" not in page
+
+
+def test_stream_from_camera_settings(live, client, db):
+    db.query(DvrCamera).one().live_stream = 0
+    db.commit()
+    login(client, "ivanov", "pw")
+    assert client.get(live["url"]).status_code == 204
+    assert [s.split("/")[-1] for s in live["streams"].values()] == ["channel=3_stream=0.sdp#media=video"]
 
 
 def test_unknown_camera(live, client):

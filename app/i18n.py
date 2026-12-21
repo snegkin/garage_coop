@@ -3150,11 +3150,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Порт RTSP": "RTSP port",
         "Камеры": "Cameras",
         "Добавить камеру": "Add camera",
-        "Номер камеры и номер потока — как в пути RTSP регистратора (channel=N_stream=M.sdp); поток 0 обычно основной (высокое разрешение), 1 и далее — дополнительные.":
-            "Camera number and stream number — as in the recorder's RTSP path (channel=N_stream=M.sdp); stream 0 is usually the main (high-resolution) one, 1 and up are substreams.",
+        "Номера — как в пути RTSP регистратора (channel=N_stream=M.sdp); поток 0 обычно основной (высокое разрешение), 1 и далее — дополнительные. «Поток кадров» — для снимков, «Поток видео» — для живого просмотра на сайте: основной поток сильнее нагружает связь, а в H.265 его покажет не всякий браузер.":
+            "Numbers are as in the recorder's RTSP path (channel=N_stream=M.sdp); stream 0 is usually the main (high-resolution) one, 1 and up are substreams. “Snapshot stream” is for still frames, “Video stream” is for live viewing on the site: the main stream loads the connection more, and not every browser can play it in H.265.",
         "название, напр. Въезд": "name, e.g. Entrance",
-        "номер камеры": "camera number",
-        "номер потока": "stream number",
+        "Камера №": "Camera no.",
+        "Поток кадров": "Snapshot stream",
+        "Поток видео": "Video stream",
         "Укажите название и адрес регистратора.": "Enter the recorder's name and address.",
         "Порт должен быть числом.": "Port must be a number.",
         "Камера {n}": "Camera {n}",

@@ -91,6 +91,54 @@ def test_alias_taken_by_other_instance():
                              _inst(name="coop3", port=8002, domain="c3.example.ru")], PRIMARY)
 
 
+PRIMARY_FULL = {
+    **PRIMARY,
+    "app_bank_api_encryption_key": "k" * 20,
+    "recaptcha_site_key": "rs",
+    "recaptcha_secret_key": "rk",
+    "app_env_extra": {"FOO": "bar"},
+    "cron_enable": ["poll_messengers"],
+    "cron_disable": [],
+    "backup_agent_pubkeys": ["ssh-ed25519 AAAA primary"],
+    "rclone_yandex_token": "",
+    "restore_db_file": "",
+    "restore_source_instance_dir": "",
+    "app_dir": "/home/coop/garage_coop",
+    "app_instance_dir": "/home/coop/garage_coop/instance",
+}
+
+
+def test_coop_all_primary_first_and_uniform():
+    coops = coop.coop_all(PRIMARY_FULL, [_inst(cron_enable=["backup_db"])])
+    assert [c["name"] for c in coops] == ["coop", "coop2"]
+    p, extra = coops
+    # основной — владелец кода: .env в app_dir, без сдвига минут, служба без префикса
+    assert p["is_primary"] and p["owns_code"]
+    assert p["env_file"] == "/home/coop/garage_coop/.env"
+    assert p["instance_dir"] == "/home/coop/garage_coop/instance"
+    assert p["cron_minute_offset"] == 0
+    assert p["service"] == "garage-coop"
+    assert p["home"] == "/home/coop" and p["user"] == "coop"
+    assert p["domain"] == "xn--main.xn--p1ai" and p["aliases"] == ["main.example.ru"]
+    assert p["port"] == 8000
+    assert p["cron_enable"] == ["poll_messengers"]
+    assert p["env_extra"] == {"FOO": "bar"}
+    assert p["backup_agent_pubkeys"] == ["ssh-ed25519 AAAA primary"]
+    # дополнительный — в той же схеме, но не владелец кода
+    assert not extra["is_primary"] and not extra["owns_code"]
+    assert extra["env_file"] == "/home/coop2/coop.env"
+    assert extra["service"] == "garage-coop-coop2"
+    assert extra["cron_minute_offset"] == 7
+    assert extra["cron_enable"] == ["backup_db"]
+    # у обоих один набор ключей
+    assert set(p) == set(extra)
+
+
+def test_coop_all_no_extras():
+    [p] = coop.coop_all(PRIMARY_FULL, [])
+    assert p["name"] == "coop" and p["owns_code"]
+
+
 @pytest.mark.parametrize("minute, offset, expected", [
     ("30", 7, "37"),
     ("55", 7, "2"),

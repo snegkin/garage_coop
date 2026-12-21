@@ -135,6 +135,54 @@ def coop_instances(instances, primary):
     return result
 
 
+def coop_all(primary, instances):
+    """Единый список кооперативов сервера, основной первым, все — в одной схеме
+    (как у coop_instances), чтобы site.yml гонял их одним циклом и настройки
+    (cron_enable и прочее) применялись одинаково ко всем.
+
+    primary — словарь полей основного: app_user, app_port, coop_domain,
+    coop_domain_aliases, app_secret_key, app_bank_api_encryption_key,
+    recaptcha_site_key, recaptcha_secret_key, app_env_extra, cron_enable,
+    cron_disable, backup_agent_pubkeys, rclone_yandex_token, restore_db_file,
+    restore_source_instance_dir, service_name, cron_jobs, app_dir,
+    app_instance_dir. Основной — владелец общего кода (owns_code), поэтому у
+    него .env лежит в app_dir/.env, cron без сдвига минут и без строки
+    ENV_FILE (скрипты читают app_dir/.env), служба без префикса-имени.
+
+    instances — coop_extra_instances; проверяются и дополняются через
+    coop_instances (та же схема). Всем добавляются is_primary / owns_code."""
+    extras = [{**item, "is_primary": False, "owns_code": False}
+              for item in coop_instances(instances, primary)]
+    user = str(primary["app_user"])
+    home = f"/home/{user}"
+    primary_entry = {
+        "name": user,
+        "user": user,
+        "home": home,
+        "domain": str(primary.get("coop_domain") or ""),
+        "aliases": list(primary.get("coop_domain_aliases") or []),
+        "port": int(primary["app_port"]),
+        "secret_key": str(primary.get("app_secret_key") or ""),
+        "bank_api_encryption_key": str(primary.get("app_bank_api_encryption_key") or ""),
+        "recaptcha_site_key": str(primary.get("recaptcha_site_key") or ""),
+        "recaptcha_secret_key": str(primary.get("recaptcha_secret_key") or ""),
+        "env_extra": primary.get("app_env_extra") or {},
+        "cron_enable": list(primary.get("cron_enable") or []),
+        "cron_disable": list(primary.get("cron_disable") or []),
+        "backup_agent_pubkeys": list(primary.get("backup_agent_pubkeys") or []),
+        "rclone_yandex_token": primary.get("rclone_yandex_token") or "",
+        "restore_db_file": str(primary.get("restore_db_file") or ""),
+        "restore_source_instance_dir": str(primary.get("restore_source_instance_dir") or ""),
+        "cron_minute_offset": 0,
+        "service": str(primary["service_name"]),
+        "env_file": f"{primary['app_dir']}/.env",
+        "instance_dir": str(primary["app_instance_dir"]),
+        "is_primary": True,
+        "owns_code": True,
+    }
+    return [primary_entry] + extras
+
+
 def _shift_part(part, offset):
     if part.isdigit():
         return str((int(part) + offset) % 60)
@@ -304,5 +352,6 @@ def coop_lan_vpn(peers, server_address, coops, https_path=""):
 
 class FilterModule:
     def filters(self):
-        return {"coop_instances": coop_instances, "cron_shift_minute": cron_shift_minute,
+        return {"coop_instances": coop_instances, "coop_all": coop_all,
+                "cron_shift_minute": cron_shift_minute,
                 "coop_landings": coop_landings, "coop_lan_vpn": coop_lan_vpn, "landing_links": landing_links}

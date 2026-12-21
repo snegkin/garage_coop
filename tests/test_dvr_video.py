@@ -186,10 +186,13 @@ class FakeRecorder:
                 self.download_requests.append(req["OPPlayBack"])
                 self._send(conn, msg + 1, {"Ret": 100}, seq)
                 self.claimed.wait(5)
-                for k in range(0, len(self.payload), self.chunk):
-                    part = self.payload[k:k + self.chunk]
-                    self.data_conn.sendall(HEADER.pack(0xFF, 1, 0x1234, 0, dvrip.MSG_PLAYBACK_DATA, len(part)) + part)
-                self.data_conn.sendall(HEADER.pack(0xFF, 1, 0x1234, 0, dvrip.MSG_PLAYBACK_DATA, 0))
+                try:
+                    for k in range(0, len(self.payload), self.chunk):
+                        part = self.payload[k:k + self.chunk]
+                        self.data_conn.sendall(HEADER.pack(0xFF, 1, 0x1234, 0, dvrip.MSG_PLAYBACK_DATA, len(part)) + part)
+                    self.data_conn.sendall(HEADER.pack(0xFF, 1, 0x1234, 0, dvrip.MSG_PLAYBACK_DATA, 0))
+                except OSError:
+                    pass  # клиент закрыл соединение раньше (тест дедлайна) — ожидаемо
 
     def close(self):
         self.server.close()

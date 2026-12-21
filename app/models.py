@@ -4223,8 +4223,8 @@ class SmsLog(Base):
 # ---------------------------------------------------------------------------
 
 class BoardChatMessage(Base):
-    """Общий чат правления — хронологический лог без вложений и разметки
-    (обычный текст); автор может поправить своё сообщение (edited_at). Удаление — мягкое (deleted_at,
+    """Общий чат правления — хронологический лог; к сообщению можно приложить
+    одну картинку (image_filename); автор может поправить своё сообщение (edited_at). Удаление — мягкое (deleted_at,
     строка остаётся для истории, в чате не показывается): своё сообщение —
     автор, любое — председатель. Закреплено не больше одного сообщения
     (pinned_at). Удаление, закреп, ответы и правка повторяются в группах
@@ -4264,6 +4264,8 @@ class BoardChatMessage(Base):
     # (BoardChatReaction): опрос виджета по нему отдаёт обновлённые
     # сообщения, которые виджет уже показывает.
     changed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, index=True)
+    # Картинка (файл в UPLOAD_FOLDER), вставленная на сайте; body тогда может быть пустым.
+    image_filename: Mapped[str | None] = mapped_column(String(255))
 
     author: Mapped["User | None"] = relationship(foreign_keys=[author_id])
     reply_to: Mapped["BoardChatMessage | None"] = relationship(remote_side=[id], foreign_keys=[reply_to_id])
@@ -4313,6 +4315,7 @@ class RevisionChatMessage(Base):
     author_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
+    image_filename: Mapped[str | None] = mapped_column(String(255))  # как у BoardChatMessage
 
     author: Mapped["User"] = relationship()
 

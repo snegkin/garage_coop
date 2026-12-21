@@ -648,6 +648,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Вставить картинку": "Insert image",
         "Кнопка с камерой загружает картинку и сразу вставляет её в текст в месте курсора.":
             "The camera button uploads an image and inserts it into the text at the cursor position right away.",
+        "Скриншот или скопированную картинку можно вставить прямо в текст: Ctrl+V.":
+            "You can paste a screenshot or a copied image straight into the text: Ctrl+V.",
+        "Подпись к фото — не длиннее {n} знаков. Отправьте текст отдельным сообщением.":
+            "A photo caption can be up to {n} characters. Send the text as a separate message.",
+        "Убрать фото": "Remove photo",
+        "Не удалось отправить сообщение.": "Could not send the message.",
+        "При правке сообщения фото не добавить — отправьте его новым сообщением.":
+            "A photo cannot be added while editing — send it as a new message.",
         "Файл не выбран.": "No file selected.",
         "Недопустимый формат файла. Разрешены: jpg, png, webp, gif.": "Unsupported file format. Allowed: jpg, png, webp, gif.",
         "Не удалось загрузить файл.": "Failed to upload the file.",
@@ -2742,7 +2750,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Был(а) в чате": "Last in chat",
         "только что": "just now",
         "вчера": "yesterday",
-        "Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка; ↑ — изменить последнее сообщение": "Ctrl+B bold, Ctrl+I italic, Ctrl+U underline, Ctrl+Shift+X strikethrough, Ctrl+Shift+M monospace, Ctrl+K link; ↑ edits your last message",
+        "Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка, Ctrl+V — вставить скриншот; ↑ — изменить последнее сообщение": "Ctrl+B bold, Ctrl+I italic, Ctrl+U underline, Ctrl+Shift+X strikethrough, Ctrl+Shift+M monospace, Ctrl+K link, Ctrl+V pastes a screenshot; ↑ edits your last message",
         "Развернуть поле ввода": "Expand the input",
         "Свернуть поле ввода": "Collapse the input",
         "председатель в дательном падеже: «Иванову Ивану Ивановичу»": "chairman in the dative case: \"to Ivanov Ivan Ivanovich\"",

@@ -765,6 +765,25 @@ function initChatWidget(cfg) {
       el.appendChild(quote);
     }
 
+    // Картинка — по клику открывается целиком в новой вкладке.
+    if (msg.image_url) {
+      var imageLink = document.createElement("a");
+      imageLink.className = "chat-widget-image";
+      imageLink.href = msg.image_url;
+      imageLink.target = "_blank";
+      imageLink.rel = "noopener";
+      var image = document.createElement("img");
+      image.alt = cfg.imageLabel;
+      // Высота известна только после загрузки: были внизу переписки — остаёмся внизу.
+      image.addEventListener("load", function () {
+        var below = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+        if (below < image.offsetHeight + 60) scrollToBottom();
+      });
+      image.src = msg.image_url;
+      imageLink.appendChild(image);
+      el.appendChild(imageLink);
+    }
+
     var body = document.createElement("div");
     body.className = "chat-widget-body";
     // body_html — уже безопасный HTML с сервера (app/chat_markup.py: текст
@@ -952,7 +971,7 @@ function initChatWidget(cfg) {
     menu.appendChild(row);
     menu.appendChild(menuItem(quote ? "bi-quote" : "bi-reply-fill", quote ? cfg.quoteLabel : cfg.replyLabel,
       function () { startCompose("reply", msg, quote); }));
-    menu.appendChild(menuItem("bi-copy", quote ? cfg.copySelectionLabel : cfg.copyLabel, function () {
+    if (quote || msg.body) menu.appendChild(menuItem("bi-copy", quote ? cfg.copySelectionLabel : cfg.copyLabel, function () {
       copyText(quote || (msg.body_plain != null ? msg.body_plain : msg.body));
     }));
     if (msg.can_edit) {
@@ -1286,12 +1305,52 @@ function initChatWidget(cfg) {
     composeBar.innerHTML = "";
   }
 
+  // Картинка из буфера обмена (Ctrl+V, см. insertTransfer) — плашка с
+  // миниатюрой над полем ввода, уходит вместе с текстом. Там же ошибка отправки.
+  var pendingImage = null, pendingImageUrl = null;
+  var attachBar = document.createElement("div");
+  attachBar.className = "chat-widget-compose d-none";
+  form.parentNode.insertBefore(attachBar, form);
+  function renderAttach(file, error) {
+    if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl);
+    pendingImage = file || null;
+    pendingImageUrl = file ? URL.createObjectURL(file) : null;
+    attachBar.innerHTML = "";
+    attachBar.classList.toggle("d-none", !file && !error);
+    if (!file && !error) return;
+    if (file) {
+      var thumb = document.createElement("img");
+      thumb.className = "chat-widget-attach-thumb";
+      thumb.src = pendingImageUrl;
+      thumb.alt = cfg.imageLabel;
+      attachBar.appendChild(thumb);
+    }
+    var text = document.createElement("div");
+    text.className = "flex-grow-1" + (error ? " text-danger" : "");
+    text.setAttribute("role", error ? "alert" : "status");
+    text.textContent = error || cfg.imageLabel;
+    attachBar.appendChild(text);
+    attachBar.appendChild(actionButton("bi-x-lg", file ? cfg.removeImageLabel : cfg.closeLabel, function () {
+      renderAttach(null);
+      input.focus();
+    }));
+  }
+  function attachImage(file) {
+    if (compose && compose.mode === "edit") { renderAttach(pendingImage, cfg.imageEditLabel); return; }
+    renderAttach(file);
+  }
+
   form.addEventListener("submit", function (e) {
     e.preventDefault();
-    var body = editorMarkup();
-    if (!body) return;
+    var body = editorMarkup(), image = pendingImage;
+    if (compose && compose.mode === "edit") {
+      image = null;
+      if (!body && !compose.msg.image_url) return;
+    } else if (!body && !image) return;
+    var draft = { html: input.innerHTML, image: image, compose: compose };
     var formData = new FormData();
     formData.append("body", body);
+    if (image) formData.append("image", image, image.name);
     var url = cfg.sendUrl, editing = compose && compose.mode === "edit";
     if (editing) url = messageUrl(compose.msg.id, "edit");
     else if (compose) {
@@ -1305,20 +1364,32 @@ function initChatWidget(cfg) {
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (!data.message) return;
+        if (!data.message) { restoreDraft(draft, data.error); return; }
         if (editing) {
           replaceMessage(data.message);
         } else {
           renderMessage(data.message);
           scrollToBottom();
         }
-      });
+      })
+      .catch(function () { restoreDraft(draft); });
+    renderAttach(editing ? pendingImage : null);
     if (compose) { compose = null; composeBar.classList.add("d-none"); composeBar.innerHTML = ""; }
     setEditorHtml("");
     setExpanded(false);
     autoGrow();
     toggleEmoji(false);
   });
+
+  // Не отправилось — вернуть написанное, если человек ещё не начал новое.
+  function restoreDraft(draft, error) {
+    error = error || cfg.sendErrorLabel;
+    if (!editorEmpty() || compose || pendingImage) { renderAttach(pendingImage, error); return; }
+    if (draft.compose) startCompose(draft.compose.mode, draft.compose.msg, draft.compose.quote);
+    input.innerHTML = draft.html;
+    autoGrow();
+    renderAttach(draft.image, error);
+  }
 
   // Поле ввода — как в Telegram: растёт по тексту до AUTO_LINES строк (или
   // до высоты, заданной разделителем, если она больше), дальше —
@@ -1659,6 +1730,8 @@ function initChatWidget(cfg) {
   // вставил бы в поле всё оформление страницы-источника.
   function insertTransfer(dt, e) {
     if (!dt) return;
+    var image = e.type === "paste" && window.clipboardImage && window.clipboardImage(dt);
+    if (image) { e.preventDefault(); attachImage(image); return; }
     var text = dt.getData("text/plain") || "", html = dt.getData("text/html") || "";
     if (!text && !html) return;  // файлы и т. п. — не принимаем
     e.preventDefault();
@@ -1733,7 +1806,7 @@ function initChatWidget(cfg) {
     <div id="boardChatParticipants" class="chat-widget-participants"></div>
     <div id="boardChatMessages" class="chat-widget-messages"></div>
     <form id="boardChatForm" class="chat-widget-form">
-      <div id="boardChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка; ↑ — изменить последнее сообщение') }}"></div>
+      <div id="boardChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка, Ctrl+V — вставить скриншот; ↑ — изменить последнее сообщение') }}"></div>
       <button type="submit" class="btn btn-sm btn-primary chat-widget-send" title="{{ _('Отправить') }}" aria-label="{{ _('Отправить') }}"><i class="bi bi-send-fill" aria-hidden="true"></i></button>
     </form>
   </div>
@@ -1741,6 +1814,11 @@ function initChatWidget(cfg) {
 <script>
   initChatWidget({
     prefix: "board",
+    imageLabel: "{{ _('Фото') }}",
+    removeImageLabel: "{{ _('Убрать фото') }}",
+    imageEditLabel: "{{ _('При правке сообщения фото не добавить — отправьте его новым сообщением.') }}",
+    closeLabel: "{{ _('Закрыть') }}",
+    sendErrorLabel: "{{ _('Не удалось отправить сообщение.') }}",
     linkPromptLabel: "{{ _('Адрес ссылки') }}",
     emojiLabel: "{{ _('Смайлики') }}",
     emojiStyleLabel: "{{ _('Вид смайликов') }}",
@@ -1796,7 +1874,7 @@ function initChatWidget(cfg) {
     </div>
     <div id="revisionChatMessages" class="chat-widget-messages"></div>
     <form id="revisionChatForm" class="chat-widget-form">
-      <div id="revisionChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка; ↑ — изменить последнее сообщение') }}"></div>
+      <div id="revisionChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка, Ctrl+V — вставить скриншот; ↑ — изменить последнее сообщение') }}"></div>
       <button type="submit" class="btn btn-sm btn-primary chat-widget-send" title="{{ _('Отправить') }}" aria-label="{{ _('Отправить') }}"><i class="bi bi-send-fill" aria-hidden="true"></i></button>
     </form>
   </div>
@@ -1804,6 +1882,11 @@ function initChatWidget(cfg) {
 <script>
   initChatWidget({
     prefix: "revision",
+    imageLabel: "{{ _('Фото') }}",
+    removeImageLabel: "{{ _('Убрать фото') }}",
+    imageEditLabel: "{{ _('При правке сообщения фото не добавить — отправьте его новым сообщением.') }}",
+    closeLabel: "{{ _('Закрыть') }}",
+    sendErrorLabel: "{{ _('Не удалось отправить сообщение.') }}",
     linkPromptLabel: "{{ _('Адрес ссылки') }}",
     emojiLabel: "{{ _('Смайлики') }}",
     emojiStyleLabel: "{{ _('Вид смайликов') }}",
@@ -2210,6 +2293,9 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
 .chat-widget-message { max-width: 85%; padding: .35rem .6rem; border-radius: 0; background: var(--bs-tertiary-bg); white-space: pre-wrap; word-break: break-word; font-size: .875rem; }
 .chat-widget-message.is-mine { align-self: flex-end; background: var(--bs-primary-bg-subtle); }
 /* Разметка сообщений (app/chat_markup.py) */
+.chat-widget-image { display: block; margin: .15rem 0 .25rem; }
+.chat-widget-image img { display: block; max-width: 100%; max-height: 16rem; }
+.chat-widget-attach-thumb { height: 3rem; max-width: 6rem; object-fit: cover; }
 .chat-widget-body a { word-break: break-all; }
 .chat-widget-body code, .chat-widget-editor code { font-size: .85em; padding: 0 .2em; border-radius: .2rem; background: rgba(var(--bs-emphasis-color-rgb), .08); color: inherit; }
 .chat-widget-body pre, .chat-widget-editor pre { margin: .2rem 0; padding: .35rem .5rem; border-radius: .35rem; background: rgba(var(--bs-emphasis-color-rgb), .08); font-size: .8rem; white-space: pre-wrap; }
@@ -4427,6 +4513,9 @@ document.addEventListener("click", function (e) {
    слепок и картинки с телефона стереть (неотправленные записи остаются). #}
 <script src="{{ url_for('static', filename='offline/store.js') }}"></script>
 <script>if (window.coopOffline) window.coopOffline.wipe();</script>
+{% endif %}
+{% if current_user %}
+<script src="{{ url_for('static', filename='paste_image.js') }}"></script>
 {% endif %}
 {% if current_user and feature_on("meter_photos") %}
 {# Раньше скрипта установленного приложения: он уводит по ссылкам меню. #}

@@ -28,8 +28,8 @@
     <button type="button" class="btn btn-outline-secondary" id="forum-preview-btn" title="{{ _('Предпросмотр') }}"><i class="bi bi-eye" aria-hidden="true"></i> {{ _("Предпросмотр") }}</button>
   </div>
 </div>
-<textarea id="forum-body" class="form-control" name="body" rows="8" required>{{ textarea_value or '' }}</textarea>
-<div class="form-text">{{ _("Поддерживается упрощённая разметка: **жирный**, *курсив*, <u>подчёркнутый</u>, `код`, [текст](ссылка), списки («- » или «1. »), заголовок (### ). Между абзацами оставляйте пустую строку.") }} {{ _("Кнопка с камерой загружает картинку и сразу вставляет её в текст в месте курсора.") }}</div>
+<textarea id="forum-body" class="form-control" data-paste-image="#forum-image-input" name="body" rows="8" required>{{ textarea_value or '' }}</textarea>
+<div class="form-text">{{ _("Поддерживается упрощённая разметка: **жирный**, *курсив*, <u>подчёркнутый</u>, `код`, [текст](ссылка), списки («- » или «1. »), заголовок (### ). Между абзацами оставляйте пустую строку.") }} {{ _("Кнопка с камерой загружает картинку и сразу вставляет её в текст в месте курсора.") }} {{ _("Скриншот или скопированную картинку можно вставить прямо в текст: Ctrl+V.") }}</div>
 <div id="forum-image-status" class="form-text text-danger"></div>
 
 <div class="modal fade" id="forumPreviewModal" tabindex="-1" aria-hidden="true">

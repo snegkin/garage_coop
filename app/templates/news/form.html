@@ -23,8 +23,8 @@
         <button type="button" class="btn btn-outline-secondary" id="news-preview-btn" title="{{ _('Предпросмотр') }}"><i class="bi bi-eye" aria-hidden="true"></i> {{ _("Предпросмотр") }}</button>
       </div>
     </div>
-    <textarea id="news-body" class="form-control" name="body" rows="10" required>{{ item.body if item else '' }}</textarea>
-    <div class="form-text">{{ _("Поддерживается упрощённая разметка: **жирный**, *курсив*, [текст](ссылка), списки (пустая строка, затем строки с «- »), заголовок (### ). Между абзацами оставляйте пустую строку.") }} {{ _("Кнопка с камерой загружает картинку и сразу вставляет её в текст в месте курсора.") }} {{ _("«Из галереи» — часто используемые картинки (субботник, собрание…).") }}</div>
+    <textarea id="news-body" class="form-control" data-paste-image="#news-image-input" name="body" rows="10" required>{{ item.body if item else '' }}</textarea>
+    <div class="form-text">{{ _("Поддерживается упрощённая разметка: **жирный**, *курсив*, [текст](ссылка), списки (пустая строка, затем строки с «- »), заголовок (### ). Между абзацами оставляйте пустую строку.") }} {{ _("Кнопка с камерой загружает картинку и сразу вставляет её в текст в месте курсора.") }} {{ _("«Из галереи» — часто используемые картинки (субботник, собрание…).") }} {{ _("Скриншот или скопированную картинку можно вставить прямо в текст: Ctrl+V.") }}</div>
     <div id="news-image-status" class="form-text text-danger"></div>
   </div>
 

@@ -280,18 +280,24 @@ def send_notification(settings: MaxSettings, user_id: int | str, text: str) -> N
 
 
 def send_group_message(settings: MaxSettings, chat_id: int | str, text: str,
-                       reply_to: str | None = None, quote: str | None = None) -> str | None:
+                       reply_to: str | None = None, quote: str | None = None,
+                       photo: str | None = None) -> str | None:
     """Сообщение в группу (мост чата правления, очередь kind="group");
-    reply_to — mid сообщения, на которое это ответ.
+    reply_to — mid сообщения, на которое это ответ; photo — путь к картинке.
     -> mid отправленного сообщения (для удаления/закрепа/правки потом)."""
     if quote:  # нативной частичной цитаты в Bot API MAX нет — блоком в тексте
         text = f"<blockquote>{escape(quote)}</blockquote>{text}"
-    result = send_message(settings, chat_id, text, html=True, reply_to=reply_to) or {}
+    attachments = None
+    if photo is not None:
+        attachments = [{"type": "image",
+                        "payload": {"token": upload(settings, "image", os.path.basename(photo), photo)}}]
+    result = send_message(settings, chat_id, text, attachments=attachments, html=True, reply_to=reply_to) or {}
     return ((result.get("message") or {}).get("body") or {}).get("mid")
 
 
-def edit_group_message(settings: MaxSettings, chat_id, external_id: str, text: str) -> None:
-    """Правка копии (очередь kind="group_edit"): PUT /messages."""
+def edit_group_message(settings: MaxSettings, chat_id, external_id: str, text: str, caption: bool = False) -> None:
+    """Правка копии (очередь kind="group_edit"): PUT /messages. caption (текст
+    у фото) для MAX не важен: без attachments картинка остаётся как была."""
     _request(settings, "PUT", "/messages", idempotent=True, params={"message_id": external_id},
              payload={"text": text, "format": "html"})
 

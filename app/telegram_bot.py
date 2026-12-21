@@ -169,34 +169,52 @@ def send_notification(settings: TelegramSettings, chat_id: int | str, text: str)
 
 
 def send_group_message(settings: TelegramSettings, chat_id: int | str, text: str,
-                       reply_to: str | None = None, quote: str | None = None) -> str | None:
+                       reply_to: str | None = None, quote: str | None = None,
+                       photo: str | None = None) -> str | None:
     """Сообщение в группу (мост чата правления, очередь kind="group");
     reply_to — id сообщения в группе, на которое это ответ.
     text — HTML (board_chat.copy_text). quote — цитата из сообщения reply_to
     (нативная цитата ответа); Telegram её не принял (не нашёл такого
     куска в сообщении) — та же цитата блоком <blockquote> в тексте.
+    photo — путь к картинке: уходит sendPhoto, text — подписью к ней.
     -> id отправленного сообщения (для удаления/закрепа/правки потом)."""
     from markupsafe import escape
     target = _message_id(reply_to) if reply_to is not None else None
+
+    def send(text, quote=None):
+        if photo is None:
+            return send_message(settings, chat_id, text, parse_mode="HTML", reply_to=target, quote=quote)
+        data = {"chat_id": chat_id, "caption": text, "parse_mode": "HTML"}
+        if target is not None:
+            reply = {"message_id": target, "allow_sending_without_reply": True}
+            if quote:
+                reply["quote"] = quote
+            data["reply_parameters"] = json.dumps(reply)
+        return _first_message_id(_upload(settings, "sendPhoto", data, {"photo": (os.path.basename(photo), photo)}))
+
     if quote and target is not None:
         try:
-            message_id = send_message(settings, chat_id, text, parse_mode="HTML", reply_to=target, quote=quote)
+            message_id = send(text, quote)
             return str(message_id) if message_id is not None else None
         except TelegramError as exc:
             if exc.status_code != 400 or "quote" not in str(exc).lower():
                 raise
     if quote:
+        if photo is not None and len(quote) > 100:  # подпись к фото ограничена 1024 знаками
+            quote = quote[:100] + "…"
         text = f"<blockquote>{escape(quote)}</blockquote>{text}"
-    message_id = send_message(settings, chat_id, text, parse_mode="HTML", reply_to=target)
+    message_id = send(text)
     return str(message_id) if message_id is not None else None
 
 
-def edit_group_message(settings: TelegramSettings, chat_id, external_id: str, text: str) -> None:
-    """Правка копии (очередь kind="group_edit"). Текст тот же — Telegram
+def edit_group_message(settings: TelegramSettings, chat_id, external_id: str, text: str,
+                       caption: bool = False) -> None:
+    """Правка копии (очередь kind="group_edit"); caption — это подпись к фото. Текст тот же — Telegram
     отвечает 400 «message is not modified», это не ошибка."""
     try:
-        _call(settings, "editMessageText", {"chat_id": chat_id, "message_id": _message_id(external_id), "text": text,
-                                            "parse_mode": "HTML"})
+        _call(settings, "editMessageCaption" if caption else "editMessageText",
+              {"chat_id": chat_id, "message_id": _message_id(external_id),
+               "caption" if caption else "text": text, "parse_mode": "HTML"})
     except TelegramError as exc:
         if "not modified" not in str(exc):
             raise
@@ -289,7 +307,7 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     sender = message.get("from") or {}
     if sender.get("is_bot") or text.startswith("/"):
         return True
-    # Вложения на сайт не переносим (в чате правления их нет) — только
+    # Вложения из группы на сайт не переносим — только
     # подпись и пометка, чтобы на сайте было видно, что что-то прислали.
     attachment = any(message.get(k) for k in _ATTACHMENT_KEYS)
     # Форматирование (жирный, ссылки текстом и т. п.) — в разметку чата

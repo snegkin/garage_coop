@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import os
 
 from . import database
 from . import max_bot
@@ -109,7 +110,7 @@ def enqueue_group_action(kind: str, chat_id: int | str, board_message, channel: 
     один из GROUP_ACTIONS). text — только для списка «Очередь отправки»."""
     labels = {KIND_GROUP_DELETE: "Удалить", KIND_GROUP_PIN: "Закрепить", KIND_GROUP_UNPIN: "Открепить"}
     item = MessengerOutbox(kind=kind, channel=channel, chat_id=str(chat_id), board_message=board_message,
-                           text=f"{labels[kind]}: {board_message.body[:60]}")
+                           text=f"{labels[kind]}: {(board_message.body or '[фото]')[:60]}")
     database.db_session.add(item)
     return item
 
@@ -157,9 +158,8 @@ def _quote(message, fragment: str | None = None) -> str:
     """Цитата вместо ответа, когда сообщения, на которое отвечают, в группе
     нет (написано до моста, не дошло)."""
     from markupsafe import escape
-    from .board_chat import author_name
-    from .chat_markup import to_plain
-    plain = fragment or to_plain(message.body)
+    from .board_chat import author_name, plain_text
+    plain = fragment or plain_text(message)
     body = plain if len(plain) <= 60 else plain[:60] + "…"
     return f"↩ {escape(author_name(message))}: «{escape(body)}»\n"  # копия — HTML, см. board_chat.copy_text
 
@@ -269,12 +269,16 @@ def _send(bot, settings, item: MessengerOutbox, upload_folder: str) -> None:
                 text = _quote(replied, item.board_message.reply_quote) + text
             else:
                 quote = item.board_message.reply_quote
-        item.external_id = bot.send_group_message(settings, item.chat_id, text, reply_to=reply_to, quote=quote)
+        extra = {}
+        if item.board_message is not None and item.board_message.image_filename:
+            extra["photo"] = os.path.join(upload_folder, item.board_message.image_filename)
+        item.external_id = bot.send_group_message(settings, item.chat_id, text, reply_to=reply_to, quote=quote, **extra)
         return
     if item.kind == KIND_GROUP_EDIT:
         target = _board_target(item)
         if target is not None:
-            bot.edit_group_message(settings, item.chat_id, target, item.text)
+            extra = {"caption": True} if item.board_message.image_filename else {}
+            bot.edit_group_message(settings, item.chat_id, target, item.text, **extra)
         return
     if item.kind in GROUP_ACTIONS:
         target = _board_target(item)

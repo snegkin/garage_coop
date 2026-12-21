@@ -1,0 +1,58 @@
+# WireGuard внутри HTTPS: роутер → https://домен кооператива/<секретный путь>
+# (WebSocket) → nginx → xray на 127.0.0.1 → WireGuard. Для LTE с белыми списками,
+# где UDP до сервера не проходит. location — nginx-site.conf.j2, роутер —
+# scripts/lan_vpn/openwrt_https.sh. Пускает только в WireGuard: дальше решают
+# ключи WireGuard, чужому этот вход ничего не даёт.
+
+- name: xray — unzip
+  ansible.builtin.apt:
+    name: unzip
+    install_recommends: false
+
+- name: xray — каталоги
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "/opt/xray-{{ xray_version }}", mode: "0755"}
+    - {path: /etc/coop-xray, mode: "0700"}
+
+- name: xray — архив выпуска
+  ansible.builtin.get_url:
+    url: "https://github.com/XTLS/Xray-core/releases/download/v{{ xray_version }}/Xray-linux-64.zip"
+    dest: "/opt/xray-{{ xray_version }}/xray.zip"
+    checksum: "sha256:{{ xray_sha256 }}"
+    mode: "0644"
+
+- name: xray — программа
+  ansible.builtin.unarchive:
+    src: "/opt/xray-{{ xray_version }}/xray.zip"
+    dest: "/opt/xray-{{ xray_version }}"
+    remote_src: true
+    include: [xray]
+    creates: "/opt/xray-{{ xray_version }}/xray"
+  ignore_errors: "{{ ansible_check_mode }}"  # --check: архива ещё нет
+
+- name: xray — настройки
+  ansible.builtin.template:
+    src: coop-xray.json.j2
+    dest: /etc/coop-xray/config.json
+    mode: "0600"
+  diff: false
+  register: coop_xray_conf
+
+- name: xray — служба
+  ansible.builtin.template:
+    src: coop-xray.service.j2
+    dest: /etc/systemd/system/coop-xray.service
+    mode: "0644"
+  register: coop_xray_unit
+
+- name: xray запущен
+  ansible.builtin.systemd_service:
+    name: coop-xray
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if coop_xray_conf is changed or coop_xray_unit is changed else 'started' }}"
+  ignore_errors: "{{ ansible_check_mode }}"  # --check: службы ещё нет

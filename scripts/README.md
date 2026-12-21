@@ -50,6 +50,7 @@
 
 | Скрипт | Где запускать | Что делает |
 |---|---|---|
+| `lan_vpn/openwrt_https.sh` | на роутере OpenWrt, от root, после `openwrt.sh` | WireGuard внутри HTTPS к сайту кооператива — для LTE с белыми списками; `off` — вернуть напрямую ([`docs/deployment.md`](../docs/deployment.md), «Роутер на LTE с белыми списками») |
 | `lan_vpn/openwrt.sh` | на роутере OpenWrt, от root | Подключает роутер к серверу по WireGuard: интерфейс `wgcoop`, зона файрвола `coop_site`, подмена адреса `CoopSite-to-LAN`; журнал роутера — на сервер, журналы остальных устройств — пересылка по туннелю (`Coop-Log-Relay-*`) |
 | `lan_vpn/openwrt_log.sh` | на точке доступа, мосте, репитере OpenWrt, от root | `sh openwrt_log.sh <адрес роутера>` — журнал устройства на сервер через роутер с VPN |
 | `lan_vpn/openwrt_eth_watchdog.sh` | на роутере с VPN (Link1), от root | `sh openwrt_eth_watchdog.sh [eth0] [5]` — самолечение порта: больше 5 падений линка за 10 мин или нет линка 5 мин → переподнять порт, не помогло → перезагрузка (не раньше 30 мин работы); действия в журнале с тегом coop-eth-watchdog |

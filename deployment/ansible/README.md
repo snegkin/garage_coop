@@ -361,6 +361,12 @@ IP у кооператива не нужен.
    через роутер ([`docs/deployment.md`](../../docs/deployment.md),
    «Журналы устройств»).
 
+Роутер на LTE с белыми списками (UDP до сервера не проходит): задайте
+`lan_vpn_https_path` и `https_id` этому роутеру, прогоните
+`--tags vpn,instances`, затем на роутере `scripts/lan_vpn/openwrt_https.sh`
+([`docs/deployment.md`](../../docs/deployment.md), «Роутер на LTE с белыми
+списками»).
+
 Журналы роутеров rsyslog пишет в `/var/log/coop-routers/<пользователь
 сайта>/` — по папке на кооператив, кооператив определяется по адресу
 роутера в `lan_vpn_peers`. Сайт кооператива читает свою папку через ACL

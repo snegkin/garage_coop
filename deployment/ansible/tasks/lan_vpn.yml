@@ -150,3 +150,7 @@
     name: rsyslog
     state: restarted
   when: lan_vpn_rsyslog is changed
+
+- name: WireGuard внутри HTTPS (роутеры на LTE с белыми списками)
+  ansible.builtin.include_tasks: lan_vpn_https.yml
+  when: lan_vpn | selectattr('https_id') | list | length > 0

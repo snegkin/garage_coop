@@ -124,5 +124,8 @@ cron_enable: [dvr_snapshot, poll_messengers, poll_ewelink]
 #     address: 10.77.0.3                  # свой у каждого роутера
 #     subnets: [192.168.10.0/24]          # не должна совпадать с другими
 #     coop: coop2
+#     https_id: "<uuidgen>"               # LTE с белыми списками: WireGuard внутри
+#                                         # HTTPS к сайту кооператива
+# lan_vpn_https_path: "/<openssl rand -hex 16>"  # нужен, если есть https_id
 # Какой у роутера выход в интернет (LTE, Wi-Fi, кабель), здесь не указывается:
 # scripts/lan_vpn/openwrt.sh определяет это сам.

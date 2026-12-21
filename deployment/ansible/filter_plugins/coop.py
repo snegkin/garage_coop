@@ -210,14 +210,15 @@ def landing_links(domains, landing_domain):
     return sorted(links, key=lambda link: _natural_key(link["label"]))
 
 
-LAN_VPN_FIELDS = {"name", "public_key", "address", "subnets", "coop"}
+LAN_VPN_FIELDS = {"name", "public_key", "address", "subnets", "coop", "https_id"}
 
 
-def coop_lan_vpn(peers, server_address, coops):
+def coop_lan_vpn(peers, server_address, coops, https_path=""):
     """peers — lan_vpn_peers [{name, public_key, address, subnets, coop?}];
     server_address — адрес сервера в туннеле (10.77.0.1/24); coops — имена
-    дополнительных кооперативов ("" в coop — основной). Возвращает пиры с
-    allowed_ips для конфига сервера."""
+    дополнительных кооперативов ("" в coop — основной); https_path —
+    lan_vpn_https_path, обязателен, если у роутера есть https_id. Возвращает
+    пиры с allowed_ips для конфига сервера."""
     if not peers:
         return []
     if not isinstance(peers, list):
@@ -227,7 +228,7 @@ def coop_lan_vpn(peers, server_address, coops):
     except ValueError:
         raise AnsibleFilterError(f"lan_vpn_address: {server_address} — адрес с маской, например 10.77.0.1/24") from None
     coops = {str(c) for c in coops or []}
-    result, keys, addresses, nets = [], set(), {server.ip}, []
+    result, keys, addresses, nets, https_ids = [], set(), {server.ip}, [], set()
     for index, raw in enumerate(peers, start=1):
         if not isinstance(raw, dict):
             raise AnsibleFilterError(f"lan_vpn_peers[{index}]: нужен словарь с name, public_key, address, subnets")
@@ -284,8 +285,19 @@ def coop_lan_vpn(peers, server_address, coops):
         coop = str(raw.get("coop") or "")
         if coop and coop not in coops:
             raise AnsibleFilterError(f"{label}: coop {coop} — нет такого в coop_extra_instances (пусто — основной)")
+
+        https_id = str(raw.get("https_id") or "").strip().lower()
+        if https_id:
+            if not re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", https_id):
+                raise AnsibleFilterError(f"{label}: https_id — UUID (команда uuidgen)")
+            if https_id in https_ids:
+                raise AnsibleFilterError(f"{label}: этот https_id уже у другого роутера")
+            if not re.fullmatch(r"/[A-Za-z0-9_-]{16,}", str(https_path or "")):
+                raise AnsibleFilterError(f"{label}: для https_id нужен lan_vpn_https_path — "
+                                         "/ и не меньше 16 латинских букв и цифр (openssl rand -hex 16)")
+            https_ids.add(https_id)
         result.append({"name": str(raw["name"]), "public_key": key, "address": str(address),
-                       "subnets": parsed, "coop": coop,
+                       "subnets": parsed, "coop": coop, "https_id": https_id,
                        "allowed_ips": ", ".join([f"{address}/{address.max_prefixlen}"] + parsed)})
     return result
 

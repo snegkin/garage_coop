@@ -75,6 +75,25 @@
         proxy_read_timeout 120s;
     }
 
+{% if lan_vpn | default([]) | selectattr('coop', 'equalto', lan_vpn_coop | default('')) | selectattr('https_id') | list %}
+    # WireGuard роутера внутри HTTPS (tasks/lan_vpn_https.yml): соединение живёт
+    # сутками, данные от сервера могут не идти минутами — таймаут большой.
+    location = {{ lan_vpn_https_path }} {
+        if ($http_upgrade != "websocket") {
+            return 404;
+        }
+        access_log off;
+        proxy_pass http://127.0.0.1:{{ lan_vpn_https_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
+    }
+
+{% endif %}
 {% if go2rtc_enabled | default(false) | bool %}
     # Живое видео с камер (app/dvr_live.py): сайт решает, можно ли смотреть, и
     # называет поток — браузер выбрать поток go2rtc сам не может.

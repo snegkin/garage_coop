@@ -100,6 +100,7 @@ coop_cron_lock: /var/lib/coop-cron/cron.lock
 #       address: 10.77.0.2                  # адрес роутера в туннеле, свой у каждого
 #       subnets: [192.168.2.0/24]           # локальная сеть за роутером
 #       coop: ""                            # чей роутер: "" — основной, иначе name из coop_extra_instances
+#       https_id: "<uuidgen>"               # необязательно: WireGuard внутри HTTPS (ниже)
 #
 # Подсети роутеров не должны пересекаться: у второго кооператива с той же
 # 192.168.2.0/24 смените сеть на его роутере. GARAGE_MAP_LAN_SUBNETS в .env
@@ -108,6 +109,16 @@ lan_vpn_peers: []
 lan_vpn_enabled: "{{ lan_vpn_peers | length > 0 }}"  # true — поднять сервер без роутеров, чтобы узнать ключ
 lan_vpn_address: 10.77.0.1/24       # адрес сервера и сеть туннеля
 lan_vpn_port: 51820
+# WireGuard внутри HTTPS — для роутеров на LTE с белыми списками: UDP до сервера
+# оператор не пропускает, а сайт кооператива по 443 открывается. Роутер с https_id
+# (scripts/lan_vpn/openwrt_https.sh) подключается по WebSocket к домену своего
+# кооператива, nginx отдаёт секретный путь в xray (служба coop-xray, только
+# 127.0.0.1), а тот — в WireGuard и больше никуда. После правки — --tags vpn,instances
+# (роутер основного кооператива — vpn,nginx).
+lan_vpn_https_path: ""              # секретный путь: /<openssl rand -hex 16>
+lan_vpn_https_port: 10086           # xray на 127.0.0.1
+xray_version: "26.11.9"
+xray_sha256: b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82   # Xray-linux-64.zip со страницы выпуска
 lan_vpn_coop: ""                    # служебная: чей .env рендерится ("" — основной)
 
 # Публичные ключи, с которыми можно войти под app_user (для deploy.sh).

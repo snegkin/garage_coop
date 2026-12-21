@@ -99,7 +99,7 @@
 
     - name: Роутеры кооперативов в VPN
       ansible.builtin.set_fact:
-        lan_vpn: "{{ lan_vpn_peers | coop_lan_vpn(lan_vpn_address, extra_instances | map(attribute='name') | list) }}"
+        lan_vpn: "{{ lan_vpn_peers | coop_lan_vpn(lan_vpn_address, extra_instances | map(attribute='name') | list, lan_vpn_https_path) }}"
       tags: always
 
     - name: Лендинги

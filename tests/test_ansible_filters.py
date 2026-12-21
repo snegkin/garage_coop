@@ -155,6 +155,23 @@ def test_lan_vpn_peers_normalized():
     assert b["subnets"] == ["10.20.0.0/24", "10.21.0.0/24"] and b["coop"] == "coop2"
 
 
+HTTPS_ID = "0B3F6a52-1c1e-4b7e-9d3a-5f0f3f1f9a11"
+
+
+def test_lan_vpn_https_id():
+    path = "/0123456789abcdef"
+    [a] = coop.coop_lan_vpn([_peer(https_id=HTTPS_ID)], "10.77.0.1/24", [], path)
+    assert a["https_id"] == HTTPS_ID.lower()
+    assert coop.coop_lan_vpn([_peer()], "10.77.0.1/24", [])[0]["https_id"] == ""
+    r2 = _peer(name="r2", public_key=KEY2, address="10.77.0.3", subnets=["10.20.0.0/24"], https_id=HTTPS_ID)
+    for peers, bad_path, error in [([_peer(https_id="abc")], path, "UUID"),
+                                   ([_peer(https_id=HTTPS_ID)], "", "lan_vpn_https_path"),
+                                   ([_peer(https_id=HTTPS_ID)], "/a b; }0123456789abcdef", "lan_vpn_https_path"),
+                                   ([_peer(https_id=HTTPS_ID), r2], path, "уже у другого")]:
+        with pytest.raises(coop.AnsibleFilterError, match=error):
+            coop.coop_lan_vpn(peers, "10.77.0.1/24", [], bad_path)
+
+
 @pytest.mark.parametrize("peers, error", [
     ([_peer(public_key="xxx")], "public_key"),
     ([_peer(), _peer(name="r2", address="10.77.0.3")], "уже у другого"),

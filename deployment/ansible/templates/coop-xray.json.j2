@@ -1,0 +1,28 @@
+{
+  "log": {"loglevel": "warning", "access": "none"},
+  "inbounds": [{
+    "tag": "routers",
+    "listen": "127.0.0.1",
+    "port": {{ lan_vpn_https_port }},
+    "protocol": "vless",
+    "settings": {
+      "clients": [
+{% for peer in lan_vpn | selectattr('https_id') %}
+        {"id": "{{ peer.https_id }}", "email": "{{ peer.name }}"}{{ "," if not loop.last }}
+{% endfor %}
+      ],
+      "decryption": "none"
+    },
+    "streamSettings": {"network": "ws", "wsSettings": {"path": "{{ lan_vpn_https_path }}"}}
+  }],
+  "outbounds": [
+    {"tag": "block", "protocol": "blackhole"},
+    {"tag": "wireguard", "protocol": "freedom", "settings": {
+      "redirect": "127.0.0.1:{{ lan_vpn_port }}",
+      "finalRules": [{"action": "allow", "network": "udp", "ip": ["127.0.0.1"], "port": "{{ lan_vpn_port }}"}]
+    }}
+  ],
+  "routing": {"rules": [
+    {"type": "field", "inboundTag": ["routers"], "network": "udp", "ip": ["127.0.0.1"], "port": "{{ lan_vpn_port }}", "outboundTag": "wireguard"}
+  ]}
+}

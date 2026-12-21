@@ -1,0 +1,23 @@
+# {{ ansible_managed }} — deployment/ansible/templates/coop-xray.service.j2
+[Unit]
+Description=xray: WireGuard of coop routers inside HTTPS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+LoadCredential=config.json:/etc/coop-xray/config.json
+ExecStart=/opt/xray-{{ xray_version }}/xray run -c %d/config.json
+Restart=always
+RestartSec=5
+DynamicUser=yes
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateDevices=yes
+# Наружу службе ходить незачем: только nginx и WireGuard на этой же машине
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

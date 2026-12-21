@@ -314,7 +314,10 @@ def combined_history(recorder_id):
     recorder = database.db_session.get(DvrRecorder, recorder_id)
     if recorder is None:
         abort(404)
+    # На диске кадры лежат чуть дольше суток — для ночной сборки роликов.
+    # Сутки — от последнего кадра: если съёмка встала, галерея не пустеет.
     frames = _list_history_frames(combined_history_dir(recorder_id))
+    frames = [f for f in frames if f[1] >= frames[0][1] - dt.timedelta(hours=24)]
     return render_template("surveillance/combined_history.html", recorder=recorder, frames=frames)
 
 

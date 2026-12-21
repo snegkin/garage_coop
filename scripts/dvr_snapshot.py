@@ -64,7 +64,7 @@ from itertools import groupby
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import create_app, database, dvr_timelapse, notifications
+from app import create_app, database, notifications
 from app.models import DvrCamera
 from app.surveillance import (
     rtsp_url, snapshot_dir, snapshot_path, history_dir,
@@ -73,6 +73,10 @@ from app.surveillance import (
 
 FFMPEG_TIMEOUT_SECONDS = 20
 HISTORY_RETENTION_HOURS = 24  # глубина хранения истории кадров (и по камере, и общей на регистратор)
+# Общие кадры — с запасом: ночная сборка ролика за вчера (scripts/dvr_timelapse.py)
+# идёт после полуночи, и начало дня к ней не должно быть удалено. В галерее —
+# по-прежнему сутки (app/surveillance.py: combined_history).
+COMBINED_RETENTION_HOURS = 27
 # Кадр уменьшается до 75% по каждой стороне (2304×1296 → 1728×972): мелкие
 # детали полного разрешения — шум матрицы/сжатия камеры, а файл (и история
 # за сутки, и общий кадр, собранный из этих же файлов) становится ~в 1,5 раза меньше.
@@ -83,12 +87,12 @@ def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.UTC).replace(tzinfo=None)
 
 
-def _prune_history(dir_path: str, now: dt.datetime) -> None:
-    """Удаляет файлы истории старше HISTORY_RETENTION_HOURS. Имя файла —
+def _prune_history(dir_path: str, now: dt.datetime, hours: int = HISTORY_RETENTION_HOURS) -> None:
+    """Удаляет файлы истории старше hours. Имя файла —
     сама метка времени (см. _update_combined_snapshot) — не нужно ни
     трогать mtime, ни хранить это отдельно в БД: не смог распарсить имя
     (посторонний файл) — пропускаем, не трогаем."""
-    cutoff = now - dt.timedelta(hours=HISTORY_RETENTION_HOURS)
+    cutoff = now - dt.timedelta(hours=hours)
     for name in os.listdir(dir_path):
         try:
             ts = dt.datetime.strptime(name, "%Y%m%d_%H%M%S.jpg")
@@ -234,8 +238,7 @@ def _update_combined_snapshot(recorder_id: int, cameras: list[DvrCamera]) -> Non
         hist_dir = combined_history_dir(recorder_id)
         os.makedirs(hist_dir, exist_ok=True)
         shutil.copyfile(combined_target, os.path.join(hist_dir, now.strftime("%Y%m%d_%H%M%S") + ".jpg"))
-        _prune_history(hist_dir, now)
-        dvr_timelapse.archive_hourly(recorder_id)  # кадры для роликов за неделю и месяц
+        _prune_history(hist_dir, now, COMBINED_RETENTION_HOURS)
     except OSError:
         pass
 

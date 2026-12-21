@@ -1,5 +1,5 @@
-"""Ролики из общих снимков регистратора (app/dvr_timelapse.py): часовой
-архив, отбор кадров по периодам, сборка, подчистка, доступ."""
+"""Ролики из общих снимков регистратора (app/dvr_timelapse.py): отбор
+кадров, сборка, склейка недели и месяца, подчистка, доступ."""
 import datetime as dt
 import os
 import shutil
@@ -54,6 +54,7 @@ def built(monkeypatch):
         calls[os.path.basename(out_path)] = paths
 
     monkeypatch.setattr(tl, "build", fake)
+    monkeypatch.setattr(tl, "join", fake)
     return calls
 
 
@@ -67,41 +68,42 @@ def test_day_takes_only_yesterday_local(ctx, built):
     assert tl.update(1, TODAY) == ([], [])  # повторный запуск ничего не пересобирает
 
 
-def test_week_and_month_from_hourly(ctx, built):
-    for n in range(0, 33):
-        for hour in range(24):
-            put(tl.hourly_dir(1), at(days_ago(n), hour))
+def put_days(*numbers):
+    os.makedirs(tl.video_dir(1), exist_ok=True)
+    for n in numbers:
+        open(os.path.join(tl.video_dir(1), f"day_{days_ago(n):%Y%m%d}_{days_ago(n):%Y%m%d}.mp4"), "wb").close()
+
+
+def test_week_and_month_join_all_days(ctx, built):
+    put_days(*range(1, 33))
     tl.update(1, TODAY)
-    assert len(built["week_20261214_20261220.mp4"]) == 7 * 24
-    assert len(built["month_20261121_20261220.mp4"]) == 30 * len(tl.DAYLIGHT_HOURS)
+    week = built["week_20261214_20261220.mp4"]
+    assert [os.path.basename(p)[4:12] for p in week] == [f"{days_ago(n):%Y%m%d}" for n in range(7, 0, -1)]
+    assert len(built["month_20261121_20261220.mp4"]) == 30
 
 
 def test_short_archive_does_not_repeat_shorter_video(ctx, built):
-    for hour in range(24):
-        put(tl.hourly_dir(1), at(days_ago(1), hour))
+    put_days(1)
     assert tl.update(1, TODAY) == ([], [])
-    for hour in range(24):
-        put(tl.hourly_dir(1), at(days_ago(2), hour))
+    put_days(2)
     assert tl.update(1, TODAY)[0] == ["week_20261219_20261220.mp4"]
 
 
 def test_old_videos_removed_and_failure_keeps_previous(ctx, built, monkeypatch):
-    os.makedirs(tl.video_dir(1))
-    for name in ("day_20261120_20261120.mp4", "day_20261121_20261121.mp4",
-                 "week_20261212_20261218.mp4", "week_20261213_20261219.mp4"):
+    put_days(1, 2, 30, 31)
+    for name in ("week_20261212_20261218.mp4", "week_20261213_20261219.mp4"):
         open(os.path.join(tl.video_dir(1), name), "wb").close()
     os.makedirs(os.path.join(tl.video_dir(1), ".build-abc"))
-    for n in (1, 2):
-        for hour in range(24):
-            put(tl.hourly_dir(1), at(days_ago(n), hour))
 
     def broken(paths, out_path):
         raise RuntimeError("нет места")
 
-    monkeypatch.setattr(tl, "build", broken)
+    monkeypatch.setattr(tl, "join", broken)
     done, errors = tl.update(1, TODAY)
     assert done == [] and "нет места" in errors[0]
-    assert sorted(os.listdir(tl.video_dir(1))) == ["day_20261121_20261121.mp4", "week_20261213_20261219.mp4"]
+    assert sorted(os.listdir(tl.video_dir(1))) == [
+        "day_20261121_20261121.mp4", "day_20261219_20261219.mp4", "day_20261220_20261220.mp4",
+        "week_20261213_20261219.mp4"]
 
 
 def _jpeg(path, size):
@@ -112,24 +114,6 @@ def _jpeg(path, size):
 
 
 @needs_ffmpeg
-def test_archive_hourly_one_small_frame_per_hour(ctx, tmp_path):
-    good = _jpeg(str(tmp_path / "src.jpg"), "2400x900")
-    day = days_ago(1)
-    put(tl.history_dir(1), at(day, 10, 0), b"broken")  # битый — берётся следующий кадр часа
-    put(tl.history_dir(1), at(day, 10, 5), good)
-    put(tl.history_dir(1), at(day, 10, 10), good)
-    put(tl.history_dir(1), at(day, 11, 0), good)
-    old = put(tl.hourly_dir(1), at(days_ago(40), 10))
-    now = at(TODAY, 0).astimezone()
-    assert tl.archive_hourly(1, now) == 2
-    assert not os.path.exists(old)
-    frames = tl._frames(tl.hourly_dir(1))
-    assert [(ts.hour, ts.minute) for ts, _p in frames] == [(10, 5), (11, 0)]
-    assert tl._frame_size(frames[0][1]) == (1920, 720)
-    assert tl.archive_hourly(1, now) == 0
-
-
-@needs_ffmpeg
 def test_build_with_changed_grid(app, tmp_path):
     """Камеру добавили — кадры другого размера; ролик целый, размер последнего."""
     small, big = str(tmp_path / "a.jpg"), str(tmp_path / "b.jpg")
@@ -137,11 +121,39 @@ def test_build_with_changed_grid(app, tmp_path):
     _jpeg(big, "2000x751")
     out = str(tmp_path / "v" / "out.mp4")
     tl.build([small] * 6 + [big] * 6, out)
-    probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
-                            "stream=width,height,nb_read_frames", "-of", "csv=p=0", out],
-                           capture_output=True, text=True, check=True)
-    assert probe.stdout.strip() == "1920,720,12"
+    assert _probe(out) == "1920,720,12"
     assert os.listdir(tmp_path / "v") == ["out.mp4"]
+
+
+def _probe(path):
+    return subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
+                           "stream=width,height,nb_read_frames", "-of", "csv=p=0", path],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+@needs_ffmpeg
+def test_join_keeps_every_frame_even_if_grid_changed(app, tmp_path):
+    small, big = str(tmp_path / "a.jpg"), str(tmp_path / "b.jpg")
+    _jpeg(small, "640x360")
+    _jpeg(big, "1200x450")
+    parts = [str(tmp_path / "v" / f"{n}.mp4") for n in "123"]
+    for part, frame in zip(parts, (small, big, big)):
+        tl.build([frame] * 13, part)
+    out = str(tmp_path / "v" / "out.mp4")
+    tl.join(parts, out)
+    assert _probe(out) == "1200,450,39"
+
+
+def test_combined_gallery_shows_only_last_day(app, db, client):
+    """На диске общие кадры лежат 27 часов, в галерее — сутки."""
+    recorder = make_recorder(db)
+    db.commit()
+    folder = os.path.join(app.config["DVR_SNAPSHOT_FOLDER"], str(recorder.id), "combined", "history")
+    now = dt.datetime.now()
+    fresh = os.path.basename(put(folder, now))
+    old = os.path.basename(put(folder, now - dt.timedelta(hours=25)))
+    html = client.get(f"/surveillance/recorders/{recorder.id}/combined/history").get_data(as_text=True)
+    assert fresh in html and old not in html
 
 
 def test_pages_only_for_logged_in(app, db, client):

@@ -2,12 +2,24 @@
    сеть, название, время/NTP, надписи на видео, автоперезагрузка, пароль,
    перезагрузка. Формы .gm-device-form уходят AJAX-ом по data-url — обработчик
    на странице (схема территории, видеонаблюдение). #}
+{% macro channel_form(open=false) %}
+<details class="small mb-2"{% if open %} open{% endif %}>
+  <summary>{{ _("Доступ к камере в регистраторе") }}</summary>
+  <form class="gm-device-form mt-1" data-url="{{ urls.channel }}">
+    <div class="form-text mt-0 mb-1">{{ _("Если пароль на самой камере уже сменили, введите его здесь: сайт проверит его на камере и запишет в канал регистратора.") }}</div>
+    <input class="form-control form-control-sm mb-1" name="camera_username" value="{{ device.username }}" autocomplete="off" placeholder="{{ _('Логин') }}" aria-label="{{ _('Логин') }}">
+    <input type="password" class="form-control form-control-sm mb-1" name="camera_password" autocomplete="new-password" placeholder="{{ _('Действующий пароль камеры') }}" aria-label="{{ _('Действующий пароль камеры') }}">
+    <button class="btn btn-sm btn-outline-primary" type="submit">{{ _("Записать в регистратор") }}</button>
+  </form>
+</details>
+{% endmacro %}
 <div class="small fw-semibold mb-1"><i class="bi bi-sliders"></i> {{ _("Настройки устройства") }}</div>
 {% if not device.ip %}
 <div class="small text-muted mb-2">{{ device.unreachable }}</div>
 {% elif error %}
 <div class="small text-danger mb-2">{{ error }}</div>
 {% if device.access_source %}<div class="small text-muted mb-2">{{ _("Доступ") }}: {{ device.access_source }}</div>{% endif %}
+{% if device.is_camera %}{{ channel_form(open=true) }}{% endif %}
 {% else %}
 <table class="table table-sm small mb-2">
   {% if info.DeviceType or info.HardWare %}<tr><th class="fw-normal text-muted">{{ _("Модель") }}</th><td>{{ info.HardWare or info.DeviceType }}</td></tr>{% endif %}
@@ -151,10 +163,31 @@
 <details class="small mb-2">
   <summary>{{ _("Сменить пароль на устройстве") }}</summary>
   <form class="gm-device-form mt-1" data-url="{{ urls.password }}"
-        data-confirm="{{ password_confirm or _('Сменить пароль на устройстве? Регистратор потеряет камеру, пока в его канале не указан новый пароль.') }}">
+        data-confirm="{{ password_confirm or (_('Сменить пароль на камере? Сайт сразу запишет его и в канал регистратора.') if device.is_camera else _('Сменить пароль на устройстве?')) }}">
     <input type="password" class="form-control form-control-sm mb-1" name="new_password" autocomplete="new-password" placeholder="{{ _('Новый пароль') }}" aria-label="{{ _('Новый пароль') }}">
     <input type="password" class="form-control form-control-sm mb-1" name="new_password2" autocomplete="new-password" placeholder="{{ _('Повторите пароль') }}" aria-label="{{ _('Повторите пароль') }}">
     <button class="btn btn-sm btn-outline-warning" type="submit">{{ _("Сменить пароль") }}</button>
   </form>
 </details>
+{% if device.is_camera %}{{ channel_form() }}{% endif %}
+{% if channels and channels|select|list %}
+<details class="small mb-2">
+  <summary>{{ _("Доступ к камерам") }}</summary>
+  <div class="form-text mt-0 mb-1">{{ _("Логин и пароль, с которыми регистратор подключает камеру. Если на камере стоит другой пароль, сайт сменит его и на ней.") }}</div>
+  {% for cam in channels if cam %}
+  <form class="gm-device-form border rounded p-2 mb-1" data-url="{{ urls.camera }}"
+        data-confirm="{{ _('Записать доступ к камере {ip}? Если на ней сейчас другой пароль, он будет заменён.', ip=cam.ip) }}">
+    <input type="hidden" name="channel" value="{{ cam.index }}">
+    <div class="mb-1">{{ _("Канал {n}", n=cam.index + 1) }} · <code>{{ cam.ip }}</code>{% if not cam.password %} · <span class="text-danger">{{ _("без пароля") }}</span>{% endif %}</div>
+    <div class="row g-1">
+      <div class="col-4"><input class="form-control form-control-sm" name="camera_username" value="{{ cam.username }}" autocomplete="off" placeholder="{{ _('Логин') }}" aria-label="{{ _('Логин') }}"></div>
+      <div class="col-8"><div class="input-group input-group-sm">
+        <input type="password" class="form-control" name="camera_password" required autocomplete="new-password" placeholder="{{ _('Пароль') }}" aria-label="{{ _('Пароль') }}">
+        <button class="btn btn-outline-primary" type="submit">{{ _("Записать") }}</button>
+      </div></div>
+    </div>
+  </form>
+  {% endfor %}
+</details>
+{% endif %}
 {% endif %}

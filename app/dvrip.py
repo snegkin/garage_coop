@@ -22,6 +22,7 @@ import time
 
 DEFAULT_PORT = 34567
 OK_CODES = (100, 515)
+AUTH_CODES = (106, 203)  # неверный логин или пароль
 HEADER = struct.Struct("<BB2xII2xHI")
 
 MSG_LOGIN = 1000
@@ -132,7 +133,11 @@ class DvripClient:
             "EncryptType": "MD5", "LoginType": "DVRIP-Web",
             "PassWord": sofia_hash(self.password), "UserName": self.username,
         })
-        self._check(reply, "вход")
+        try:
+            self._check(reply, "вход")
+        except DvripError as exc:
+            exc.auth = reply.get("Ret") in AUTH_CODES  # отказ во входе, а не обрыв связи
+            raise
         if reply.get("SessionID"):
             self.session = int(str(reply["SessionID"]), 16)
 

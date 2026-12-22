@@ -27,7 +27,7 @@ from .dvr_device import Device, surveillance_credentials
 from .dvrip import DEFAULT_PORT
 from .garage_map import _get_object, bp
 from .i18n import translate as _
-from .models import GarageMapObject, RoleEnum
+from .models import DvrRecorder, GarageMapObject, RoleEnum
 
 DEVICE_KINDS = ("camera", "dvr")  # у них настройки по DVRIP
 
@@ -125,7 +125,9 @@ def _device(obj: GarageMapObject) -> Device:
                   access_source=source, unreachable=None if ip else reason,
                   audit_label=f"Схема: «{obj.title or obj.id}»", entity_type="garage_map_object", entity_id=obj.id,
                   on_network=on_network, on_password=on_password,
-                  password_note=_("Не забудьте сменить его и в канале регистратора."))
+                  is_camera=obj.kind == "camera",
+                  recorder=database.db_session.query(DvrRecorder).filter(DvrRecorder.host == ip).first()
+                  if ip and obj.kind == "dvr" else None)
 
 
 def _device_urls(obj: GarageMapObject) -> dict:
@@ -194,6 +196,18 @@ def object_device_reboot(object_id):
 @roles_required(RoleEnum.BOARD)
 def object_device_password(object_id):
     return _device_action(object_id, "password")
+
+
+@bp.route("/object/<int:object_id>/device/channel", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def object_device_channel(object_id):
+    return _device_action(object_id, "channel")
+
+
+@bp.route("/object/<int:object_id>/device/camera", methods=["POST"])
+@roles_required(RoleEnum.BOARD)
+def object_device_camera(object_id):
+    return _device_action(object_id, "camera")
 
 
 @bp.route("/object/<int:object_id>/device/settings", methods=["POST"])

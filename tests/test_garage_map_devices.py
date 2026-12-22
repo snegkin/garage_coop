@@ -9,7 +9,7 @@ import pytest
 
 from app import dvrip
 from app.bank_api import crypto
-from app.models import AuditLog, DvrRecorder, GarageMapObject, RoleEnum
+from app.models import AuditLog, DvrCamera, DvrRecorder, GarageMapObject, RoleEnum
 
 from tests.conftest import login, make_user
 
@@ -374,3 +374,126 @@ def test_surveillance_menu_opens_recorder_and_camera_devices(db, client, app, mo
     finally:
         dvr.close()
         cam.close()
+
+
+# --- пароль камеры и канал регистратора
+
+@pytest.fixture
+def recorder(db, monkeypatch, camera):
+    """Регистратор на соседнем адресе: канал 1 пуст, канал 2 подключает camera."""
+    from app import dvr_device
+    rec = FakeCamera(password="rec-pass", host="127.0.0.2")
+    rec.configs["NetWork.RemoteDeviceV3"] = [
+        {"ConnType": "SINGLE", "Decoder": None, "Enable": False},
+        {"ConnType": "SINGLE", "Enable": True, "TourIntv": 10, "Decoder": [
+            {"IPAddress": "127.0.0.1", "PassWord": "", "Port": camera.port, "UserName": "admin", "StreamType": "MAIN"}]},
+    ]
+    rec.configs["NetWork.ChnStatus"] = [{"Status": "NoConfig"}, {"Status": "Connected"}]
+    monkeypatch.setattr(dvr_device, "DEFAULT_PORT", rec.port)
+    monkeypatch.setattr(dvr_device, "CHANNEL_WAIT", 0)
+    row = DvrRecorder(name="149", host="127.0.0.2", username="admin", password_encrypted=crypto.encrypt("rec-pass"))
+    db.add(row)
+    db.flush()
+    db.add(DvrCamera(recorder_id=row.id, label="Выезд", channel=2))
+    make_user(db, "dvr_admin", "pass12345", role=RoleEnum.BOARD, is_admin=True)
+    db.commit()
+    rec.row_id, rec.cam_id = row.id, db.query(DvrCamera).one().id
+    yield rec
+    rec.close()
+
+
+def _channel_password(rec):
+    return rec.configs["NetWork.RemoteDeviceV3"][1]["Decoder"][0]["PassWord"]
+
+
+def test_camera_password_goes_to_recorder_channel(db, client, camera, recorder):
+    login(client, "dvr_admin", "pass12345")
+    url = f"/surveillance/cameras/{recorder.cam_id}/device"
+    res = client.post(f"{url}/password", data={"new_password": "s3cret!", "new_password2": "s3cret!"}).get_json()
+    assert res["ok"] and "канал 2" in res["message"] and "ещё не подключился" not in res["message"]
+    assert camera.password_hash == dvrip.sofia_hash("s3cret!") and _channel_password(recorder) == "s3cret!"
+    channels = recorder.configs["NetWork.RemoteDeviceV3"]
+    assert channels[0] == {"ConnType": "SINGLE", "Decoder": None, "Enable": False}  # остальное как было
+    assert channels[1]["TourIntv"] == 10 and channels[1]["Decoder"][0]["StreamType"] == "MAIN"
+    assert "IPC_XM530" in client.get(url).get_data(as_text=True)  # карточка входит уже с новым паролем
+    entry = db.query(AuditLog).filter(AuditLog.action == "surveillance.device_change").one()
+    assert "s3cret!" not in entry.summary
+
+
+def test_camera_password_rolled_back_when_recorder_fails(db, client, camera, recorder, monkeypatch):
+    from app import dvr_device
+    login(client, "dvr_admin", "pass12345")
+
+    def fail(*_a):
+        raise dvrip.DvripError("нет прав")
+    monkeypatch.setattr(dvr_device, "set_channel_access", fail)
+    resp = client.post(f"/surveillance/cameras/{recorder.cam_id}/device/password",
+                       data={"new_password": "s3cret!", "new_password2": "s3cret!"})
+    assert resp.status_code == 502 and "оставлен прежний" in resp.get_json()["error"]
+    assert camera.password_hash == dvrip.sofia_hash("") and _channel_password(recorder) == ""
+
+
+def test_channel_password_after_change_on_camera(db, client, camera, recorder):
+    """Пароль на камере сменили раньше: карточка не открывается, но
+    предлагает записать его в регистратор."""
+    camera.password_hash = dvrip.sofia_hash("already")
+    login(client, "dvr_admin", "pass12345")
+    url = f"/surveillance/cameras/{recorder.cam_id}/device"
+    assert "camera_password" in client.get(url).get_data(as_text=True)
+    assert client.post(f"{url}/channel", data={"camera_password": "wrong"}).status_code == 502
+    assert _channel_password(recorder) == ""  # неверный пароль в регистратор не попал
+    recorder.configs["NetWork.ChnStatus"][1]["Status"] = "Offline"
+    res = client.post(f"{url}/channel", data={"camera_password": "already"}).get_json()
+    assert res["ok"] and "ещё не подключился" in res["message"] and _channel_password(recorder) == "already"
+    assert "IPC_XM530" in client.get(url).get_data(as_text=True)
+    # у самого регистратора такого действия нет
+    assert client.post(f"/surveillance/recorders/{recorder.row_id}/device/channel", data={"camera_password": "x"}).status_code == 400
+
+
+def test_recorder_card_sets_camera_access(db, client, camera, recorder):
+    """Доступ к камере из карточки регистратора: меняется и на камере."""
+    obj = GarageMapObject(kind="camera", x=1, y=1, title="cam", ip_address="127.0.0.1/8", device_username="admin",
+                          device_password_encrypted=crypto.encrypt("old-map"))
+    db.add(obj)
+    db.commit()
+    login(client, "dvr_admin", "pass12345")
+    url = f"/surveillance/recorders/{recorder.row_id}/device"
+    html = client.get(url).get_data(as_text=True)
+    assert "Доступ к камерам" in html and "127.0.0.1" in html and "без пароля" in html
+
+    def save(password, username="admin", channel=1):
+        return client.post(f"{url}/camera", data={"channel": channel, "camera_username": username, "camera_password": password})
+
+    assert save("123").status_code == 400  # короткий: на камере менять нельзя
+    assert save("x" * 8, username="other").status_code == 400
+    assert save("x" * 8, channel=0).status_code == 400  # пустой канал
+    assert camera.password_hash == dvrip.sofia_hash("") and _channel_password(recorder) == ""
+
+    res = save("s3cret!").get_json()  # камера пускала с прежним — меняем и на ней
+    assert res["ok"] and "Пароль на камере изменён" in res["message"]
+    assert camera.password_hash == dvrip.sofia_hash("s3cret!") and _channel_password(recorder) == "s3cret!"
+    db.expire_all()
+    assert crypto.decrypt(db.get(GarageMapObject, obj.id).device_password_encrypted) == "s3cret!"  # и на схеме
+    assert "s3cret!" not in client.get(url).get_data(as_text=True)
+
+    camera.password_hash = dvrip.sofia_hash("by-hand")  # сменили в обход сайта
+    assert save("neither1").status_code == 400 and _channel_password(recorder) == "s3cret!"
+    res = save("by-hand").get_json()
+    assert res["ok"] and "изменён" not in res["message"] and _channel_password(recorder) == "by-hand"
+
+    recorder.configs["NetWork.RemoteDeviceV3"][1]["Decoder"][0]["Port"] = 1  # камера недоступна
+    assert save("another1").status_code == 502 and _channel_password(recorder) == "by-hand"
+
+
+
+def test_recorder_password_updates_map_object(db, client, app, recorder):
+    app.config["GARAGE_MAP_LAN_SUBNETS"] = "127.0.0.0/8"
+    obj = GarageMapObject(kind="dvr", x=1, y=1, title="рег", ip_address="127.0.0.2/8", device_port=recorder.port)
+    db.add(obj)
+    db.commit()
+    login(client, "dvr_admin", "pass12345")
+    assert "Доступ к камерам" in client.get(f"/garages/map/object/{obj.id}/device").get_data(as_text=True)
+    res = client.post(f"/garages/map/object/{obj.id}/device/password", data={"new_password": "new-rec", "new_password2": "new-rec"})
+    assert res.get_json()["ok"] and recorder.password_hash == dvrip.sofia_hash("new-rec")
+    db.expire_all()
+    assert crypto.decrypt(db.get(DvrRecorder, recorder.row_id).password_encrypted) == "new-rec"  # кадры снимаются дальше

@@ -11,9 +11,11 @@
 Каждое место собирает Device (адрес, доступ, что обновить у себя после
 смены адреса/пароля) и URL действий; карточка — templates/devices/_device.html.
 """
+import copy
 import datetime as dt
 import ipaddress
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -23,9 +25,10 @@ from . import audit, database
 from .bank_api import crypto
 from .dvrip import DATE_FORMATS, DEFAULT_PORT, REBOOT_DAYS, TIME_FORMATS, DvripClient, DvripError
 from .i18n import translate as _
-from .models import DvrRecorder
+from .models import DvrRecorder, GarageMapObject
 
-ACTIONS = ("network", "time", "reboot", "password", "settings")
+ACTIONS = ("network", "time", "reboot", "password", "channel", "camera", "settings")
+CHANNEL_WAIT = 12  # с: сколько ждать, пока регистратор подключится к камере с новым паролем
 TZ_CHOICES = list(range(-12 * 60, 14 * 60 + 1, 30))
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
 NTP_SERVER_RE = re.compile(r"^[A-Za-z0-9.-]{1,64}$")
@@ -46,7 +49,8 @@ class Device:
     entity_id: int | None = None
     on_network: Callable[[str, int], None] | None = None   # статический адрес записан: (ip, prefix)
     on_password: Callable[[str], None] | None = None       # пароль сменён
-    password_note: str = ""            # добавка к сообщению после смены пароля
+    is_camera: bool = False            # подключена к регистратору: пароль пишется и в его канал
+    recorder: DvrRecorder | None = None   # это регистратор: в карточке — доступ к камерам каналов
     extra: dict = field(default_factory=dict)  # в шаблон как есть
 
     def client(self) -> DvripClient:
@@ -65,16 +69,80 @@ def recorder_channels(rec: DvrRecorder, timeout: float = 5) -> list[dict | None]
     ответил."""
     with DvripClient(rec.host, DEFAULT_PORT, rec.username or "admin",
                      crypto.decrypt(rec.password_encrypted) or "", timeout=timeout) as dev:
-        channels = dev.get("NetWork.RemoteDeviceV3") or []
+        return _parse_channels(dev.get("NetWork.RemoteDeviceV3"))
+
+
+def _parse_channels(channels) -> list[dict | None]:
     result = []
-    for channel in channels:
+    for channel in channels or []:
         decoder = next(iter((channel or {}).get("Decoder") or []), None)
         if decoder and decoder.get("IPAddress"):
-            result.append({"ip": decoder["IPAddress"], "username": decoder.get("UserName") or "admin",
+            result.append({"index": len(result), "ip": decoder["IPAddress"], "username": decoder.get("UserName") or "admin",
                            "password": decoder.get("PassWord") or "", "port": decoder.get("Port") or DEFAULT_PORT})
         else:
             result.append(None)
     return result
+
+
+def _recorder_client(rec: DvrRecorder) -> DvripClient:
+    return DvripClient(rec.host, DEFAULT_PORT, rec.username or "admin", crypto.decrypt(rec.password_encrypted) or "")
+
+
+def find_channel(ip: str) -> tuple[DvrRecorder, int] | None:
+    """Канал регистратора (с 0), который подключает камеру с этим адресом.
+    Регистратор не ответил — DvripError: нельзя сказать, что канала нет."""
+    for rec in database.db_session.query(DvrRecorder).order_by(DvrRecorder.id).all():
+        for index, cam in enumerate(recorder_channels(rec)):
+            if cam and cam["ip"] == ip:
+                return rec, index
+    return None
+
+
+def set_channel_access(rec: DvrRecorder, index: int, ip: str, username: str, password: str) -> bool:
+    """Логин и пароль камеры — в канал регистратора. Остальные каналы и поля
+    пишутся как прочитаны. Записанное перечитывается; True — регистратор
+    подключился к камере, False — за CHANNEL_WAIT ещё нет."""
+    name = "NetWork.RemoteDeviceV3"
+    with _recorder_client(rec) as dev:
+        channels = copy.deepcopy(dev.get(name) or [])
+        decoder = next(iter((channels[index] if index < len(channels) else {}).get("Decoder") or []), None)
+        if not decoder or decoder.get("IPAddress") != ip:
+            raise DvripError(_("канал регистратора изменился, откройте карточку заново"))
+        decoder["UserName"], decoder["PassWord"] = username, password
+        try:
+            dev.set(name, channels)
+        except DvripError:
+            dev.set(f"{name}.[{index}]", channels[index])  # прошивки, где каналы пишутся по одному
+        saved = (dev.get(name) or [])[index]["Decoder"][0]
+        if (saved.get("UserName"), saved.get("PassWord") or "") != (username, password):
+            raise DvripError(_("регистратор не сохранил доступ к камере"))
+        deadline = time.monotonic() + CHANNEL_WAIT
+        while True:
+            time.sleep(min(3, CHANNEL_WAIT))
+            try:
+                status = (dev.get("NetWork.ChnStatus") or [])[index].get("Status")
+            except (DvripError, IndexError):
+                return False
+            if status == "Connected":
+                return True
+            if time.monotonic() >= deadline:
+                return False
+
+
+def _channel_message(rec: DvrRecorder, index: int, connected: bool) -> str:
+    text = _("Доступ к камере записан в канал {n} регистратора «{name}».", n=index + 1, name=rec.name)
+    return text if connected else text + " " + _("Регистратор ещё не подключился к камере — проверьте кадр через несколько минут.")
+
+
+def _store_password(ip: str, username: str, password: str):
+    """Новый пароль — везде, где сайт хранит доступ к этому устройству:
+    регистратор видеонаблюдения и объект схемы со своим паролем."""
+    for rec in database.db_session.query(DvrRecorder).filter(DvrRecorder.host == ip):
+        if (rec.username or "admin") == username:
+            rec.password_encrypted = crypto.encrypt(password)
+    for obj in database.db_session.query(GarageMapObject).filter(GarageMapObject.device_password_encrypted.isnot(None)):
+        if (obj.ip_address or "").split("/")[0] == ip and (obj.device_username or "admin") == username:
+            obj.device_password_encrypted = crypto.encrypt(password)
 
 
 def surveillance_credentials(ip: str) -> tuple[str, str, str] | None:
@@ -100,7 +168,7 @@ def surveillance_credentials(ip: str) -> tuple[str, str, str] | None:
 
 def context(device: Device, urls: dict, dom_id: str) -> dict:
     """Контекст templates/devices/_device.html. urls — действия (ACTIONS)."""
-    ctx = {"device": device, "urls": urls, "dom_id": dom_id, "info": None, "net": None, "settings": None,
+    ctx = {"device": device, "urls": urls, "dom_id": dom_id, "info": None, "net": None, "settings": None, "channels": None,
            "error": None, "clock_drift": None, "tz_choices": TZ_CHOICES, "tz_label": tz_label,
            "date_formats": DATE_FORMATS, "time_formats": TIME_FORMATS, "reboot_days": REBOOT_DAYS, **device.extra}
     if device.ip:
@@ -109,6 +177,8 @@ def context(device: Device, urls: dict, dom_id: str) -> dict:
                 ctx["info"] = dev.system_info()
                 ctx["net"] = dev.network()
                 ctx["settings"] = settings = dev.settings()
+                if device.recorder is not None:
+                    ctx["channels"] = _parse_channels(dev._get_or_none("NetWork.RemoteDeviceV3"))
             if settings["time"] and settings["tz_offset"] is not None:
                 expected = dt.datetime.now(dt.UTC).replace(tzinfo=None) + dt.timedelta(minutes=settings["tz_offset"])
                 ctx["clock_drift"] = int((settings["time"] - expected).total_seconds())
@@ -125,8 +195,11 @@ def run(device: Device, action: str):
     if not device.ip:
         return jsonify(ok=False, error=device.unreachable or _("Сайт не видит это устройство в сети.")), 400
     try:
-        with device.client() as dev:
-            message, summary = handler(device, dev)
+        if action in ("channel", "camera"):  # сами входят на камеру и регистратор
+            message, summary = handler(device)
+        else:
+            with device.client() as dev:
+                message, summary = handler(device, dev)
     except DvripError as exc:
         return jsonify(ok=False, error=str(exc)), 502
     except ValueError as exc:
@@ -184,16 +257,107 @@ def _reboot(device: Device, dev: DvripClient):
     return _("Устройство перезагружается, это займёт около минуты."), "перезагрузка"
 
 
+def _rollback(cam: DvripClient, old: str, exc: DvripError):
+    """В регистратор новый пароль не записался — камере вернуть прежний."""
+    try:
+        cam.change_password(old)
+    except DvripError:
+        raise DvripError(_("Пароль на камере новый, а в канал регистратора он не записан ({error}). "
+                           "Запишите его в карточке камеры: «Доступ к камере в регистраторе».", error=str(exc))) from exc
+    raise DvripError(_("Пароль не изменён: не удалось записать его в канал регистратора ({error}). "
+                       "На камере оставлен прежний пароль.", error=str(exc))) from exc
+
+
 def _password(device: Device, dev: DvripClient):
     new = request.form.get("new_password") or ""
     if len(new) < 6:
         raise ValueError(_("Пароль — не короче 6 символов."))
     if new != (request.form.get("new_password2") or ""):
         raise ValueError(_("Пароли не совпадают."))
+    # регистратор ищем до смены: не отвечает — камеру не трогаем, иначе он её потеряет
+    found = find_channel(device.ip) if device.is_camera else None
+    old = dev.password
     dev.change_password(new)
+    message, summary = _("Пароль изменён и сохранён."), "смена пароля"
+    if found:
+        try:
+            connected = set_channel_access(*found, device.ip, device.username, new)
+        except DvripError as exc:
+            _rollback(dev, old, exc)
+        message += " " + _channel_message(*found, connected)
+        summary += f", канал {found[1] + 1} регистратора «{found[0].name}»"
+    _store_password(device.ip, device.username, new)
     if device.on_password:
         device.on_password(new)
-    return " ".join(filter(None, [_("Пароль изменён и сохранён."), device.password_note])), "смена пароля"
+    return message, summary
+
+
+def _channel(device: Device):
+    """Пароль на камере уже другой (сменили не через сайт) — записать его в
+    канал регистратора. Сначала проверяется входом на саму камеру."""
+    if not device.is_camera:
+        raise ValueError(_("Неизвестный раздел настроек."))
+    username = (request.form.get("camera_username") or "").strip() or device.username
+    password = request.form.get("camera_password") or ""
+    with DvripClient(device.ip, device.port, username, password):
+        pass
+    found = find_channel(device.ip)
+    if not found:
+        raise ValueError(_("Камеры с адресом {ip} нет ни в одном канале регистраторов.", ip=device.ip))
+    connected = set_channel_access(*found, device.ip, username, password)
+    _store_password(device.ip, username, password)
+    return _channel_message(*found, connected), f"доступ к камере записан в канал {found[1] + 1} регистратора «{found[0].name}»"
+
+
+def _camera(device: Device):
+    """Карточка регистратора: логин и пароль камеры в канале. Камера их уже
+    принимает — пишутся только в канал; нет, но пускает с прежними —
+    пароль меняется и на самой камере. Иначе не меняется ничего: доступ в
+    канале не должен расходиться с камерой."""
+    rec = device.recorder
+    if rec is None:
+        raise ValueError(_("Неизвестный раздел настроек."))
+    index = _int_field("channel", 0, 255, _("канал"))
+    channels = recorder_channels(rec)
+    current = channels[index] if index < len(channels) else None
+    if not current:
+        raise ValueError(_("В канале {n} регистратора нет IP-камеры — настраивать нечего.", n=index + 1))
+    username = (request.form.get("camera_username") or "").strip() or current["username"]
+    password = request.form.get("camera_password") or ""
+    ip, port = current["ip"], current["port"]
+    label = f"канал {index + 1}, камера {ip}"
+    try:
+        with DvripClient(ip, port, username, password):
+            pass
+    except DvripError as exc:
+        if not getattr(exc, "auth", False):
+            raise DvripError(_("Доступ к камере {ip} не изменён: {error}", ip=ip, error=str(exc))) from exc
+    else:
+        connected = set_channel_access(rec, index, ip, username, password)
+        _store_password(ip, username, password)
+        return _channel_message(rec, index, connected), f"{label}: записан доступ"
+
+    refused = _("Камера не принимает ни введённый пароль, ни прежний из регистратора. Введите тот, что сейчас стоит на камере.")
+    if username != current["username"]:  # завести на камере другого пользователя сайт не умеет
+        raise ValueError(_("Камера не принимает этот логин и пароль."))
+    try:
+        cam = DvripClient(ip, port, username, current["password"])
+        cam.login()
+    except DvripError as exc:
+        raise (ValueError(refused) if getattr(exc, "auth", False) else exc) from exc
+    try:
+        if len(password) < 6:
+            raise ValueError(_("Пароль — не короче 6 символов."))
+        cam.change_password(password)
+        try:
+            connected = set_channel_access(rec, index, ip, username, password)
+        except DvripError as exc:
+            _rollback(cam, current["password"], exc)
+    finally:
+        cam.close()
+    _store_password(ip, username, password)
+    return _("Пароль на камере изменён.") + " " + _channel_message(rec, index, connected), \
+        f"{label}: смена пароля на камере и в канале"
 
 
 def _settings(device: Device, dev: DvripClient):
@@ -269,4 +433,5 @@ def _settings(device: Device, dev: DvripClient):
     return _("Записано на устройство."), "; ".join(changes)
 
 
-HANDLERS = {"network": _network, "time": _time, "reboot": _reboot, "password": _password, "settings": _settings}
+HANDLERS = {"network": _network, "time": _time, "reboot": _reboot, "password": _password, "channel": _channel, "camera": _camera,
+            "settings": _settings}

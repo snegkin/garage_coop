@@ -380,7 +380,7 @@ def _recorder_device(rec: DvrRecorder) -> Device:
         port=dvr_device.DEFAULT_PORT,  # DVRIP; rec.port — RTSP
         access_source=_("из настроек регистратора"),
         audit_label=f"Видеонаблюдение: регистратор «{rec.name}»", audit_action="surveillance.device_change",
-        entity_type="dvr_recorder", entity_id=rec.id, on_network=on_network, on_password=on_password,
+        entity_type="dvr_recorder", entity_id=rec.id, on_network=on_network, on_password=on_password, recorder=rec,
         extra={
             "network_confirm": _("Записать сетевые настройки на регистратор? При ошибке он пропадёт из сети, и кадры с камер перестанут сниматься."),
             "password_confirm": _("Сменить пароль регистратора? Новый пароль сохранится и в настройках видеонаблюдения."),
@@ -402,7 +402,7 @@ def _camera_device(cam: DvrCamera) -> Device:
     return Device(
         ip=info["ip"], username=info["username"], password=info["password"], port=info["port"],
         access_source=_("как у канала {n} регистратора «{name}»", n=cam.channel, name=rec.name),
-        password_note=_("Не забудьте сменить его и в канале регистратора."),
+        is_camera=True,
         extra={"network_confirm": _("Записать сетевые настройки на камеру? Если адрес сменится, регистратор потеряет камеру, пока в его канале не указан новый адрес.")},
         **base,
     )

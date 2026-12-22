@@ -34,14 +34,15 @@
 {% set legal_orientation = "landscape" if with_power else "portrait" %}
 {% include "legal_docs/_print_style.html" %}
 <style>
-  .legal-print { padding: 10mm; line-height: 1.25; }
+  /* Ширину держит лист, а не таблица: на узком экране она вылезала бы за белый фон. */
+  .legal-print { padding: 10mm; line-height: 1.25; box-sizing: border-box; min-width: {{ "277mm" if with_power else "190mm" }}; }
   .legal-print .legal-doc { padding: 0; }
   .legal-print .legal-doc + .legal-doc { margin-top: 12mm; }
   .sheet-scroll { overflow-x: auto; }
   .legal-print .sheet-head { display: flex; justify-content: space-between; gap: 8mm; font-size: 11px; margin-bottom: 2mm; }
   .legal-print .print-title { font-size: 14px; }
   .legal-print .sheet-note { font-size: 10px; margin: 0 0 2mm; text-align: center; }
-  .legal-print .print-table { table-layout: fixed; margin-bottom: 4mm; min-width: {{ "257mm" if with_power else "170mm" }}; }
+  .legal-print .print-table { table-layout: fixed; margin-bottom: 4mm; }
   .legal-print .print-table th { text-align: center; vertical-align: middle; padding: 1mm .5mm; font-size: 10px; }
   .legal-print .print-table td { height: 8mm; padding: .5mm 1.2mm; vertical-align: middle; }
   .legal-print .print-table td.num { white-space: nowrap; }
@@ -54,7 +55,7 @@
   @media print {
     @page { size: A4 {{ legal_orientation }}; margin: 10mm; }
     .sheet-scroll { overflow: visible; }
-    .legal-print .print-table { min-width: 0; }
+    .legal-print { min-width: 0; }
     .legal-print .legal-doc + .legal-doc { margin-top: 0; }
   }
 </style>

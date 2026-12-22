@@ -50,7 +50,7 @@ def _sync(client, token, **data):
 
 
 def _state(t=64.5, **extra):
-    return {"t": t, "fan": 1, "pump_pct": 70, "pump_on": True, "alarms": [], "sensors": [{"id": SENSOR, "t": t}], **extra}
+    return {"t": t, "fan": 1, "rate": 1.5, "pump_on": True, "alarms": [], "sensors": [{"id": SENSOR, "t": t}], **extra}
 
 
 @pytest.fixture()
@@ -153,7 +153,7 @@ def test_config_goes_once_until_changed(client, db, token):
     assert answer["config"]["stage1_on"] == 62.5 and answer["config"]["speeds"] == 4
     _sync(client, token, config_rev=answer["config_rev"], state=_state())
     status = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
-    assert "не дошли" not in status and "64,5" in status
+    assert "не дошли" not in status and "64,5" in status and "1,5 °C/мин" in status
     # то же самое ещё раз — новой версии настроек нет
     client.post(f"/garage-modules/{module.id}/settings", data=_form(stage1_on="62,5", speeds="4", stage4_name="Турбо"))
     assert _module(db).config_rev == answer["config_rev"]
@@ -162,7 +162,7 @@ def test_config_goes_once_until_changed(client, db, token):
 @pytest.mark.parametrize("bad", [
     {"stage2_on": "61"},                       # меньше гистерезиса от первой
     {"stage2_on": "50"}, {"overheat": "130"}, {"stage1_on": "горячо"}, {"stage1_on": "nan"}, {"speeds": "0"},
-    {"speeds": "6"}, {"pump_mode": "9"}, {"fail_stage": "4"}, {"frost": "15", "pump_target": "20"},
+    {"speeds": "6"}, {"lead": "-1"}, {"fail_stage": "6"}, {"frost": "15", "pump_target": "20"},
 ])
 def test_bad_settings_are_refused(client, db, token, bad):
     module = _module(db)
@@ -192,13 +192,13 @@ def test_manual_mode_expires(client, db, token):
 
 
 def test_garbage_from_device_does_not_break_page(client, db, garage, token):
-    state = {"t": "<b>", "fan": 99, "pump_pct": -5, "pump_on": 1, "alarms": ["nope", 5], "manual": 1,
+    state = {"t": "<b>", "fan": 99, "rate": "x", "pump_on": 1, "alarms": ["nope", 5], "manual": 1,
              "sensors": [{"id": "<script>", "t": 5}, 7, {"id": SENSOR, "t": 1e9}]}
     assert _sync(client, token, state=state, rssi="x", config_rev="y", version=5).status_code == 200
     assert _sync(client, token, state=[1]).status_code == 200
     assert client.post("/device-api/sync", data=b"\xff", headers={"Authorization": f"Bearer {token}"}).status_code == 200
     saved = json.loads(_module(db).state)
-    assert saved["t"] is None and saved["fan"] == 0 and saved["alarms"] == []
+    assert saved["t"] is None and saved["rate"] is None and saved["fan"] == 0 and saved["alarms"] == []
     assert saved["sensors"] == [{"id": SENSOR, "t": None}]
     assert client.get(f"/garages/{garage.id}?tab=modules").status_code == 200
 

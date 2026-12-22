@@ -11,11 +11,9 @@ GARAGE_MODULE("boiler", "1.0.0")
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20
 constexpr int PIN_PUMP = 18;      // реле насоса
-constexpr int PIN_PUMP_PWM = 17;  // ШИМ-вход насоса
 constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 39, 40};  // реле скоростей
-constexpr int PWM_CHANNEL = 0;
 constexpr uint32_t STEP_MS = 1000;
-constexpr uint32_t FAN_DEAD_MS = 400;  // пауза «всё отключено» между обмотками
+constexpr uint32_t FAN_DEAD_MS = 500;  // пауза «всё отключено» между обмотками
 constexpr int MAX_SENSORS = 6;
 
 GarageNode node;
@@ -24,7 +22,7 @@ boiler::Config config;
 boiler::Manual manual;
 boiler::Controller controller;
 boiler::Output output;
-bool relay_active_low = true, pump_nc = false, pwm_inverted = false;
+bool relay_active_low = true, pump_nc = false;
 bool outputs_ready = false;  // до первых настроек полярность реле неизвестна — выходы отключены
 uint32_t manual_until = 0;
 bool manual_active = false;
@@ -65,8 +63,6 @@ void enableOutputs() {
   relay(PIN_PUMP, pump_nc);
   pinMode(PIN_PUMP, OUTPUT);
   relay(PIN_PUMP, pump_nc);
-  ledcSetup(PWM_CHANNEL, 1000, 10);
-  ledcAttachPin(PIN_PUMP_PWM, PWM_CHANNEL);
 }
 
 void applyOutputs() {
@@ -74,8 +70,6 @@ void applyOutputs() {
   setFan(output.fan);
   // pump_nc — насос через нормально замкнутый контакт: без питания модуля он крутится.
   relay(PIN_PUMP, output.pump_on != pump_nc);
-  const float pct = config.pump_mode == boiler::PUMP_PID_PWM ? output.pump_pct : (output.pump_on ? 100 : 0);
-  ledcWrite(PWM_CHANNEL, static_cast<uint32_t>((pwm_inverted ? 100 - pct : pct) * 1023 / 100));
 }
 
 void scanBus() {
@@ -140,14 +134,12 @@ void applyConfig(JsonDocument& doc) {
   for (int i = 0; i < boiler::MAX_SPEEDS; i++)
     c.stage_on[i] = doc["stage" + String(i + 1) + "_on"] | c.stage_on[i];
   c.fan_hyst = doc["fan_hyst"] | c.fan_hyst;
-  c.pump_mode = doc["pump_mode"] | c.pump_mode;
+  c.fan_down_delay = doc["fan_down_delay"] | c.fan_down_delay;
+  c.work_temp = doc["work_temp"] | c.work_temp;
+  c.lead = doc["lead"] | c.lead;
+  c.ki = doc["ki"] | c.ki;
   c.pump_target = doc["pump_target"] | c.pump_target;
   c.pump_hyst = doc["pump_hyst"] | c.pump_hyst;
-  c.kp = doc["kp"] | c.kp;
-  c.ki = doc["ki"] | c.ki;
-  c.kd = doc["kd"] | c.kd;
-  c.pump_window = doc["pump_window"] | c.pump_window;
-  c.pump_min_fan = doc["pump_min_fan"] | c.pump_min_fan;
   c.overheat = doc["overheat"] | c.overheat;
   c.frost = doc["frost"] | c.frost;
   c.fail_stage = doc["fail_stage"] | c.fail_stage;
@@ -156,7 +148,6 @@ void applyConfig(JsonDocument& doc) {
   supply_name = doc["sensor_supply"] | "";
   relay_active_low = doc["relay_active_low"] | true;
   pump_nc = doc["pump_nc"] | false;
-  pwm_inverted = doc["pwm_inverted"] | false;
   if (!outputs_ready) enableOutputs();
 }
 
@@ -164,7 +155,7 @@ void publish(bool valid, float t) {
   JsonDocument doc;
   if (valid) doc["t"] = roundf(t * 10) / 10;
   doc["fan"] = output.fan;
-  doc["pump_pct"] = lroundf(output.pump_pct);
+  if (valid) doc["rate"] = roundf(output.rate * 10) / 10;
   doc["pump_on"] = output.pump_on;
   if (manual_active) {
     doc["manual"]["fan"] = manual.fan;
@@ -172,6 +163,7 @@ void publish(bool valid, float t) {
   }
   JsonArray alarms = doc["alarms"].to<JsonArray>();
   if (output.overheat) alarms.add("overheat");
+  if (output.runaway) alarms.add("runaway");
   if (output.sensor_fault) alarms.add("sensor");
   if (output.frost) alarms.add("frost");
   JsonArray list = doc["sensors"].to<JsonArray>();

@@ -9,25 +9,23 @@ namespace boiler {
 
 constexpr int MAX_SPEEDS = 5;
 constexpr float SAFETY_HYST = 3;       // °C, снятие перегрева и защиты от замерзания
-constexpr float MIN_PULSE_S = 15;      // короче насос не включать и не отключать
-
-enum PumpMode { PUMP_THRESHOLD = 0, PUMP_PID_RELAY = 1, PUMP_PID_PWM = 2 };
+constexpr float RUNAWAY_RATE = 1;      // °C/мин: медленнее — ещё не разгон
 
 struct Config {
   int speeds = 3;  // рабочих скоростей, без «выкл»
   float stage_on[MAX_SPEEDS] = {60, 75, 100, 105, 110};
   float fan_hyst = 3;
+  float fan_down_delay = 60;  // с
+  float work_temp = 90;       // выше неё копится добавка
+  float lead = 180;           // с, опережение
+  float ki = 0.1f;            // °C/мин на °C
 
-  int pump_mode = PUMP_PID_RELAY;
-  float pump_target = 55;  // порог включения либо уставка ПИД
+  float pump_target = 55;
   float pump_hyst = 3;
-  float kp = 8, ki = 0.02f, kd = 0;
-  float pump_window = 180;   // с, окно «реле по проценту»
-  float pump_min_fan = 50;   // %, не ниже при работающем вентиляторе
 
   float overheat = 100;
   float frost = 5;
-  int fail_stage = 1;  // скорость вентилятора при отказе датчика
+  int fail_stage = 3;  // не ниже этой скорости при отказе датчика
 };
 
 struct Manual {
@@ -37,9 +35,9 @@ struct Manual {
 
 struct Output {
   int fan = 0;          // скорость 0..speeds
-  float pump_pct = 0;   // задание насосу, %
-  bool pump_on = false; // состояние реле
-  bool overheat = false, sensor_fault = false, frost = false;
+  bool pump_on = false;
+  float rate = 0;       // °C/мин
+  bool overheat = false, runaway = false, sensor_fault = false, frost = false;
 };
 
 // Неверные настройки не должны остановить защиту — приводим к допустимым.
@@ -48,19 +46,17 @@ inline void sanitize(Config& c) {
   if (c.speeds < 1) c.speeds = 1;
   if (c.speeds > MAX_SPEEDS) c.speeds = MAX_SPEEDS;
   c.fan_hyst = clampf(c.fan_hyst, 0.5f, 20);
+  c.fan_down_delay = clampf(c.fan_down_delay, 0, 900);
+  c.work_temp = clampf(c.work_temp, 40, 110);
+  c.lead = clampf(c.lead, 0, 900);
+  c.ki = clampf(c.ki, 0, 5);
   for (int i = 0; i < c.speeds; i++) {
     c.stage_on[i] = clampf(c.stage_on[i], 20, 115);
     if (i && c.stage_on[i] < c.stage_on[i - 1]) c.stage_on[i] = c.stage_on[i - 1];
   }
-  if (c.pump_mode < PUMP_THRESHOLD || c.pump_mode > PUMP_PID_PWM) c.pump_mode = PUMP_THRESHOLD;
   c.pump_target = clampf(c.pump_target, 20, 90);
   c.pump_hyst = clampf(c.pump_hyst, 0.5f, 20);
-  c.kp = clampf(c.kp, 0, 100);
-  c.ki = clampf(c.ki, 0, 10);
-  c.kd = clampf(c.kd, 0, 1000);
-  c.pump_window = clampf(c.pump_window, 60, 900);
-  c.pump_min_fan = clampf(c.pump_min_fan, 0, 100);
-  c.overheat = clampf(c.overheat, 70, 110);
+  c.overheat = clampf(c.overheat, 70, 115);
   c.frost = clampf(c.frost, 0, 15);
   if (c.fail_stage < 0) c.fail_stage = 0;
   if (c.fail_stage > c.speeds) c.fail_stage = c.speeds;
@@ -72,46 +68,47 @@ class Controller {
     Output o;
     o.sensor_fault = !valid;
     if (valid) {
-      o.overheat = overheat_.update(t, c.overheat, SAFETY_HYST);
+      overheat_.update(t, c.overheat, SAFETY_HYST);
       frost_ = t <= c.frost || (frost_ && t < c.frost + SAFETY_HYST);
-      o.frost = frost_;
-      o.fan = stages_.update(t, c.stage_on, c.speeds, c.fan_hyst);
-      if (c.pump_mode == PUMP_THRESHOLD)
-        o.pump_pct = pump_.update(t, c.pump_target, c.pump_hyst) ? 100 : 0;
-      else
-        o.pump_pct = pid_.update(t, c.pump_target, c.kp, c.ki, c.kd, dt);
+      // Первую скорость включает только настоящая температура: опережение на
+      // холодном котле остужало бы его на растопке.
+      const float ahead = pid_.update(t, c.work_temp, c.lead, c.ki, dt);
+      o.fan = stages_.update(t < c.stage_on[0] ? t : ahead, c.stage_on, c.speeds, c.fan_hyst, c.fan_down_delay, dt);
+      o.rate = pid_.rate_per_min();
+      // Уже на полной, а температура идёт за перегрев — вентилятор не справляется.
+      runaway_ = o.fan == c.speeds && t >= c.stage_on[0] && o.rate > RUNAWAY_RATE &&
+                 t + o.rate * c.lead / 60 > c.overheat + SAFETY_HYST;
+      o.pump_on = pump_.update(t, c.pump_target, c.pump_hyst);
     } else {
-      // Температура неизвестна: котёл может быть горячим — гоним воду.
+      // Температура неизвестна, котёл может быть горячим: воду гоним, скорость
+      // не снижаем. Перегрев остаётся в силе — датчик мог сгореть именно от него.
       pid_.reset();
-      overheat_.reset();
-      frost_ = false;
-      o.fan = c.fail_stage;
-      stages_.set(c.fail_stage);
-      o.pump_pct = 100;
+      frost_ = runaway_ = false;
+      stages_.raise(c.fail_stage);
+      o.fan = stages_.stage() > c.speeds ? c.speeds : stages_.stage();
+      o.pump_on = true;
     }
+    o.overheat = overheat_.state();
+    o.frost = frost_;
+    o.runaway = runaway_;
 
     if (m.fan >= 0) o.fan = m.fan > c.speeds ? c.speeds : m.fan;
-    // Без циркуляции калорифер остывает — насос при вентиляторе не ниже минимума.
-    if (o.fan > 0 && o.pump_pct < c.pump_min_fan) o.pump_pct = c.pump_min_fan;
-    if (m.pump >= 0) o.pump_pct = m.pump ? 100 : 0;
+    if (o.fan > 0) o.pump_on = true;  // без циркуляции калорифер остывает
+    if (m.pump >= 0) o.pump_on = m.pump;
 
     if (o.overheat) {
       o.fan = c.speeds;
-      o.pump_pct = 100;
+      o.pump_on = true;
     }
-    if (o.frost) o.pump_pct = 100;
-
-    const bool window = slow_.update(o.pump_pct, c.pump_window, MIN_PULSE_S, dt);
-    o.pump_on = c.pump_mode == PUMP_PID_RELAY ? window : o.pump_pct > 0;
+    if (o.frost) o.pump_on = true;
     return o;
   }
 
  private:
   control::Hysteresis overheat_, pump_;
   control::Stages stages_;
-  control::Pid pid_;
-  control::SlowPwm slow_;
-  bool frost_ = false;
+  control::StagePid pid_;
+  bool frost_ = false, runaway_ = false;
 };
 
 }  // namespace boiler

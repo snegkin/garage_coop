@@ -16,8 +16,15 @@ static Output hold(Controller& k, const Config& c, float t, int seconds, Manual 
   return o;
 }
 
-static void stages() {
+// Только пороги и гистерезис, без ПИД.
+static Config plain() {
   Config c;
+  c.lead = c.ki = c.fan_down_delay = 0;
+  return c;
+}
+
+static void stages() {
+  Config c = plain();
   Controller k;
   CHECK(hold(k, c, 59.9f, 1).fan == 0);
   CHECK(hold(k, c, 60, 1).fan == 1);
@@ -28,7 +35,7 @@ static void stages() {
   CHECK(hold(k, c, 72.5f, 1).fan == 2);
   CHECK(hold(k, c, 71.9f, 1).fan == 1);
   CHECK(hold(k, c, 100, 1).fan == 3);
-  CHECK(hold(k, c, 20, 1).fan == 0);     // резкое падение — сразу на «выкл»
+  CHECK(hold(k, c, 20, 1).fan == 0);
   c.speeds = 1;
   CHECK(hold(k, c, 90, 1).fan == 1);
   c.speeds = 5;
@@ -37,57 +44,96 @@ static void stages() {
   CHECK(hold(k, c, 90, 1).fan == 2);
 }
 
-static void pump_threshold() {
+static void down_delay() {
+  Config c = plain();
+  c.fan_down_delay = 60;
+  Controller k;
+  CHECK(hold(k, c, 80, 1).fan == 2);
+  CHECK(hold(k, c, 70, 59).fan == 2);
+  CHECK(hold(k, c, 74, 1).fan == 2);     // вернулась в гистерезис — отсчёт заново
+  CHECK(hold(k, c, 70, 59).fan == 2);
+  CHECK(hold(k, c, 70, 1).fan == 1);
+  CHECK(hold(k, c, 80, 1).fan == 2);     // вверх — без задержки
+}
+
+// Температура, при которой включается полная скорость, если греть по rate °C/мин.
+static float full_speed_at(const Config& c, float rate) {
+  Controller k;
+  for (float t = 30; t < 130; t += rate / 60)
+    if (k.step(c, {}, true, std::round(t * 16) / 16, 1).fan == c.speeds) return t;
+  return 999;
+}
+
+static void lead() {
   Config c;
-  c.pump_mode = PUMP_THRESHOLD;
+  c.ki = 0;
+  CHECK(std::abs(full_speed_at(c, 5) - 85) < 1);   // 100 − 5 °C/мин × 3 мин
+  CHECK(full_speed_at(c, 2) > 93);
+  Controller k;                                    // холодный котёл не обдуваем
+  for (float t = 20; t < 59.9f; t += 0.15f) CHECK(k.step(c, {}, true, t, 1).fan == 0);
+  Controller s;                                    // дрожание показаний — не разгон
+  hold(s, c, 74, 300);
+  for (int i = 0; i < 600; i++) CHECK(s.step(c, {}, true, 74 + (i % 2) * 0.0625f, 1).fan == 1);
+}
+
+static void integral() {
+  Config c;
+  Controller k;
+  CHECK(hold(k, c, 95, 60).fan == 2);
+  CHECK(hold(k, c, 95, 900).fan == 3);             // долго выше рабочей — добавить
+  CHECK(hold(k, c, 85, 900).fan == 2);             // вернулась — снизить
+}
+
+// Грубая модель котла: разгорелся до heat °C/мин, вентилятор снимает тепло.
+// Возвращает наибольшую температуру.
+static float peak(const Config& c, float heat) {
+  const float cooling[] = {0, 2, 4, 8};            // °C/мин при 90 °C
+  Controller k;
+  float t = 55, top = 0, fire = 2;
+  for (int i = 0; i < 3 * 3600; i++) {
+    fire += (heat - fire) / 600;
+    const int fan = k.step(c, {}, true, std::round(t * 16) / 16, 1).fan;
+    t += (fire - cooling[fan] * (t - 20) / 70) / 60;
+    if (t > top) top = t;
+  }
+  return top;
+}
+
+static void boiler_model() {
+  Config c;
+  c.overheat = 115;                                // чтобы сравнить сам ПИД
+  const float with = peak(c, 7), without = [&] {
+    Config p = plain();
+    p.overheat = 115;
+    return peak(p, 7);
+  }();
+  printf("пик: пороги %.1f, с опережением %.1f\n", without, with);
+  CHECK(with < 97 && with < without - 3);
+}
+
+static void runaway() {
+  Config c;
+  Controller k;
+  bool early = false;
+  for (float t = 60; t < 95; t += 6.0f / 60) early |= k.step(c, {}, true, t, 1).runaway;
+  CHECK(early);                                    // до 100 °C ещё есть время
+  CHECK(!hold(k, c, 95, 300).runaway);
+}
+
+static void pump() {
+  Config c = plain();
   Controller k;
   CHECK(!hold(k, c, 54, 1).pump_on);
   CHECK(hold(k, c, 55, 1).pump_on);
   CHECK(hold(k, c, 52.5f, 1).pump_on);
   CHECK(!hold(k, c, 51.9f, 1).pump_on);
-}
-
-static void pump_pid() {
-  Config c;
-  c.speeds = 1;
-  c.stage_on[0] = 115;  // вентилятор не мешает
-  Controller k;
-  CHECK(hold(k, c, 40, 600).pump_pct == 0);
-  Output o = hold(k, c, 58, 1);          // после холода интеграл не «должен»
-  CHECK(o.pump_pct > 23 && o.pump_pct < 26);
-  CHECK(hold(k, c, 58, 300).pump_pct > o.pump_pct + 10);  // интеграл дожимает
-  CHECK(hold(k, c, 80, 3600).pump_pct == 100);
-  CHECK(hold(k, c, 45, 1).pump_pct < 100);  // и не застревает на 100 %
-  CHECK(hold(k, c, 45, 600).pump_pct == 0);
-
-  // реле: доля включённого времени равна заданию
-  Controller r;
-  c.ki = 0;
-  int on = 0, switches = 0;
-  bool prev = false;
-  for (int i = 0; i < 1800; i++) {
-    bool now = r.step(c, {}, true, 60, 1).pump_on;  // 8 * 5 = 40 %
-    on += now;
-    switches += now != prev;
-    prev = now;
-  }
-  CHECK(std::abs(on - 720) < 15);
-  CHECK(switches <= 21);
-  c.kp = 1;  // 5 % от 180 с = 9 с: короче минимального импульса
-  Controller s;
-  for (int i = 0; i < 400; i++) CHECK(!s.step(c, {}, true, 60, 1).pump_on);
-}
-
-static void pump_follows_fan() {
-  Config c;
-  c.pump_target = 80;  // уставка насоса выше порога вентилятора
-  Controller k;
+  c.pump_target = 80;                              // уставка выше порога вентилятора
   Output o = hold(k, c, 65, 1);
-  CHECK(o.fan == 1 && o.pump_pct == 50);
+  CHECK(o.fan == 1 && o.pump_on);
 }
 
 static void safety() {
-  Config c;
+  Config c = plain();
   Controller k;
   Manual off{0, 0};
   Output o = hold(k, c, 90, 1, off);
@@ -98,9 +144,6 @@ static void safety() {
   o = hold(k, c, 96.9f, 1, off);
   CHECK(!o.overheat && o.fan == 0);
 
-  o = hold(k, c, 0, 1, {}, false);
-  CHECK(o.sensor_fault && o.fan == 1 && o.pump_on && o.pump_pct == 100);
-
   Controller f;
   o = hold(f, c, 4, 1, off);
   CHECK(o.frost && o.pump_on && o.fan == 0);
@@ -109,6 +152,22 @@ static void safety() {
 
   Manual max{9, 1};                      // скорость больше, чем есть
   CHECK(hold(f, c, 20, 1, max).fan == 3);
+}
+
+static void sensor_lost() {
+  Config c;
+  Controller cold;
+  Output o = hold(cold, c, 0, 1, {}, false);
+  CHECK(o.sensor_fault && o.fan == 3 && o.pump_on);
+  c.fail_stage = 1;
+  Controller warm;
+  hold(warm, c, 80, 10);
+  CHECK(hold(warm, c, 0, 600, {}, false).fan == 2);   // скорость не снижаем
+  Controller hot;                                     // датчик сгорел от перегрева
+  hold(hot, c, 118, 10);
+  o = hold(hot, c, 0, 600, Manual{0, 0}, false);
+  CHECK(o.overheat && o.fan == 3 && o.pump_on);
+  CHECK(!hold(hot, c, 70, 600).overheat);
 }
 
 static void sensor_filter() {
@@ -123,6 +182,8 @@ static void sensor_filter() {
   s.update(84.5f, 1);
   s.update(85, 1);
   CHECK(s.value() == 85);                // настоящие 85
+  s.update(125, 1);
+  CHECK(s.value() == 125);               // предел шкалы — это горячо, а не обрыв
   for (int i = 0; i < 9; i++) s.update(-127, 1);
   CHECK(s.valid());
   s.update(NAN, 1);
@@ -136,20 +197,24 @@ static void bad_config() {
   c.speeds = 40;
   c.stage_on[1] = 10;
   c.fail_stage = 9;
-  c.pump_mode = 7;
+  c.lead = -5;
   c.overheat = 500;
   c.fan_hyst = -4;
   sanitize(c);
   CHECK(c.speeds == 5 && c.stage_on[1] >= c.stage_on[0] && c.fail_stage == 5);
-  CHECK(c.pump_mode == PUMP_THRESHOLD && c.overheat == 110 && c.fan_hyst > 0);
+  CHECK(c.lead == 0 && c.overheat == 115 && c.fan_hyst > 0);
 }
 
 int main() {
   stages();
-  pump_threshold();
-  pump_pid();
-  pump_follows_fan();
+  down_delay();
+  lead();
+  integral();
+  boiler_model();
+  runaway();
+  pump();
   safety();
+  sensor_lost();
   sensor_filter();
   bad_config();
   printf(failed ? "FAILED: %d\n" : "OK\n", failed);

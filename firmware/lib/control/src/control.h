@@ -23,62 +23,61 @@ class Hysteresis {
 };
 
 // Номер ступени 0..count по возрастающим порогам on[]. Вверх — сразу по
-// порогу, вниз — когда температура опустилась ниже порога ступени на band.
+// порогу. Вниз — когда значение держится ниже порога ступени на band не
+// меньше down_delay секунд подряд.
 class Stages {
  public:
-  int update(float value, const float* on, int count, float band) {
+  int update(float value, const float* on, int count, float band, float down_delay, float dt) {
     if (stage_ > count) stage_ = count;
     while (stage_ < count && value >= on[stage_]) stage_++;
-    while (stage_ > 0 && value < on[stage_ - 1] - band) stage_--;
+    int lower = stage_;
+    while (lower > 0 && value < on[lower - 1] - band) lower--;
+    if (lower == stage_) {
+      below_s_ = 0;
+    } else if ((below_s_ += dt) >= down_delay) {
+      stage_ = lower;
+      below_s_ = 0;
+    }
     return stage_;
   }
-  void set(int stage) { stage_ = stage; }
+  int stage() const { return stage_; }
+  void raise(int stage) { if (stage > stage_) stage_ = stage; }
 
  private:
   int stage_ = 0;
+  float below_s_ = 0;
 };
 
-// ПИД «на охлаждение»: выход 0..100 % растёт, когда температура выше
-// уставки. Производная — по измерению (смена уставки не даёт скачка),
-// интеграл не копится, когда выход уже упёрся в предел.
-class Pid {
+// ПИД для ступенчатой нагрузки: выход — расчётная температура, по которой
+// выбирается ступень. П — сама температура, Д — куда она придёт через lead_s
+// секунд при нынешней скорости роста, И — добавка, пока она держится выше
+// рабочей. При остывании Д не работает: раньше времени скорость не сбрасываем.
+class StagePid {
  public:
-  float update(float value, float target, float kp, float ki, float kd, float dt) {
-    const float error = value - target;
-    float d = 0;
-    if (primed_ && dt > 0) d = (value - prev_) / dt;
-    prev_ = value;
-    primed_ = true;
-    const float base = kp * error + kd * d;
-    const float next = clampf(integral_ + ki * error * dt, 0, 100);
-    const float raw = base + next;
-    const bool windup = (raw > 100 && error > 0) || (raw < 0 && error < 0);
-    if (!windup || next < integral_) integral_ = next;
-    return clampf(base + integral_, 0, 100);
+  static constexpr float RATE_TAU_S = 30;   // сглаживание: шаг DS18B20 — 0,06 °C
+  static constexpr float MAX_LEAD = 40;     // °C
+  static constexpr float MAX_INTEGRAL = 20; // °C
+
+  // ki — °C добавки в минуту на каждый °C выше target
+  float update(float t, float target, float lead_s, float ki, float dt) {
+    if (!primed_) {
+      slow_ = t;
+      primed_ = true;
+    }
+    slow_ += (t - slow_) * clampf(dt / RATE_TAU_S, 0, 1);
+    rate_ = (t - slow_) / RATE_TAU_S;
+    integral_ = clampf(integral_ + ki * (t - target) * dt / 60, 0, MAX_INTEGRAL);
+    return t + clampf(rate_ * lead_s, 0, MAX_LEAD) + integral_;
   }
-  void reset() { integral_ = 0; primed_ = false; }
+  float rate_per_min() const { return rate_ * 60; }
+  void reset() {
+    primed_ = false;
+    rate_ = integral_ = 0;
+  }
 
  private:
-  float integral_ = 0;
-  float prev_ = 0;
+  float slow_ = 0, rate_ = 0, integral_ = 0;
   bool primed_ = false;
-};
-
-// Процент мощности через обычное реле: включено pct % времени каждого окна.
-// Импульсы и паузы короче min_s не делаются — беречь реле и насос.
-class SlowPwm {
- public:
-  bool update(float pct, float window_s, float min_s, float dt) {
-    pos_ += dt;
-    if (pos_ >= window_s) pos_ = 0;
-    float on_s = clampf(pct, 0, 100) / 100 * window_s;
-    if (on_s < min_s) on_s = 0;
-    if (window_s - on_s < min_s) on_s = window_s;
-    return pos_ < on_s;
-  }
-
- private:
-  float pos_ = 0;
 };
 
 // Отсев недостоверных показаний DS18B20: обрыв (-127), мусор и «85,0» —
@@ -89,7 +88,7 @@ class SensorFilter {
  public:
   static constexpr float FAULT_AFTER_S = 10;
   void update(float raw, float dt) {
-    bool ok = raw > -55 && raw < 125;  // NaN здесь тоже даёт false
+    bool ok = raw > -55 && raw <= 125;  // 125 — предел датчика, а не ошибка; NaN даёт false
     if (ok && raw == 85.0f && !(seen_ && value_ > 75 && value_ < 95)) ok = false;
     if (ok) {
       value_ = raw;

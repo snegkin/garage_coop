@@ -4,6 +4,9 @@
   <div>
     <div class="text-muted small">{{ _("Теплоноситель") }}</div>
     <div class="fs-2 lh-1 {{ 'text-danger' if state.alarms }}">{% if state.t is not none %}{{ "%.1f"|format(state.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
+    {% if state.rate is not none and state.rate|abs >= 0.5 %}
+    <div class="small text-muted"><i class="bi bi-arrow-{{ 'up' if state.rate > 0 else 'down' }}" aria-hidden="true"></i> {{ "%.1f"|format(state.rate|abs)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("°C/мин") }}</div>
+    {% endif %}
   </div>
   <div>
     <div class="text-muted small">{{ _("Калорифер") }}</div>
@@ -12,7 +15,7 @@
   <div>
     <div class="text-muted small">{{ _("Насос") }}</div>
     <div class="fs-5"><i class="bi bi-droplet{{ '-fill' if state.pump_on }}" aria-hidden="true"></i>
-      {% if config.pump_mode == 0 %}{{ _("вкл") if state.pump_on else _("выкл") }}{% else %}{{ state.pump_pct }} %{% endif %}</div>
+      {{ _("вкл") if state.pump_on else _("выкл") }}</div>
   </div>
   {% for key, label in (("sensor_return", _("Обратка")), ("sensor_room", _("Воздух"))) if config[key] %}
   <div>

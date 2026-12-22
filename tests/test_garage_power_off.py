@@ -17,6 +17,10 @@ def test_power_off(client, db):
     login(client, "chair", "pass12345")
     page = f"/garages/{g2.id}?tab=account"
     assert "Внести показания" in client.get(page).get_data(as_text=True)
+    # кнопка — в шапке, на любой вкладке
+    assert "Отключён от ЭЭ" in client.get(f"/garages/{g2.id}").get_data(as_text=True)
+    back = client.post(f"/garages/{g1.id}/power-off", data={"power_off": "0", "tab": "account"})
+    assert back.location.endswith("tab=account")
     client.post(f"/garages/{g2.id}/power-off", data={"power_off": "1"})
     db.expire_all()
     garage = db.get(Garage, g2.id)
@@ -34,7 +38,7 @@ def test_power_off(client, db):
     client.post(f"/garages/{g2.id}/electricity/reading/add", data={"reading": "50"})
     assert db.query(ElectricityReading).count() == 0
     body = client.get(page).get_data(as_text=True)
-    assert "Внести показания" not in body and "Снова подключён" in body
+    assert "Внести показания" not in body and "Подключён к ЭЭ" in body
 
     # в реестре и ведомости остаётся
     body = client.get("/garages/").get_data(as_text=True)

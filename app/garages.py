@@ -993,7 +993,8 @@ def set_power_off(garage_id):
             entity_type="garage", entity_id=garage.id)
         database.db_session.commit()
     flash(_("Изменения сохранены."), "success")
-    return redirect(url_for("garages.detail", garage_id=garage_id, tab="account"))
+    # Кнопка в шапке страницы — остаёмся на той же вкладке.
+    return redirect(url_for("garages.detail", garage_id=garage_id, tab=request.form.get("tab") or None))
 
 
 @bp.route("/<int:garage_id>/comment", methods=["POST"])

@@ -27,10 +27,15 @@
 </nav>
 {% endif %}
 
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
   <h3>{{ page_title }}{% if garage.abandoned and is_board() %} <span class="badge text-bg-secondary fs-6 align-middle">{{ _("заброшен") }}</span>{% endif %}{% if garage.power_off and is_owner_or_board %} <span class="badge text-bg-secondary fs-6 align-middle">{{ _("отключён от сети") }}</span>{% endif %}</h3>
   {% if is_board() %}
-  <div class="d-flex gap-2">
+  <div class="d-flex flex-wrap gap-2">
+    <form method="post" action="{{ url_for('garages.set_power_off', garage_id=garage.id) }}" data-ajax>
+      <input type="hidden" name="power_off" value="{{ 0 if garage.power_off else 1 }}">
+      <input type="hidden" name="tab" value="{{ _active_tab }}">
+      <button class="btn btn-outline-secondary" title="{{ _('Показания отключённого от сети гаража не принимаются, взносы — по правилам начисления. Счётчик, прежние начисления и оплаты остаются.') }}">{{ _("Подключён к ЭЭ") if garage.power_off else _("Отключён от ЭЭ") }}</button>
+    </form>
     <form method="post" action="{{ url_for('garages.set_abandoned', garage_id=garage.id) }}" data-ajax>
       <input type="hidden" name="abandoned" value="{{ 0 if garage.abandoned else 1 }}">
       <button class="btn btn-outline-secondary" title="{{ _('Заброшенного гаража нет в сводках и ведомостях, взносы — по правилам начисления. Прежние начисления и оплаты остаются.') }}">{{ _("Снять отметку «заброшен»") if garage.abandoned else _("Заброшен") }}</button>
@@ -555,12 +560,6 @@
   <div class="col-md-6">
     <div class="d-flex justify-content-between align-items-center mb-2">
       <h5 class="mb-0">{{ _("Текущий счётчик") }}</h5>
-      {% if is_board() and (current_meter or garage.power_off) %}
-      <form method="post" action="{{ url_for('garages.set_power_off', garage_id=garage.id) }}" data-ajax>
-        <input type="hidden" name="power_off" value="{{ 0 if garage.power_off else 1 }}">
-        <button class="btn btn-sm btn-outline-secondary" title="{{ _('Показания отключённого от сети гаража не принимаются, взносы — по правилам начисления. Счётчик, прежние начисления и оплаты остаются.') }}">{{ _("Снова подключён") if garage.power_off else _("Отключён от сети") }}</button>
-      </form>
-      {% endif %}
     </div>
     {% if is_board() %}
     <p class="text-muted small mb-2">

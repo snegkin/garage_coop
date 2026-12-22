@@ -1,7 +1,6 @@
 """
-Ролики «сутки / неделя / месяц» из общих снимков регистраторов
-(app/dvr_timelapse.py). По cron раз в сутки, сразу после полуночи, через
-scripts/dvr_timelapse.sh: история общих снимков живёт 27 часов, позже
+Суточные ролики из снимков каждой камеры (app/dvr_timelapse.py). По cron раз в сутки, сразу после полуночи, через
+scripts/dvr_timelapse.sh: история снимков камер живёт 27 часов, позже
 03:00 начало вчерашнего дня уже удалено.
 
 Запуск вручную: python3 scripts/dvr_timelapse.py
@@ -30,12 +29,16 @@ def main() -> int:
             return 1
         failed = False
         for recorder in database.db_session.query(DvrRecorder).order_by(DvrRecorder.id).all():
-            built, errors = dvr_timelapse.update(recorder.id)
-            print(f"[{_stamp()}] {recorder.name}: собрано роликов: {len(built)}"
-                  + (f" ({', '.join(built)})." if built else "."))
-            for error in errors:
-                failed = True
-                print(f"[{_stamp()}] {recorder.name}: не удалось собрать ролик {error}", file=sys.stderr)
+            dvr_timelapse.cleanup(recorder.id, {camera.id for camera in recorder.cameras})
+            built = 0
+            for camera in recorder.cameras:
+                try:
+                    built += dvr_timelapse.update(recorder.id, camera.id)
+                except Exception as exc:  # сбой одной камеры не мешает остальным
+                    failed = True
+                    print(f"[{_stamp()}] {recorder.name} / {camera.label}: не удалось собрать ролик: {exc}",
+                          file=sys.stderr)
+            print(f"[{_stamp()}] {recorder.name}: собрано роликов: {built}.")
         return 1 if failed else 0
 
 

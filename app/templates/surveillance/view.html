@@ -21,10 +21,7 @@
 {% for recorder in recorders %}
 <div class="bg-body p-3 rounded border mb-4">
   <div class="d-flex flex-nowrap justify-content-between align-items-center mb-2">
-    <h5 class="mb-0 me-auto">{{ recorder.name }}</h5>
-    {% if current_user and recorder.cameras %}
-    <a href="{{ url_for('surveillance.timelapse', recorder_id=recorder.id) }}" class="btn btn-link btn-sm p-0 me-2" title="{{ _('Ролики за сутки, неделю, месяц') }}" aria-label="{{ _('Ролики за сутки, неделю, месяц') }}"><i class="bi bi-film" aria-hidden="true"></i></a>
-    {% endif %}
+    <h5 class="mb-0">{{ recorder.name }}</h5>
     {% if current_user and can("equipment") %}
     {% call actions.menu() %}
       {{ actions.modal("#editRecorderModal" ~ recorder.id, "pencil-fill", _("Изменить")) }}
@@ -73,6 +70,9 @@
               <button type="button" class="btn btn-link btn-sm p-0 js-live-toggle" data-camera-id="{{ camera.id }}" title="{{ _('Смотреть вживую') }}" aria-label="{{ _('Смотреть вживую') }}" aria-pressed="false"><i class="bi bi-play-circle" aria-hidden="true"></i></button>
               {% endif %}
               <a href="{{ url_for('surveillance.camera_history', camera_id=camera.id) }}" class="btn btn-link btn-sm p-0" title="{{ _('История') }}" aria-label="{{ _('История') }}"><i class="bi bi-clock-history" aria-hidden="true"></i></a>
+              {% if current_user %}
+              <a href="{{ url_for('surveillance.timelapse', camera_id=camera.id) }}" class="btn btn-link btn-sm p-0" title="{{ _('Ролики за сутки и неделю') }}" aria-label="{{ _('Ролики за сутки и неделю') }}"><i class="bi bi-film" aria-hidden="true"></i></a>
+              {% endif %}
               {% if current_user and can("equipment") %}
               <button type="button" class="btn btn-link btn-sm p-0 js-device-open" data-bs-toggle="modal" data-bs-target="#deviceModal" data-device-url="{{ url_for('surveillance.camera_device', camera_id=camera.id) }}" data-device-title="{{ camera.label }}" title="{{ _('Настройки устройства') }}" aria-label="{{ _('Настройки устройства') }}"><i class="bi bi-sliders" aria-hidden="true"></i></button>
               {% endif %}

@@ -1,38 +1,33 @@
 {% extends "base.html" %}
-{% block title %}{{ _("Ролики: {name}", name=recorder.name) }}{% endblock %}
-{% macro player(video) %}
-<div class="js-frame-step">
-  <video class="w-100 rounded" style="background:#000" controls muted playsinline preload="metadata" data-fps="{{ fps }}"
-         src="{{ url_for('surveillance.timelapse_video', recorder_id=recorder.id, filename=video.name) }}"></video>
-  <div class="d-flex justify-content-center gap-2 mt-1">
-    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="-1" title="{{ _('Предыдущий кадр') }} (,)" aria-label="{{ _('Предыдущий кадр') }}"><i class="bi bi-skip-start-fill" aria-hidden="true"></i></button>
-    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="1" title="{{ _('Следующий кадр') }} (.)" aria-label="{{ _('Следующий кадр') }}"><i class="bi bi-skip-end-fill" aria-hidden="true"></i></button>
-  </div>
-</div>
-{% endmacro %}
+{% block title %}{{ _("Ролики: {name}", name=camera.label) }}{% endblock %}
 {% block content %}
 <a data-back-link data-back-label="&larr; {{ _('Назад') }}" href="{{ url_for('surveillance.view') }}" class="d-inline-block mb-3">&larr; {{ _("Ко всем регистраторам") }}</a>
 
-<h3 class="mb-3">{{ _("Ролики: {name}", name=recorder.name) }}</h3>
+<h3 class="mb-0">{{ _("Ролики: {name}", name=camera.label) }}</h3>
+<div class="text-muted small mb-3">{{ camera.recorder.name }}</div>
 
-{% if not latest %}
+{% if not days %}
 <p class="text-muted">{{ _("Роликов пока нет: они собираются ночью.") }}</p>
-{% endif %}
-
-{% for title, video in latest %}
-<div class="mb-4">
-  <h5>{{ title }} <span class="text-muted small fw-normal">{{ fmt_date(video.first) }}{% if video.last != video.first %} – {{ fmt_date(video.last) }}{% endif %}</span></h5>
-  {{ player(video) }}
+{% else %}
+{% macro src(name) %}{{ url_for('surveillance.timelapse_video', camera_id=camera.id, filename=name) }}{% endmacro %}
+<div class="js-timelapse">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <button type="button" class="btn btn-outline-primary btn-sm" data-days="1">{{ _("Сутки") }}</button>
+    {% if days|length > 1 %}<button type="button" class="btn btn-outline-primary btn-sm" data-days="7">{{ _("Неделя") }}</button>{% endif %}
+    <span class="js-timelapse-day ms-auto">{{ fmt_date(days[-1][1]) }}</span>
+  </div>
+  <video class="w-100 rounded" style="background:#000; max-height:80vh" controls muted playsinline preload="metadata"
+         data-fps="{{ fps }}" src="{{ src(days[-1][0]) }}"></video>
+  <div class="d-flex justify-content-center gap-2 mt-1 mb-3">
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="-1" title="{{ _('Предыдущий кадр') }} (,)" aria-label="{{ _('Предыдущий кадр') }}"><i class="bi bi-skip-start-fill" aria-hidden="true"></i></button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="1" title="{{ _('Следующий кадр') }} (.)" aria-label="{{ _('Следующий кадр') }}"><i class="bi bi-skip-end-fill" aria-hidden="true"></i></button>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% for name, day in days %}
+    <button type="button" class="btn btn-sm btn-outline-secondary{% if loop.last %} active{% endif %}" data-src="{{ src(name) }}">{{ fmt_date(day) }}</button>
+    {% endfor %}
+  </div>
 </div>
-{% endfor %}
-
-{% if days %}
-<h5>{{ _("Прошлые сутки") }}</h5>
-<div class="d-flex flex-wrap gap-2">
-  {% for video in days %}
-  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('surveillance.timelapse', recorder_id=recorder.id, day=video.first.isoformat()) }}">{{ fmt_date(video.first) }}</a>
-  {% endfor %}
-</div>
+<script src="{{ url_for('static', filename='timelapse.js') }}"></script>
 {% endif %}
-{% if latest %}<script src="{{ url_for('static', filename='frame_step.js') }}"></script>{% endif %}
 {% endblock %}

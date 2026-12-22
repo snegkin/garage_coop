@@ -65,7 +65,7 @@ from itertools import groupby
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import create_app, database, dvr_timelapse, notifications
+from app import create_app, database, notifications
 from app.models import DvrCamera
 from app.surveillance import (
     rtsp_url, snapshot_dir, snapshot_path, history_dir,
@@ -74,14 +74,14 @@ from app.surveillance import (
 
 FFMPEG_TIMEOUT_SECONDS = 20
 HISTORY_RETENTION_HOURS = 24  # глубина хранения истории кадров (и по камере, и общей на регистратор)
-# Общие кадры — с запасом: ночная сборка ролика за вчера (scripts/dvr_timelapse.py)
+# Кадры камер — с запасом: ночная сборка роликов за вчера (scripts/dvr_timelapse.py)
 # идёт после полуночи, и начало дня к ней не должно быть удалено. В галерее —
-# по-прежнему сутки (app/surveillance.py: combined_history).
-COMBINED_RETENTION_HOURS = 27
-# В истории общий кадр уменьшен до ширины ролика: подробности есть в истории
+# по-прежнему сутки (app/surveillance.py: _list_history_frames).
+CAMERA_RETENTION_HOURS = 27
+# В истории общий кадр уменьшен: подробности есть в истории
 # самих камер, а в полном размере (5172 точки у шести камер) сутки занимали
 # 187 МБ вместо ~70. Текущий общий кадр остаётся в полном размере.
-COMBINED_HISTORY_WIDTH = dvr_timelapse.WIDTH
+COMBINED_HISTORY_WIDTH = 1920
 # Кадр уменьшается до 75% по каждой стороне (2304×1296 → 1728×972): мелкие
 # детали полного разрешения — шум матрицы/сжатия камеры, а файл (и история
 # за сутки, и общий кадр, собранный из этих же файлов) становится ~в 1,5 раза меньше.
@@ -152,7 +152,7 @@ def _capture(camera: DvrCamera) -> str | None:
         hist_dir = history_dir(camera.recorder_id, camera.id)
         os.makedirs(hist_dir, exist_ok=True)
         shutil.copyfile(target, os.path.join(hist_dir, now.strftime("%Y%m%d_%H%M%S") + ".jpg"))
-        _prune_history(hist_dir, now)
+        _prune_history(hist_dir, now, CAMERA_RETENTION_HOURS)
     except OSError:
         pass
 
@@ -263,7 +263,7 @@ def _update_combined_snapshot(recorder_id: int, cameras: list[DvrCamera]) -> Non
         hist_dir = combined_history_dir(recorder_id)
         os.makedirs(hist_dir, exist_ok=True)
         _save_combined_history(combined_target, os.path.join(hist_dir, now.strftime("%Y%m%d_%H%M%S") + ".jpg"))
-        _prune_history(hist_dir, now, COMBINED_RETENTION_HOURS)
+        _prune_history(hist_dir, now)
     except OSError:
         pass
 

@@ -231,7 +231,9 @@ def _list_history_frames(dir_path: str) -> list[tuple[str, dt.datetime]]:
                 continue  # посторонний файл в папке — пропускаем, не падаем
             frames.append((name, ts))
     frames.sort(key=lambda pair: pair[1], reverse=True)
-    return frames
+    # На диске кадры камер лежат чуть дольше суток — для ночной сборки роликов.
+    # Сутки — от последнего кадра: если съёмка встала, галерея не пустеет.
+    return [f for f in frames if f[1] >= frames[0][1] - dt.timedelta(hours=24)]
 
 
 @bp.route("/cameras/<int:camera_id>/snapshot")
@@ -314,10 +316,7 @@ def combined_history(recorder_id):
     recorder = database.db_session.get(DvrRecorder, recorder_id)
     if recorder is None:
         abort(404)
-    # На диске кадры лежат чуть дольше суток — для ночной сборки роликов.
-    # Сутки — от последнего кадра: если съёмка встала, галерея не пустеет.
     frames = _list_history_frames(combined_history_dir(recorder_id))
-    frames = [f for f in frames if f[1] >= frames[0][1] - dt.timedelta(hours=24)]
     return render_template("surveillance/combined_history.html", recorder=recorder, frames=frames)
 
 
@@ -335,32 +334,27 @@ def combined_history_frame(recorder_id, filename):
     return send_file(path, mimetype="image/jpeg", max_age=3600)
 
 
-@bp.route("/recorders/<int:recorder_id>/timelapse")
+@bp.route("/cameras/<int:camera_id>/timelapse")
 @login_required
-def timelapse(recorder_id):
-    """Ролики из общих снимков (app/dvr_timelapse.py). Только вошедшим: по
-    ним видно, когда чья машина приезжает. ?day=ГГГГ-ММ-ДД — другие сутки."""
-    recorder = database.db_session.get(DvrRecorder, recorder_id)
-    if recorder is None:
+def timelapse(camera_id):
+    """Суточные ролики камеры (app/dvr_timelapse.py). Только вошедшим: по
+    ним видно, когда чья машина приезжает."""
+    camera = database.db_session.get(DvrCamera, camera_id)
+    if camera is None:
         abort(404)
-    videos = dvr_timelapse.videos(recorder_id)
-    days = [v for v in videos if v.kind == "day"]
-    shown = next((v for v in days if v.first.isoformat() == request.args.get("day")), days[0] if days else None)
-    latest = [(_("Сутки"), shown)] if shown else []
-    for kind, title in (("week", _("Неделя")), ("month", _("Месяц"))):
-        latest += [(title, v) for v in videos if v.kind == kind][:1]
-    return render_template("surveillance/timelapse.html", recorder=recorder, latest=latest, fps=dvr_timelapse.FPS,
-                           days=[v for v in days if v is not shown])
+    return render_template("surveillance/timelapse.html", camera=camera, fps=dvr_timelapse.FPS,
+                           days=dvr_timelapse.videos(camera.recorder_id, camera.id))
 
 
-@bp.route("/recorders/<int:recorder_id>/timelapse/<filename>")
+@bp.route("/cameras/<int:camera_id>/timelapse/<filename>")
 @login_required
-def timelapse_video(recorder_id, filename):
-    if database.db_session.get(DvrRecorder, recorder_id) is None:
+def timelapse_video(camera_id, filename):
+    camera = database.db_session.get(DvrCamera, camera_id)
+    if camera is None:
         abort(404)
     if not dvr_timelapse.VIDEO_NAME_RE.match(filename):  # защита от path traversal
         abort(404)
-    path = os.path.join(dvr_timelapse.video_dir(recorder_id), filename)
+    path = os.path.join(dvr_timelapse.video_dir(camera.recorder_id, camera.id), filename)
     if not os.path.exists(path):
         abort(404)
     response = send_file(path, mimetype="video/mp4", max_age=3600)

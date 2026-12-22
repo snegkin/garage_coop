@@ -1150,6 +1150,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Skipped (owner has no account for this fee type): {n}. Accounts are created automatically when a garage owner is added.",
         "Выберите хотя бы один гараж.": "Select at least one garage.",
         "Номер счёта": "Account number",
+        "Изменить номер счёта": "Change account number",
         "Номер счёта обновлён.": "Account number updated.",
         "По умолчанию": "Default",
         "У вида взноса «{name}» нет кода для формулы номера — задайте номер вручную.":

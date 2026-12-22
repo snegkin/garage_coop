@@ -18,20 +18,19 @@
     в т.ч. после удаления приложения).
   Только на сенсорных устройствах (на компьютере не показываем).
   dismissible=true (главная) — всплывающая подсказка поверх страницы, с
-  крестиком (закрытие запоминается в браузере) и хвостиком. Обычно она внизу,
-  над панелью вкладок; если нажимать надо в верхней панели браузера (меню ⋮
-  в Chrome, «Поделиться» на iPad и в Chrome на iPhone) — вверху справа,
-  хвостиком к этой кнопке (.is-top, см. pointToTop).
+  крестиком (закрытие запоминается в браузере) и хвостиком. Обычно она под
+  шапкой, хвостиком к логотипу; если нажимать надо в верхней панели браузера
+  (меню ⋮ в Chrome, «Поделиться» на iPad и в Chrome на iPhone) — у самого
+  верха, хвостиком к этой кнопке (.to-browser, см. pointToBrowser).
   dismissible=false (профиль) — обычный блок в потоке страницы.
 #}
 {% if dismissible %}
 <style>
 /* z-index ниже выпадающих меню шапки (1000) и выдвижного меню (1045). */
 .install-tip {
-  --tail-x: 50%;
+  --tail-x: 1.4rem;
   position: fixed; left: .75rem; right: .75rem; z-index: 990;
-  bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 1rem);
-  max-width: 24rem; margin: 0 auto; padding: .9rem;
+  top: 4rem; max-width: 24rem; padding: .9rem;
   background: var(--bs-body-bg); color: var(--bs-body-color);
   border: 1px solid var(--bs-border-color); border-radius: 1rem;
   box-shadow: 0 .5rem 1.75rem rgba(0, 0, 0, .28);
@@ -39,19 +38,14 @@
 }
 /* Хвостик — повёрнутый квадрат, видны две его стороны. */
 .install-tip::after {
-  content: ""; position: absolute; left: var(--tail-x); bottom: -.5rem;
+  content: ""; position: absolute; left: var(--tail-x); top: -.5rem;
   width: .9rem; height: .9rem; margin-left: -.45rem;
-  background: inherit; border: solid var(--bs-border-color); border-width: 0 1px 1px 0;
+  background: inherit; border: solid var(--bs-border-color); border-width: 1px 0 0 1px;
   transform: rotate(45deg);
 }
-.install-tip.is-top { top: .75rem; bottom: auto; margin-right: 0; --tail-x: calc(100% - 1.4rem); }
-.install-tip.is-top::after { top: -.5rem; bottom: auto; border-width: 1px 0 0 1px; }
+.install-tip.to-browser { top: .75rem; margin-left: auto; --tail-x: calc(100% - 1.4rem); }
 .install-tip pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Нижней панели вкладок на широком экране нет. */
-@media (min-width: 992px) { .install-tip:not(.is-top) { bottom: 1.25rem; } }
-/* Над пузырями чатов, а не под ними. */
-body:has(.chat-widget-bubble) .install-tip:not(.is-top) { bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 4.75rem); }
-@keyframes install-tip-in { from { opacity: 0; transform: translateY(.75rem); } }
+@keyframes install-tip-in { from { opacity: 0; transform: translateY(-.75rem); } }
 @media (prefers-reduced-motion: reduce) { .install-tip { animation: none; } }
 @media print { .install-tip { display: none !important; } }
 </style>
@@ -137,10 +131,10 @@ body:has(.chat-widget-bubble) .install-tip:not(.is-top) { bottom: calc(var(--bot
     }, 4000);
   }
   var closeBtn = document.getElementById("installAppClose");
-  // Подсказка — вверху, хвостиком к кнопке в верхней панели браузера
+  // Подсказка — у самого верха, хвостиком к кнопке в панели браузера
   // (в профиле, где блок обычный, класс ни на что не влияет).
-  function pointToTop(on) {
-    box.firstElementChild.classList.toggle("is-top", on);
+  function pointToBrowser(on) {
+    box.firstElementChild.classList.toggle("to-browser", on);
   }
   // Где баннер вообще уместен: только на телефонах/планшетах (на компьютере
   // Chrome тоже предлагает установку, но «на телефон» там лишнее); на главной
@@ -159,7 +153,7 @@ body:has(.chat-widget-bubble) .install-tip:not(.is-top) { bottom: calc(var(--bot
     deferredPrompt = e;
     document.getElementById("installAppMenu").hidden = true;
     document.getElementById("installAppPrompt").hidden = false;
-    pointToTop(false);
+    pointToBrowser(false);
     box.hidden = false;
   });
   document.getElementById("installAppBtn").addEventListener("click", function () {
@@ -187,7 +181,7 @@ body:has(.chat-widget-bubble) .install-tip:not(.is-top) { bottom: calc(var(--bot
   if (ios && allowed && !localStorage.getItem(INSTALLED_KEY)) {
     document.getElementById("installAppIos").hidden = false;
     // «Поделиться» внизу экрана — только в Safari на iPhone.
-    pointToTop(!/iPhone|iPod/.test(navigator.userAgent) || /CriOS/.test(navigator.userAgent));
+    pointToBrowser(!/iPhone|iPod/.test(navigator.userAgent) || /CriOS/.test(navigator.userAgent));
     box.hidden = false;
   }
 
@@ -251,7 +245,7 @@ body:has(.chat-widget-bubble) .install-tip:not(.is-top) { bottom: calc(var(--bot
         if (deferredPrompt) return;  // событие успело прийти, пока ждали ответа
         if (isChrome()) {
           document.getElementById("installAppMenu").hidden = false;
-          pointToTop(true);
+          pointToBrowser(true);
           box.hidden = false;
         } else {
           showOtherBrowser();

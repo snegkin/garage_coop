@@ -59,19 +59,7 @@
   {% if "retro" in parts and retro.groups %}
   {% set n.i = n.i + 1 %}
   <h2 class="print-section">{{ n.i }}. {{ _("Расходы {year} года вне сметы — на одобрение", year=year) }}</h2>
-  <p class="print-note">{{ _("Этих расходов не было в утверждённой смете {year} года. Правление просит общее собрание одобрить их задним числом. Деньги уже потрачены, в смету {next} года они не входят.", year=year, next=next_year) }}</p>
-  <table class="print-table">
-    <thead><tr><th>{{ _("Что сделано") }}</th><th>{{ _("Дата") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
-    <tbody>
-      {% for g in retro.groups %}
-      <tr class="group"><td>{{ g.name }}</td><td></td><td class="num">{{ fmt2(g.total) }}</td></tr>
-      {% for e in g.expenses %}
-      <tr class="sub"><td>{{ e.what }}</td><td>{{ fmt_date(e.date) }}</td><td class="num">{{ fmt2(e.amount) }}</td></tr>
-      {% endfor %}
-      {% endfor %}
-    </tbody>
-    <tfoot><tr><td>{{ _("Итого") }}</td><td></td><td class="num">{{ fmt2(retro.total) }}</td></tr></tfoot>
-  </table>
+  {% include "annual_reports/_print_retro.html" %}
   {% endif %}
 
   {% if "collection" in parts and (progress or debts.by_type) %}
@@ -106,35 +94,7 @@
   {% set nb = next_budget %}
   {% set n.i = n.i + 1 %}
   <h2 class="print-section">{{ n.i }}. {{ _("Смета на {year} год", year=next_year) if frozen else _("Проект сметы на {year} год", year=next_year) }}</h2>
-  {% if nb.sections %}
-  <p class="print-note">{{ _("Разделы предлагаемой сметы; рядом — план и фактические расходы по тому же разделу в {year} году, чтобы было видно, откуда взяты суммы.", year=year) }}</p>
-  <table class="print-table">
-    <thead><tr><th>{{ _("Раздел сметы") }}</th><th class="num">{{ _("План {year}, ₽", year=year) }}</th><th class="num">{{ _("Факт {year}, ₽", year=year) }}</th><th class="num">{{ _("План {year}, ₽", year=next_year) }}</th></tr></thead>
-    <tbody>
-      {% for s in nb.sections %}
-      <tr class="{{ 'group' if 'next_items' in parts }}">
-        <td>{{ s.name }}{% if s.is_target %} ({{ _("целевой") }}){% endif %}
-          {% if s.note %}<div class="print-cell-note">{{ s.note }}</div>{% endif %}</td>
-        <td class="num">{{ fmt2(s.prev_plan) if s.prev_plan is not none else "—" }}</td>
-        <td class="num">{{ fmt2(s.prev_fact) if s.prev_fact is not none else "—" }}</td>
-        <td class="num">{{ fmt2(s.amount) }}</td>
-      </tr>
-      {% if "next_items" in parts %}
-      {% for item in s["items"] %}
-      <tr class="sub"><td>{{ item.name }}{% if item.quantity and item.price %} ({{ "%g"|format(item.quantity) }} × {{ fmt2(item.price) }}){% endif %}</td><td></td><td></td><td class="num">{{ fmt2(item.amount) }}</td></tr>
-      {% endfor %}
-      {% endif %}
-      {% endfor %}
-    </tbody>
-    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(plan_fact.plan) if plan_fact.plan else "—" }}</td><td class="num">{{ fmt2(plan_fact.fact) if plan_fact.sections else "—" }}</td><td class="num">{{ fmt2(nb.total) }}</td></tr></tfoot>
-  </table>
-  <p class="print-note">
-    {{ _("Членские разделы — {membership} ₽, целевые — {target} ₽.", membership=fmt2(nb.membership), target=fmt2(nb.target)) }}
-    {% if nb.land %}{{ _("Земельный налог — {amount} ₽: в смете, но начисляется отдельным взносом.", amount=fmt2(nb.land)) }}{% endif %}
-  </p>
-  {% else %}
-  <p class="print-note">{{ _("Смета на {year} год ещё не составлена.", year=next_year) }}</p>
-  {% endif %}
+  {% include "annual_reports/_print_next_budget.html" %}
   {% endif %}
 
   {% if "fees" in parts %}

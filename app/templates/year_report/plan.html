@@ -25,12 +25,21 @@
 <a href="{{ url_for('year_report.view', year=year) }}" class="d-inline-block mb-3" data-back-link data-back-label="&larr; {{ _('Назад') }}">&larr; {{ _("К финансам за {year} год", year=year) }}</a>
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
   <h3 class="mb-0">{{ _("Смета на {year} год", year=year) }}</h3>
+  <div class="d-flex flex-wrap align-items-center gap-2">
+  {% if feature_on("meetings") %}
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('annual_reports.view', report_id=annual_report.id) if annual_report else url_for('annual_reports.create', year=year - 1) }}"
+     title="{{ _('Смета утверждается собранием вместе с годовым отчётом') }}"><i class="bi bi-file-earmark-text me-1" aria-hidden="true"></i>{{ _("Годовой отчёт за {year} год", year=year - 1) if annual_report else _("Составить отчёт за {year} год", year=year - 1) }}</a>
+  {% endif %}
+  {% if sections %}
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('year_report.plan_print', year=year) }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
+  {% endif %}
   <form method="get" class="d-flex align-items-center gap-2">
     <label class="form-label mb-0 small text-muted" for="planYear">{{ _("Год") }}</label>
     <select class="form-select form-select-sm" style="width:auto" id="planYear" name="year" onchange="this.form.submit()">
       {% for y in years %}<option value="{{ y }}" {{ "selected" if y == year }}>{{ y }}</option>{% endfor %}
     </select>
   </form>
+  </div>
 </div>
 
 {% set owed_total = reimbursements|sum(attribute="owed") %}

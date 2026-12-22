@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% import "legal_docs/_macros.html" as legal %}
+{% set doc_title = _("Смета на {year} год", year=next_year) if frozen else _("Проект сметы на {year} год", year=next_year) %}
+{% block title %}{{ doc_title }} — {{ _("печать") }}{% endblock %}
+{% block content %}
+{# Печать одной сметы (budget_plan.plan_print) — те же таблицы, что в печати
+   годового отчёта. Утверждённая собранием смета печатается как утверждена. #}
+{% macro part_box(key, label) %}
+<div class="form-check form-check-inline mb-0">
+  <input class="form-check-input" type="checkbox" id="pp-{{ key }}" name="{{ key }}" value="1" {{ "checked" if key in parts }} onchange="this.form.submit()">
+  <input type="hidden" name="{{ key }}" value="0">
+  <label class="form-check-label" for="pp-{{ key }}">{{ label }}</label>
+</div>
+{% endmacro %}
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3 no-print">
+  <h3 class="mb-0">{{ doc_title }} — {{ _("печать") }}</h3>
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    {{ legal.facsimile_toggle() }}
+    <button class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('year_report.plan_view', year=next_year) }}">{{ _("Назад") }}</a>
+  </div>
+  <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
+    <input type="hidden" name="year" value="{{ next_year }}">
+    {{ part_box("next_items", _("позиции новой сметы")) }}
+    {{ part_box("fees", _("взносы")) }}
+    {% if retro.groups %}{{ part_box("retro", _("вне сметы на одобрение")) }}{% endif %}
+  </form>
+</div>
+
+{% include "year_report/_print_style.html" %}
+
+<div class="legal-print">
+  {% include "legal_docs/_letterhead.html" %}
+  <p class="print-title mt-4">{{ doc_title }}</p>
+  <p class="print-meta">
+    {%- if frozen %}{{ _("утверждена общим собранием {date}", date=fmt_date(report.approved_on)) }} · {% elif report.meeting %}{{ _("к общему собранию {date}", date=fmt_date(report.meeting.date)) }} · {% endif -%}
+    {{ _("по состоянию на") }} {{ fmt_date(today) }}</p>
+  {% set nb = next_budget %}
+  {% include "annual_reports/_print_next_budget.html" %}
+
+  {% if "fees" in parts %}
+  <h2 class="print-section">{{ _("Взносы на {year} год", year=next_year) }}</h2>
+  {% set fees_print = True %}
+  {% include "annual_reports/_fees_table.html" %}
+  {% endif %}
+
+  {% if "retro" in parts and retro.groups %}
+  <h2 class="print-section">{{ _("Расходы {year} года вне сметы — на одобрение", year=year) }}</h2>
+  {% include "annual_reports/_print_retro.html" %}
+  {% endif %}
+
+  {{ legal.signature_block(chairman, today, stamp=False) }}
+</div>
+{% endblock %}

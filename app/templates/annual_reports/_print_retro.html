@@ -1,0 +1,15 @@
+{# Траты года вне сметы — на одобрение собранием: печать годового отчёта и
+   печать сметы (budget_plan.plan_print). Ожидает retro, year, next_year. #}
+  <p class="print-note">{{ _("Этих расходов не было в утверждённой смете {year} года. Правление просит общее собрание одобрить их задним числом. Деньги уже потрачены, в смету {next} года они не входят.", year=year, next=next_year) }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Что сделано") }}</th><th>{{ _("Дата") }}</th><th class="num">{{ _("Сумма, ₽") }}</th></tr></thead>
+    <tbody>
+      {% for g in retro.groups %}
+      <tr class="group"><td>{{ g.name }}</td><td></td><td class="num">{{ fmt2(g.total) }}</td></tr>
+      {% for e in g.expenses %}
+      <tr class="sub"><td>{{ e.what }}</td><td>{{ fmt_date(e.date) }}</td><td class="num">{{ fmt2(e.amount) }}</td></tr>
+      {% endfor %}
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td></td><td class="num">{{ fmt2(retro.total) }}</td></tr></tfoot>
+  </table>

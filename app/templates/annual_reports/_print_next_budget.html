@@ -1,0 +1,31 @@
+{# Смета N+1 таблицей: печать годового отчёта и печать сметы
+   (budget_plan.plan_print). Ожидает nb, plan_fact, parts, year, next_year. #}
+  {% if nb.sections %}
+  <p class="print-note">{{ _("Разделы предлагаемой сметы; рядом — план и фактические расходы по тому же разделу в {year} году, чтобы было видно, откуда взяты суммы.", year=year) }}</p>
+  <table class="print-table">
+    <thead><tr><th>{{ _("Раздел сметы") }}</th><th class="num">{{ _("План {year}, ₽", year=year) }}</th><th class="num">{{ _("Факт {year}, ₽", year=year) }}</th><th class="num">{{ _("План {year}, ₽", year=next_year) }}</th></tr></thead>
+    <tbody>
+      {% for s in nb.sections %}
+      <tr class="{{ 'group' if 'next_items' in parts }}">
+        <td>{{ s.name }}{% if s.is_target %} ({{ _("целевой") }}){% endif %}
+          {% if s.note %}<div class="print-cell-note">{{ s.note }}</div>{% endif %}</td>
+        <td class="num">{{ fmt2(s.prev_plan) if s.prev_plan is not none else "—" }}</td>
+        <td class="num">{{ fmt2(s.prev_fact) if s.prev_fact is not none else "—" }}</td>
+        <td class="num">{{ fmt2(s.amount) }}</td>
+      </tr>
+      {% if "next_items" in parts %}
+      {% for item in s["items"] %}
+      <tr class="sub"><td>{{ item.name }}{% if item.quantity and item.price %} ({{ "%g"|format(item.quantity) }} × {{ fmt2(item.price) }}){% endif %}</td><td></td><td></td><td class="num">{{ fmt2(item.amount) }}</td></tr>
+      {% endfor %}
+      {% endif %}
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(plan_fact.plan) if plan_fact.plan else "—" }}</td><td class="num">{{ fmt2(plan_fact.fact) if plan_fact.sections else "—" }}</td><td class="num">{{ fmt2(nb.total) }}</td></tr></tfoot>
+  </table>
+  <p class="print-note">
+    {{ _("Членские разделы — {membership} ₽, целевые — {target} ₽.", membership=fmt2(nb.membership), target=fmt2(nb.target)) }}
+    {% if nb.land %}{{ _("Земельный налог — {amount} ₽: в смете, но начисляется отдельным взносом.", amount=fmt2(nb.land)) }}{% endif %}
+  </p>
+  {% else %}
+  <p class="print-note">{{ _("Смета на {year} год ещё не составлена.", year=next_year) }}</p>
+  {% endif %}

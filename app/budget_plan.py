@@ -28,7 +28,7 @@ from . import audit, database
 from .accounting import cooperative_balance
 from .auth import roles_required
 from .i18n import translate as _
-from .models import BankAccount, BudgetItem, BudgetSection, Expense, FeeType, MemberAccount, Person, RoleEnum
+from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, Expense, FeeType, MemberAccount, Person, RoleEnum
 from .year_report import (
     _plan_fact, _redirect_back, bp, cap, guess_section_target, is_land_tax_section, is_target_fee, owed_people,
     parse_money,
@@ -184,7 +184,35 @@ def plan_view():
         bank_balance=cooperative_balance(), bank_balance_date=max(balance_dates) if balance_dates else None,
         reimburse_section=REIMBURSE_SECTION,
         retro=retro_candidates(year - 1),
+        annual_report=_annual_report(year - 1),
     )
+
+
+def _annual_report(year: int) -> AnnualReport | None:
+    return database.db_session.query(AnnualReport).filter_by(year=year).first()
+
+
+PLAN_PRINT_PARTS = {"next_items", "fees", "retro"}
+
+
+@bp.route("/plan/print")
+@roles_required(RoleEnum.CHAIRMAN)
+def plan_print():
+    """Печать одной сметы года — без остального годового отчёта, даже если
+    он ещё не начат. Смета, утверждённая собранием, печатается из снимка
+    отчёта, как утверждена, а не из текущих правок."""
+    from .annual_reports import report_data
+    year = request.args.get("year", type=int) or dt.date.today().year + 1
+    # Отчёта за прошлый год нет — временный, в базу не попадает.
+    report = _annual_report(year - 1) or AnnualReport(year=year - 1, status=AnnualReport.STATUS_DRAFT)
+    if any(part in request.args for part in PLAN_PRINT_PARTS):
+        parts = {part for part in PLAN_PRINT_PARTS if request.args.get(part) == "1"}
+    else:
+        parts = set(PLAN_PRINT_PARTS)
+    data = report_data(report)
+    return render_template(
+        "year_report/plan_print.html", report=report, parts=parts, d=data, today=dt.date.today(),
+        chairman=database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first(), **data)
 
 
 # --- Позиции ----------------------------------------------------------------

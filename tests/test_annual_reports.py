@@ -409,3 +409,32 @@ def test_retro_approval_in_report_and_frozen(db, client):
     db.commit()
     printed = client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
     assert "Скамейка у ворот" in printed and "02.08.2026" in printed
+
+
+def test_budget_printed_alone(db, client):
+    """Печать одной сметы: без отчёта — проект (отчёт при этом не
+    создаётся), после утверждения — в утверждённом виде."""
+    from decimal import Decimal
+    from app.models import BudgetItem
+    report = _report_with_next_budget(db, client)
+    plan = client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    assert "/year-report/plan/print?year=2027" in plan and f'/annual-reports/{report.id}"' in plan
+    printed = client.get("/year-report/plan/print?year=2027").get_data(as_text=True)
+    assert "Проект сметы на 2027 год" in printed and "Щебень" in printed and "Взносы на 2027 год" in printed
+    assert "Отчёт председателя" not in printed
+    short = client.get("/year-report/plan/print?year=2027&next_items=0&fees=0").get_data(as_text=True)
+    assert "Ремонт дороги" in short and "Щебень" not in short and "Взносы на 2027 год" not in short
+
+    for status in ("board", "approved"):
+        client.post(f"/annual-reports/{report.id}/status", data={"status": status})
+    db.query(BudgetItem).filter_by(year=2027, name="Щебень").one().amount = Decimal("9000")
+    db.commit()
+    printed = client.get("/year-report/plan/print?year=2027").get_data(as_text=True)
+    assert "утверждена общим собранием" in printed and "Проект сметы" not in printed
+    assert "8000,00" in printed and "9000,00" not in printed
+
+    db.delete(db.get(AnnualReport, report.id))
+    db.commit()
+    assert "Проект сметы на 2027 год" in client.get("/year-report/plan/print?year=2027").get_data(as_text=True)
+    assert db.query(AnnualReport).count() == 0
+    assert "Составить отчёт за 2026 год" in client.get("/year-report/plan?year=2027").get_data(as_text=True)

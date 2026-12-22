@@ -5,6 +5,8 @@
 {% set table = "print-table" if money_print else "table table-sm mb-3" %}
 {% set note = "print-note" if money_print else "small text-muted mb-0" %}
 {% set names = {"needs": _("Взносы на нужды кооператива"), "land_tax": _("Земельный налог"), "electricity": _("Электроэнергия")} %}
+{% set uses = {"rest": _("гаражи по счётчикам и прочее"), "meters": _("потребление самих счётчиков"), "lighting": _("наружное освещение"), "losses": _("потери в линии")} %}
+{% set estimated = namespace(v=False) %}
 <table class="{{ table }}">
   <thead><tr><th>{{ _("Направление") }}</th><th class="{{ num }}">{{ _("Собрано, ₽") }}</th><th class="{{ num }}">{{ _("Потрачено, ₽") }}</th><th class="{{ num }}">{{ _("Разница, ₽") }}</th></tr></thead>
   <tbody>
@@ -13,10 +15,14 @@
     {% for k in r.kinds %}
     <tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ k.name }}</td><td class="{{ num }}">{{ fmt2(k.amount) }}</td><td></td><td></td></tr>
     {% endfor %}
+    {% for u in r.uses or [] %}{% set estimated.v = True %}
+    <tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ uses[u.key] }}</td><td></td><td class="{{ num }}">≈ {{ fmt2(u.amount) }}</td><td></td></tr>
+    {% endfor %}
     {% endfor %}
   </tbody>
   <tfoot><tr{% if not money_print %} class="fw-bold border-top"{% endif %}><td>{{ _("Итого") }}</td><td class="{{ num }}">{{ fmt2(money.received) }}</td><td class="{{ num }}">{{ fmt2(money.spent) }}</td><td class="{{ num }}">{{ fmt2(money.result) }}</td></tr></tfoot>
 </table>
+{% if estimated.v %}<p class="{{ 'print-note' if money_print else 'small text-muted' }}">{{ _("Куда ушла электроэнергия — оценка. Счётчики в гаражах и наружное освещение потребляют её сами: в показания членов это не попадает, платит кооператив.") }}</p>{% endif %}
 {% if money.closing is not none %}
 <table class="{{ table }}">
   <tbody>

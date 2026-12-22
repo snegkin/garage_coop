@@ -940,8 +940,8 @@ def test_own_funds_expense_is_owed_until_reimbursed(app, db, client):
 def test_electricity_breakdown_losses_and_meter_self_consumption(app, db):
     """Состав оплаты поставщику электроэнергии: потери (процент из
     настроек, уже внутри суммы счёта) и собственное потребление счётчиков
-    (гаражи со счётчиком × Вт × часы с 1 января по дату просмотра × текущий
-    тариф поставщика) — только расчёт, без новых расходов."""
+    (подключённые гаражи со счётчиком × Вт × часы оплаченных месяцев × тариф
+    поставщика в этих месяцах) — только расчёт, без новых расходов."""
     from app.models import (
         ElectricityMeter, ElectricitySettings, ElectricityTariff, ElectricityTariffKind, ExpenseKind, Garage,
     )
@@ -959,7 +959,11 @@ def test_electricity_breakdown_losses_and_meter_self_consumption(app, db):
         db.flush()
         db.add(ElectricityMeter(garage_id=garage.id, meter_number=f"m{n}"))
     db.add(Garage(number="4", area_sqm=Decimal("24")))  # без счётчика — не считается
-    db.add(Expense(counterparty_id=tns.id, date=dt.date(2026, 3, 31), amount=Decimal("10233.00"),
+    unplugged = Garage(number="5", area_sqm=Decimal("24"), power_off=True)  # отключён — тоже
+    db.add(unplugged)
+    db.flush()
+    db.add(ElectricityMeter(garage_id=unplugged.id, meter_number="m5"))
+    db.add(Expense(counterparty_id=tns.id, date=dt.date(2026, 1, 31), amount=Decimal("10233.00"),
                    category="Электроэнергия", kind=ExpenseKind.CHARGE))
     db.commit()
 
@@ -980,10 +984,19 @@ def test_electricity_breakdown_losses_and_meter_self_consumption(app, db):
         el = _electricity_breakdown(2026, today=dt.date(2026, 1, 10))
     assert el["lighting_w"] == Decimal("190")
     assert Decimal("160") < el["dark_hours"] < Decimal("175")   # ~16,8 ч тьмы в сутки в январе на 57,6°
-    assert el["lighting"] == (el["lighting_kwh"] * Decimal("6.30")).quantize(Decimal("0.01"))
+    assert abs(el["lighting"] - el["lighting_kwh"] * Decimal("6.30")) < Decimal("0.05")
     assert el["rest"] == el["total"] - el["losses"] - el["meters"] - el["lighting"]
     with app.test_request_context("/year-report/"):
         assert _electricity_breakdown(2025, today=dt.date(2026, 1, 10)) is None  # счетов за год нет
+
+    # Счёт только за январь: дальше января не считаем, тариф — свой на каждый период.
+    db.add(ElectricityTariff(kind=ElectricityTariffKind.SUPPLIER, rate=Decimal("10"), effective_date=dt.date(2026, 1, 22)))
+    db.commit()
+    with app.test_request_context("/year-report/"):
+        el = _electricity_breakdown(2026, today=dt.date(2026, 6, 1))
+    assert el["until"] == dt.date(2026, 1, 31) and el["hours"] == 744
+    assert el["meters"] == Decimal("33.45")            # 6 Вт × (504 ч × 6,30 + 240 ч × 10)
+    assert el["text"]["tariff"] == "6,30 / 10,00"
 
 
 def test_parse_lighting_and_night_hours():

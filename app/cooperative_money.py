@@ -45,13 +45,14 @@ def _cash_paid(year: int) -> Decimal:
     return sum((p.amount for p in payments if not p.offset_payments and p.comment != GIFT_SETTLEMENT_COMMENT), ZERO)
 
 
-def _directions(income: dict, spending: dict) -> list[dict]:
+def _directions(year: int, income: dict, spending: dict) -> list[dict]:
     """Собрано и потрачено по трём направлениям: взносы на нужды
-    кооператива (по видам), земельный налог, электроэнергия."""
-    from .year_report import is_land_tax_section
+    кооператива (по видам), земельный налог, электроэнергия (с оценкой, на
+    что ушла: гаражи, сами счётчики, наружное освещение, потери)."""
+    from .year_report import _electricity_breakdown, is_land_tax_section
 
     supplier_id = get_electricity_settings().supplier_id
-    rows = {key: {"key": key, "received": ZERO, "spent": ZERO, "kinds": []}
+    rows = {key: {"key": key, "received": ZERO, "spent": ZERO, "kinds": [], "uses": []}
             for key in ("needs", "land_tax", "electricity")}
     for r in income["rows"]:
         key = r["code"] if r["code"] in ("land_tax", "electricity") else "needs"
@@ -66,6 +67,10 @@ def _directions(income: dict, spending: dict) -> list[dict]:
             else:
                 key = "land_tax" if is_land_tax_section(group["name"]) else "needs"
             rows[key]["spent"] += e.amount
+    power = _electricity_breakdown(year)
+    if power is not None and power["total"] == rows["electricity"]["spent"]:
+        rows["electricity"]["uses"] = [{"key": key, "amount": power[key]}
+                                       for key in ("rest", "meters", "lighting", "losses") if power[key]]
     for row in rows.values():
         row["diff"] = row["received"] - row["spent"]
     return [row for row in rows.values() if row["received"] or row["spent"]]
@@ -94,7 +99,7 @@ def money_data(report: AnnualReport, income: dict, spending: dict) -> dict:
     opening = report.opening_balance if report.opening_balance is not None else carried
     received, spent = income["total"]["received"], spending["total"]
     data = {"date": day, "opening": opening, "carried": carried, "received": received, "spent": spent,
-            "result": received - spent, "directions": _directions(income, spending), "closing": None}
+            "result": received - spent, "directions": _directions(year, income, spending), "closing": None}
     # Наличные копятся от отчёта к отчёту: в первом — только движение года.
     cash = (previous["cash"] if previous is not None else ZERO) + income["cash_received"] - _cash_paid(year)
     advances = debts = ZERO

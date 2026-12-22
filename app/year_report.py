@@ -20,6 +20,7 @@ Expense, сгруппированные по статьям).
 приводится к статье справочника ExpenseCategory (normalize_category) — исторические
 «электротовары»/«Хостинг»/«штраф» и т.п. попадают в общие статьи.
 """
+import calendar
 import csv
 import datetime as dt
 import io
@@ -35,7 +36,7 @@ from sqlalchemy.orm import selectinload
 
 from . import audit, database, gifts
 from .accounting import (
-    available_statement_lines, counterparty_amount_to_pay, counterparty_balance, current_tariff, expense_refs,
+    available_statement_lines, counterparty_amount_to_pay, counterparty_balance, expense_refs,
     ref_in_text, get_electricity_settings, lighting_watts, outdoor_lighting,
     night_hours, pay_counterparty,
     reallocate_counterparty_expenses,
@@ -44,7 +45,7 @@ from .auth import roles_required
 from .i18n import translate as _
 from .models import (
     BankAccount, BankStatementLine, BudgetItem, BudgetSection, Charge, ChargeAllocation, Cooperative, Counterparty,
-    CounterpartyPayment, CsvImportProfile, ElectricityMeter, ExpenseAllocation, ElectricityTariffKind, Expense, ExpenseCategory, ExpenseKind,
+    CounterpartyPayment, CsvImportProfile, ElectricityMeter, ExpenseAllocation, ElectricityTariff, ElectricityTariffKind, Expense, ExpenseCategory, ExpenseKind,
     FeeType, Garage, MasterMeterReading, MemberAccount, Payment, PaymentRegistryEntry, Person, RoleEnum,
 )
 
@@ -949,18 +950,38 @@ def _spending(year: int) -> dict:
     return {"groups": ordered, "total": total, "unpaid": unpaid, "not_via_bank": not_via_bank}
 
 
+def _supplier_rates(start: dt.date, end: dt.date) -> list[tuple[dt.date, dt.date, Decimal]]:
+    """Период, разбитый по датам смены тарифа поставщика: [(с, по, ₽/кВт·ч)].
+    Дни до первого известного тарифа считаются по нему же."""
+    tariffs = (
+        database.db_session.query(ElectricityTariff)
+        .filter(ElectricityTariff.kind == ElectricityTariffKind.SUPPLIER, ElectricityTariff.effective_date <= end)
+        .order_by(ElectricityTariff.effective_date, ElectricityTariff.id).all()
+    )
+    by_date = {t.effective_date: t.rate for t in tariffs}  # на одну дату действует последняя запись
+    dates = sorted(by_date)
+    parts = []
+    for i, date in enumerate(dates):
+        since = start if i == 0 else max(start, date)
+        until = dates[i + 1] - dt.timedelta(days=1) if i + 1 < len(dates) else end
+        if since <= until:
+            parts.append((since, until, by_date[date]))
+    return parts
+
+
 def _electricity_breakdown(year: int, today: dt.date | None = None) -> dict | None:
     """Из чего складывается оплата поставщику электроэнергии за год — только
     для наглядности, ничего не заводится и в смету не закладывается.
-    Считается на дату просмотра по текущим настройкам (ElectricitySettings):
+    Считается по настройкам (ElectricitySettings) за месяцы, за которые есть
+    счета, по тарифу поставщика, действовавшему в каждом из них:
     - потери в линии — процент, который энергосбыт добавляет к объёму:
       из суммы счетов это amount × p / (100 + p);
-    - собственное потребление счётчиков — гаражи со счётчиком × Вт × часы с
-      1 января по дату просмотра (прошлый год — целиком) × текущий тариф
-      поставщика: приборы учёта его не считают, а энергосбыт выставляет;
+    - собственное потребление счётчиков — гаражи со счётчиком, подключённые
+      к сети, × Вт × часы × тариф: приборы учёта его не считают, а
+      энергосбыт выставляет;
     - наружное освещение — суммарная мощность фонарей
       (ElectricitySettings.outdoor_lighting) × тёмные часы на широте
-      кооператива за тот же период × текущий тариф поставщика;
+      кооператива × тариф;
     - остальное — потребление гаражей по счётчикам и прочее.
     None — поставщик не указан или расходов на него за год нет."""
     today = today or dt.date.today()
@@ -981,37 +1002,43 @@ def _electricity_breakdown(year: int, today: dt.date | None = None) -> dict | No
     percent = settings.outside_line_loss_percent or Decimal("0")
     losses = (total * percent / (Decimal("100") + percent)).quantize(Decimal("0.01"))
 
-    start, end = dt.date(year, 1, 1), min(today, dt.date(year, 12, 31))
+    first, last = min(e.date for e in expenses), max(e.date for e in expenses)
+    start = first.replace(day=1)
+    end = min(today, dt.date(year, last.month, calendar.monthrange(year, last.month)[1]))
     hours = max((end - start).days + 1, 0) * 24
     garages = (
         database.db_session.query(Garage.id, Garage.outside_territory)
         .join(ElectricityMeter, ElectricityMeter.garage_id == Garage.id)
-        .filter((ElectricityMeter.installed_date.is_(None)) | (ElectricityMeter.installed_date <= end))
+        .filter((ElectricityMeter.installed_date.is_(None)) | (ElectricityMeter.installed_date <= end),
+                Garage.power_off.is_(False), Garage.abandoned.is_(False))
         .distinct().all()
     )
     watts = settings.meter_self_consumption_w or Decimal("0")
-    tariff = current_tariff(ElectricityTariffKind.SUPPLIER, today)
+    rates = _supplier_rates(start, end)
     kwh = (len(garages) * watts * hours / Decimal("1000")).quantize(Decimal("0.01"))
-    meters = (kwh * tariff.rate).quantize(Decimal("0.01")) if tariff is not None else Decimal("0")
+    meters = sum((len(garages) * watts * ((b - a).days + 1) * 24 / Decimal("1000") * rate for a, b, rate in rates),
+                 Decimal("0")).quantize(Decimal("0.01"))
     # Наружное освещение: мощность × тёмные часы (закат—восход) за тот же
     # период. Позже — по отдельному счётчику Sonoff на освещении.
     lighting_w, lighting_set, lighting_from_map = outdoor_lighting(settings)
     dark_hours = night_hours(settings.latitude, start, end) if lighting_w and end >= start else Decimal("0")
     lighting_kwh = (lighting_w * dark_hours / Decimal("1000")).quantize(Decimal("0.01"))
-    lighting = (lighting_kwh * tariff.rate).quantize(Decimal("0.01")) if tariff is not None else Decimal("0")
+    lighting = sum((lighting_w * night_hours(settings.latitude, a, b) / Decimal("1000") * rate for a, b, rate in rates),
+                   Decimal("0")).quantize(Decimal("0.01")) if lighting_w else Decimal("0")
     rest = total - losses - meters - lighting
     return {
         "supplier": settings.supplier, "total": total,
         "losses": losses, "percent": percent,
         "meters": meters, "garages": len(garages), "outside": sum(1 for g in garages if g.outside_territory),
-        "watts": watts, "hours": hours, "kwh": kwh, "tariff": tariff.rate if tariff else None, "until": end,
+        "watts": watts, "hours": hours, "kwh": kwh, "since": start, "until": end,
         "lighting": lighting, "lighting_w": lighting_w, "lighting_set": (lighting_set + " " + _("(по схеме территории)")) if lighting_from_map else lighting_set,
         "dark_hours": dark_hours, "lighting_kwh": lighting_kwh,
         "rest": rest,
         "text": {"lighting_w": _fmt_number(lighting_w), "dark_hours": _fmt_number(dark_hours),
                  "lighting_kwh": _fmt_number(lighting_kwh), "latitude": _fmt_number(settings.latitude or Decimal("0")),"watts": _fmt_number(watts), "kwh": _fmt_number(kwh), "percent": _fmt_number(percent),
-                 "tariff": _fmt_number(tariff.rate) if tariff and tariff.rate != tariff.rate.quantize(Decimal("0.01"))
-                 else (f"{tariff.rate:.2f}".replace(".", ",") if tariff else "—")},
+                 "tariff": " / ".join(
+                     _fmt_number(rate) if rate != rate.quantize(Decimal("0.01")) else f"{rate:.2f}".replace(".", ",")
+                     for _a, _b, rate in rates) or "—"},
         "shares": {k: _percent(v, total) for k, v in (("losses", losses), ("meters", meters), ("lighting", lighting), ("rest", rest))},
     }
 

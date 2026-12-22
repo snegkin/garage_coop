@@ -504,7 +504,7 @@
         </li>
         <li class="yr-el-row border-bottom">
           <span><span class="yr-swatch yr-el-meters"></span>{{ _("Собственное потребление счётчиков") }}
-            <span class="text-muted d-block">{{ _("гаражей со счётчиком: {garages} × {watts} Вт × {hours} ч (с 1 января по {until}) = {kwh} кВт·ч × {tariff} ₽ (текущий тариф поставщика)", garages=el.garages, watts=el.text.watts, hours=el.hours, until=fmt_date(el.until), kwh=el.text.kwh, tariff=el.text.tariff) }}{% if el.outside %}; {{ _("из них за территорией: {count} — им это начисляется, возмещает владелец", count=el.outside) }}{% endif %}</span></span>
+            <span class="text-muted d-block">{{ _("подключённых гаражей со счётчиком: {garages} × {watts} Вт × {hours} ч (с {since} по {until}) = {kwh} кВт·ч × {tariff} ₽ (тариф поставщика)", garages=el.garages, watts=el.text.watts, hours=el.hours, since=fmt_date(el.since), until=fmt_date(el.until), kwh=el.text.kwh, tariff=el.text.tariff) }}{% if el.outside %}; {{ _("из них за территорией: {count} — им это начисляется, возмещает владелец", count=el.outside) }}{% endif %}</span></span>
           <span class="yr-num">{{ fmt2(el.meters) }}</span><span class="yr-num text-muted">{{ el.shares.meters }}%</span>
         </li>
         <li class="yr-el-row border-bottom">
@@ -518,7 +518,7 @@
           <span class="yr-num">{{ fmt2(el.losses) }}</span><span class="yr-num text-muted">{{ el.shares.losses }}%</span>
         </li>
       </ul>
-      <p class="text-muted small mb-0">{{ _("Расчёт на дату просмотра по настройкам электроэнергии (процент потерь, Вт на счётчик, наружное освещение) и текущему тарифу — только для наглядности: это часть тех же счетов, отдельно нигде не учитывается.") }}</p>
+      <p class="text-muted small mb-0">{{ _("Расчёт за оплаченные месяцы по настройкам электроэнергии (процент потерь, Вт на счётчик, наружное освещение) и тарифу каждого месяца — только для наглядности: это часть тех же счетов, отдельно нигде не учитывается.") }}</p>
     </div></div>
   </div>
   {% endif %}

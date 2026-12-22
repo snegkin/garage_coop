@@ -130,7 +130,7 @@
     <thead><tr><th>{{ _("Составляющая") }}</th><th class="num">{{ _("Сумма, ₽") }}</th><th class="num">%</th></tr></thead>
     <tbody>
       <tr><td>{{ _("Потребление гаражей по счётчикам и прочее") }}<br><small>{{ _("остальное") }}</small></td><td class="num">{{ fmt2(el.rest) }}</td><td class="num">{{ el.shares.rest }}</td></tr>
-      <tr><td>{{ _("Собственное потребление счётчиков") }}<br><small>{{ _("гаражей со счётчиком: {garages} × {watts} Вт × {hours} ч (с 1 января по {until}) = {kwh} кВт·ч × {tariff} ₽ (текущий тариф поставщика)", garages=el.garages, watts=el.text.watts, hours=el.hours, until=fmt_date(el.until), kwh=el.text.kwh, tariff=el.text.tariff) }}{% if el.outside %}; {{ _("из них за территорией: {count} — им это начисляется, возмещает владелец", count=el.outside) }}{% endif %}</small></td>
+      <tr><td>{{ _("Собственное потребление счётчиков") }}<br><small>{{ _("подключённых гаражей со счётчиком: {garages} × {watts} Вт × {hours} ч (с {since} по {until}) = {kwh} кВт·ч × {tariff} ₽ (тариф поставщика)", garages=el.garages, watts=el.text.watts, hours=el.hours, since=fmt_date(el.since), until=fmt_date(el.until), kwh=el.text.kwh, tariff=el.text.tariff) }}{% if el.outside %}; {{ _("из них за территорией: {count} — им это начисляется, возмещает владелец", count=el.outside) }}{% endif %}</small></td>
           <td class="num">{{ fmt2(el.meters) }}</td><td class="num">{{ el.shares.meters }}</td></tr>
       <tr><td>{{ _("Наружное освещение") }}<br><small>{% if el.lighting_set %}{{ _("{set} = {watts} Вт × {hours} тёмных часов (закат—восход на широте {latitude}°, по {until}) = {kwh} кВт·ч × {tariff} ₽", set=el.lighting_set, watts=el.text.lighting_w, hours=el.text.dark_hours, latitude=el.text.latitude, until=fmt_date(el.until), kwh=el.text.lighting_kwh, tariff=el.text.tariff) }}{% else %}{{ _("состав светильников не задан") }}{% endif %}</small></td>
           <td class="num">{{ fmt2(el.lighting) }}</td><td class="num">{{ el.shares.lighting }}</td></tr>
@@ -139,5 +139,5 @@
     </tbody>
     <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(el.total) }}</td><td></td></tr></tfoot>
   </table>
-  <p class="print-note">{{ _("Расчёт на дату просмотра по настройкам электроэнергии (процент потерь, Вт на счётчик, наружное освещение) и текущему тарифу — только для наглядности: это часть тех же счетов, отдельно нигде не учитывается.") }}</p>
+  <p class="print-note">{{ _("Расчёт за оплаченные месяцы по настройкам электроэнергии (процент потерь, Вт на счётчик, наружное освещение) и тарифу каждого месяца — только для наглядности: это часть тех же счетов, отдельно нигде не учитывается.") }}</p>
   {% endif %}

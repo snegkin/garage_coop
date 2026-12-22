@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_actions.html" as actions %}
 {% block title %}{{ _("Лицевой счёт") }} {{ account.account_number }}{% endblock %}
 {% block content %}
 {# Навигация: предыдущий / следующий счёт (как на странице гаража) #}
@@ -20,7 +21,8 @@
   {% endif %}
 </nav>
 {% endif %}
-<h3 class="mb-1">
+<div class="d-flex flex-nowrap justify-content-between align-items-start gap-2 mb-1">
+<h3 class="mb-0">
   {% if account.garage %}
   <a href="{{ url_for('garages.detail', garage_id=account.garage.id) }}" class="link-body-emphasis text-decoration-none">&larr; {{ account.fee_type.name }} — {{ account.person.full_name }} — {{ _("гараж") }} №{{ account.garage.number }}</a>
   {% else %}
@@ -28,38 +30,30 @@
   {% endif %}
   {% if account.is_archived %}<span class="badge bg-secondary">{{ _("архив") }}</span>{% endif %}
 </h3>
+{% if is_board() or can_gift %}
+{% call actions.menu() %}
+  {% if is_board() and transferable_accounts %}
+  {{ actions.modal("#transferFundsModal", "arrow-left-right", _("Зачесть на другой счёт")) }}
+  {% endif %}
+  {% if can_gift and balance < 0 %}
+  {{ actions.modal("#duesGiftModal", "gift", _("Подарок в счёт взносов")) }}
+  {% endif %}
+  {% if account.fee_type.is_penalty and balance < 0 and is_privileged() %}
+  {{ actions.modal("#writeOffPenaltyModal", "eraser", _("Списать")) }}
+  {% endif %}
+  {% if is_board() %}
+  {{ actions.modal("#accountNumberModal", "pencil-fill", _("Изменить номер счёта")) }}
+  {{ actions.post(url_for('finance.delete_member_account', account_id=account.id), "trash-fill", _("Удалить счёт"), confirm=_("Удалить счёт вместе со всей историей начислений и платежей по нему?"), danger=True) }}
+  {% endif %}
+{% endcall %}
+{% endif %}
+</div>
 {% if account.is_archived %}
 <p class="text-muted small">{{ _("Счёт архивный — прежний собственник выбыл, новых начислений по нему больше не будет. Оставлен для истории.") }}</p>
 {% endif %}
 
-{% if is_board() %}
-<div class="d-flex align-items-center gap-2 mb-2">
-  <form method="post" action="{{ url_for('finance.update_member_account_number', account_id=account.id) }}" class="d-flex align-items-center gap-2" id="accountNumberForm" data-ajax>
-    <label class="form-label mb-0">{{ _("Номер счёта") }}:</label>
-    <input class="form-control form-control-sm" style="max-width:160px" name="account_number" id="accountNumberInput" value="{{ account.account_number }}">
-    <button type="button" class="btn btn-sm btn-outline-secondary" id="defaultAccountNumberBtn">{{ _("По умолчанию") }}</button>
-    <button class="btn btn-sm btn-primary">{{ _("Сохранить") }}</button>
-  </form>
-  <form method="post" action="{{ url_for('finance.delete_member_account', account_id=account.id) }}" onsubmit="return confirm('{{ _("Удалить счёт вместе со всей историей начислений и платежей по нему?") }}')" class="ms-auto">
-    <button class="btn btn-sm btn-outline-danger btn-icon-square" title="{{ _('Удалить счёт') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
-  </form>
-</div>
-<div class="text-danger small mb-2 d-none" id="defaultAccountNumberError"></div>
-{% else %}
-<p class="mb-2"><strong>{{ _("Номер счёта") }}:</strong> {{ account.account_number }}</p>
-{% endif %}
-<p class="fs-5 {{ 'text-danger' if balance < 0 else 'text-success' }}">
-  {{ _("Баланс") }}: {{ fmt2(balance) }} ₽
-  {% if is_board() and transferable_accounts %}
-  <button type="button" class="btn btn-sm btn-outline-secondary ms-2" data-bs-toggle="modal" data-bs-target="#transferFundsModal">{{ _("Зачесть на другой счёт") }}</button>
-  {% endif %}
-  {% if account.fee_type.is_penalty and balance < 0 and is_privileged() %}
-  <button type="button" class="btn btn-sm btn-outline-danger ms-2" data-bs-toggle="modal" data-bs-target="#writeOffPenaltyModal">{{ _("Списать") }}</button>
-  {% endif %}
-  {% if can_gift and balance < 0 %}
-  <button type="button" class="btn btn-sm btn-outline-secondary ms-2" data-bs-toggle="modal" data-bs-target="#duesGiftModal"><i class="bi bi-gift me-1" aria-hidden="true"></i>{{ _("Подарок в счёт взносов") }}</button>
-  {% endif %}
-</p>
+<p class="text-muted mb-1">{{ _("Номер счёта") }}: {{ account.account_number }}</p>
+<p class="fs-5 {{ 'text-danger' if balance < 0 else 'text-success' }}">{{ _("Баланс") }}: {{ fmt2(balance) }} ₽</p>
 
 <div class="row g-4">
   <div class="col-md-6">
@@ -76,7 +70,7 @@
         {% for c in charges %}
         <tr>
           <td>{{ c.year }}</td>
-          <td data-sort-value="{{ c.amount }}">{{ fmt2(c.amount) }} ₽</td>
+          <td class="text-nowrap" data-sort-value="{{ c.amount }}">{{ fmt2(c.amount) }} ₽</td>
           <td>{{ linkify_related_person(c.comment, c.related_person, is_board()) or "—" }}</td>
           {% if is_board() %}
           <td>
@@ -128,7 +122,7 @@
         {% for p in account.payments|sort(attribute="date,id", reverse=True) %}
         <tr>
           <td data-sort-value="{{ p.date }}">{{ fmt_date(p.date) }}</td>
-          <td data-sort-value="{{ p.amount }}">{{ fmt2(p.amount) }} ₽</td>
+          <td class="text-nowrap" data-sort-value="{{ p.amount }}">{{ fmt2(p.amount) }} ₽</td>
           <td>{{ linkify_related_person(p.comment, p.related_person, is_board()) or "—" }}</td>
           {% if is_board() %}
           <td>
@@ -187,6 +181,33 @@
     </form>
   </div>
 </div>
+
+{% if is_board() %}
+<div class="modal fade" id="accountNumberModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('finance.update_member_account_number', account_id=account.id) }}" data-ajax>
+        <div class="modal-header">
+          <h5 class="modal-title">{{ _("Изменить номер счёта") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label" for="accountNumberInput">{{ _("Номер счёта") }}</label>
+          <div class="input-group">
+            <input class="form-control" name="account_number" id="accountNumberInput" value="{{ account.account_number }}" required>
+            <button type="button" class="btn btn-outline-secondary" id="defaultAccountNumberBtn">{{ _("По умолчанию") }}</button>
+          </div>
+          <div class="text-danger small mt-2 d-none" id="defaultAccountNumberError"></div>
+        </div>
+        <div class="modal-footer d-flex justify-content-end">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Сохранить") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 {% if is_board() and transferable_accounts %}
 <div class="modal fade" id="transferFundsModal" tabindex="-1" aria-hidden="true">

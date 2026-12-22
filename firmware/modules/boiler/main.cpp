@@ -13,7 +13,6 @@ constexpr int PIN_SENSORS = 16;   // шина DS18B20
 constexpr int PIN_PUMP = 18;      // реле насоса
 constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 39, 40};  // реле скоростей
 constexpr uint32_t STEP_MS = 1000;
-constexpr uint32_t FAN_DEAD_MS = 500;  // пауза «всё отключено» между обмотками
 constexpr int MAX_SENSORS = 6;
 
 GarageNode node;
@@ -47,7 +46,7 @@ void setFan(int speed) {
     applied = 0;
     off_at = millis();
   }
-  if (wanted != applied && millis() - off_at >= FAN_DEAD_MS) applied = wanted;
+  if (wanted != applied && millis() - off_at >= config.fan_pause * 1000) applied = wanted;
   for (int i = 0; i < boiler::MAX_SPEEDS; i++)
     if (i + 1 != applied) relay(PIN_FAN[i], false);
   if (applied) relay(PIN_FAN[applied - 1], true);
@@ -101,7 +100,7 @@ void readSensors(float dt) {
   bool lost = sensor_count == 0;
   for (int i = 0; i < sensor_count; i++) {
     sensors[i].filter.update(readSensor(sensors[i]), dt);
-    lost |= !sensors[i].filter.valid();
+    lost |= !sensors[i].filter.valid(config.sensor_timeout);
   }
   if (!scanned || millis() - scanned > (lost ? 10000u : 300000u)) {
     scanned = millis() | 1;
@@ -119,7 +118,7 @@ bool coolant(float& t) {
   bool found = false;
   for (int i = 0; i < sensor_count; i++) {
     if (supply_name.length() && supply_name != sensors[i].name) continue;
-    if (!sensors[i].filter.valid()) return false;
+    if (!sensors[i].filter.valid(config.sensor_timeout)) return false;
     if (!found || sensors[i].filter.value() > t) {
       t = sensors[i].filter.value();
       found = true;
@@ -135,14 +134,25 @@ void applyConfig(JsonDocument& doc) {
     c.stage_on[i] = doc["stage" + String(i + 1) + "_on"] | c.stage_on[i];
   c.fan_hyst = doc["fan_hyst"] | c.fan_hyst;
   c.fan_down_delay = doc["fan_down_delay"] | c.fan_down_delay;
-  c.work_temp = doc["work_temp"] | c.work_temp;
-  c.lead = doc["lead"] | c.lead;
-  c.ki = doc["ki"] | c.ki;
+  c.fan_pause = doc["fan_pause"] | c.fan_pause;
+  c.pid.target = doc["work_temp"] | c.pid.target;
+  c.pid.lead_s = doc["lead"] | c.pid.lead_s;
+  c.pid.lead_max = doc["lead_max"] | c.pid.lead_max;
+  c.pid.ki = doc["ki"] | c.pid.ki;
+  c.pid.integral_max = doc["integral_max"] | c.pid.integral_max;
+  c.pid.tau_s = doc["rate_tau"] | c.pid.tau_s;
+  c.safety_hyst = doc["safety_hyst"] | c.safety_hyst;
+  c.runaway_rate = doc["runaway_rate"] | c.runaway_rate;
+  c.runaway_hold = doc["runaway_hold"] | c.runaway_hold;
+  c.sensor_timeout = doc["sensor_timeout"] | c.sensor_timeout;
   c.pump_target = doc["pump_target"] | c.pump_target;
   c.pump_hyst = doc["pump_hyst"] | c.pump_hyst;
   c.overheat = doc["overheat"] | c.overheat;
   c.frost = doc["frost"] | c.frost;
   c.fail_stage = doc["fail_stage"] | c.fail_stage;
+  c.draw_guard = doc["draw_guard"] | c.draw_guard;
+  c.draw_drop = doc["draw_drop"] | c.draw_drop;
+  c.draw_hold = doc["draw_hold"] | c.draw_hold;
   boiler::sanitize(c);
   config = c;
   supply_name = doc["sensor_supply"] | "";
@@ -157,6 +167,7 @@ void publish(bool valid, float t) {
   doc["fan"] = output.fan;
   if (valid) doc["rate"] = roundf(output.rate * 100) / 100;
   doc["pump_on"] = output.pump_on;
+  if (output.draw) doc["draw"] = true;
   if (manual_active) {
     doc["manual"]["fan"] = manual.fan;
     doc["manual"]["pump"] = manual.pump;
@@ -170,7 +181,7 @@ void publish(bool valid, float t) {
   for (int i = 0; i < sensor_count; i++) {
     JsonObject item = list.add<JsonObject>();
     item["id"] = sensors[i].name;
-    if (sensors[i].filter.valid()) item["t"] = roundf(sensors[i].filter.value() * 10) / 10;
+    if (sensors[i].filter.valid(config.sensor_timeout)) item["t"] = roundf(sensors[i].filter.value() * 10) / 10;
   }
   node.publish(doc);
 }

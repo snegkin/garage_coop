@@ -4,8 +4,12 @@
   <div>
     <div class="text-muted small">{{ _("Теплоноситель") }}</div>
     <div class="fs-2 lh-1 {{ 'text-danger' if state.alarms }}">{% if state.t is not none %}{{ "%.1f"|format(state.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
-    {% if state.rate is not none and state.rate|abs >= 0.1 %}
-    <div class="small text-muted"><i class="bi bi-arrow-{{ 'up' if state.rate > 0 else 'down' }}" aria-hidden="true"></i> {{ "%.1f"|format(state.rate|abs)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("°C/мин") }}</div>
+    {% if state.draw %}
+    <div class="small text-muted">{{ _("разбор горячей воды, скорость удерживается") }}</div>
+    {% elif state.rate is not none and state.rate|abs >= 0.1 %}
+    <div class="small text-muted"><i class="bi bi-arrow-{{ 'up' if state.rate > 0 else 'down' }}" aria-hidden="true"></i> {{ "%.1f"|format(state.rate|abs)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("°C/мин") }}{% if state.rate > 0 %}, {{ _("быстро") if state.rate >= config.rate_fast else _("обычно") if state.rate >= config.rate_normal else _("умеренно") }}{% endif %}</div>
+    {# 4,19 кДж/(кг·°C) / 60 с; металл котла не учтён #}
+    {% if config.volume and state.rate > 0 %}<div class="small text-muted">{{ _("лишнее тепло ≈ {kw} кВт", kw=("%.1f"|format(state.rate * config.volume * 4.19 / 60))|replace(".", "," if current_locale == "ru" else ".")) }}</div>{% endif %}
     {% endif %}
   </div>
   <div>

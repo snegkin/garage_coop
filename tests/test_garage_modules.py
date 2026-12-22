@@ -162,7 +162,7 @@ def test_config_goes_once_until_changed(client, db, token):
 @pytest.mark.parametrize("bad", [
     {"stage2_on": "61"},                       # меньше гистерезиса от первой
     {"stage2_on": "50"}, {"overheat": "130"}, {"stage1_on": "горячо"}, {"stage1_on": "nan"}, {"speeds": "0"},
-    {"speeds": "6"}, {"lead": "-1"}, {"fail_stage": "6"}, {"frost": "15", "pump_target": "20"},
+    {"speeds": "6"}, {"lead": "-1"}, {"rate_fast": "0,4"}, {"runaway_hold": "9999"}, {"fail_stage": "6"}, {"frost": "15", "pump_target": "20"},
 ])
 def test_bad_settings_are_refused(client, db, token, bad):
     module = _module(db)
@@ -297,6 +297,37 @@ def test_failed_update_is_not_repeated(client, db, token, downloaded, error):
     assert "update" in _sync(client, token).get_json()
 
 
+def test_rise_scale_and_excess_heat(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}"
+    for rate, word in ((0.35, "умеренно"), (0.7, "обычно"), (1.2, "быстро")):
+        _sync(client, token, state=_state(rate=rate))
+        html = client.get(url + "/status").get_json()["html"]
+        assert word in html and "кВт" not in html
+    client.post(url + "/settings", data=_form(volume="100", rate_fast="1,5"))
+    html = client.get(url + "/status").get_json()["html"]
+    assert "обычно" in html and "8,4 кВт" in html
+
+
+def test_hot_water_draw_is_shown(client, db, token):
+    _sync(client, token, state=_state(40, draw=True, rate=-9))
+    html = client.get(f"/garage-modules/{_module(db).id}/status").get_json()["html"]
+    assert "разбор горячей воды" in html and "°C/мин" not in html
+
+
+def test_alarm_repeat_is_configurable(client, db, token, monkeypatch):
+    from app import notifications
+    sent = []
+    monkeypatch.setattr(notifications, "_deliver", lambda user, event, subject, *a, **k: sent.append(subject))
+    client.post(f"/garage-modules/{_module(db).id}/settings", data=_form(alarm_repeat="5"))
+    _sync(client, token, state=_state(alarms=["overheat"]))
+    _sync(client, token, state=_state())
+    _module(db).alarms_sent = json.dumps({"overheat": (dt.datetime.utcnow() - dt.timedelta(minutes=6)).isoformat()})
+    db.commit()
+    _sync(client, token, state=_state(alarms=["overheat"]))
+    assert len(sent) == 2
+
+
 def test_delete_module(client, db, token):
     client.post(f"/garage-modules/{_module(db).id}/delete")
     assert db.query(GarageModule).count() == 0
@@ -320,11 +351,10 @@ def test_firmware_reads_every_setting():
     """Ключи настроек на сайте и в прошивке — одни и те же."""
     import pathlib
     root = pathlib.Path(__file__).resolve().parent.parent / "firmware" / "modules"
-    display_only = {"sensor_return", "sensor_room"}
     for kind in KINDS.values():
         source = (root / kind.code / "main.cpp").read_text(encoding="utf-8")
         assert f'GARAGE_MODULE("{kind.code}"' in source
         for f in kind.fields:
-            if f.type == "text" or f.key in display_only or re.fullmatch(r"stage\d_on", f.key):
+            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on", f.key):
                 continue
             assert f'doc["{f.key}"]' in source, f.key

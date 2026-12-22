@@ -62,20 +62,24 @@ class Stages {
 // рабочей. При остывании Д не работает: раньше времени скорость не сбрасываем.
 class StagePid {
  public:
-  static constexpr float RATE_TAU_S = 120;  // сглаживание: рост — десятые доли °C/мин, шаг DS18B20 — 0,06 °C
-  static constexpr float MAX_LEAD = 15;     // °C, скачок от включения насоса — ещё не разгон
-  static constexpr float MAX_INTEGRAL = 20; // °C
+  struct Params {
+    float target = 90;       // рабочая температура, °C
+    float lead_s = 600;      // опережение
+    float lead_max = 15;     // °C, скачок от включения насоса — ещё не разгон
+    float ki = 0.1f;         // °C добавки в минуту на каждый °C выше target
+    float integral_max = 20; // °C
+    float tau_s = 120;       // сглаживание: рост — десятые доли °C/мин, шаг DS18B20 — 0,06 °C
+  };
 
-  // ki — °C добавки в минуту на каждый °C выше target
-  float update(float t, float target, float lead_s, float ki, float dt) {
+  float update(float t, const Params& p, float dt) {
     if (!primed_) {
       slow_ = t;
       primed_ = true;
     }
-    slow_ += (t - slow_) * clampf(dt / RATE_TAU_S, 0, 1);
-    rate_ = (t - slow_) / RATE_TAU_S;
-    integral_ = clampf(integral_ + ki * (t - target) * dt / 60, 0, MAX_INTEGRAL);
-    return t + clampf(rate_ * lead_s, 0, MAX_LEAD) + integral_;
+    slow_ += (t - slow_) * clampf(dt / p.tau_s, 0, 1);
+    rate_ = (t - slow_) / p.tau_s;
+    integral_ = clampf(integral_ + p.ki * (t - p.target) * dt / 60, 0, p.integral_max);
+    return t + clampf(rate_ * p.lead_s, 0, p.lead_max) + integral_;
   }
   float rate_per_min() const { return rate_ * 60; }
   void reset() {
@@ -88,13 +92,41 @@ class StagePid {
   bool primed_ = false;
 };
 
+// Датчик стоит в змеевике ГВС: при разборе горячей воды он остывает, а котёл —
+// нет. Падение быстрее drop °C/мин считаем разбором и держим температуру,
+// которая была до него, пока датчик не прогреется обратно либо не пройдёт
+// hold_s с последнего падения. Настоящее остывание котла медленное и проходит.
+class DrawGuard {
+ public:
+  float update(float t, float drop, float hold_s, float dt) {
+    if (!primed_) {
+      slow_ = t;
+      primed_ = true;
+    }
+    slow_ += (t - slow_) * clampf(dt / TAU_S, 0, 1);
+    if ((slow_ - t) / TAU_S * 60 > drop) {
+      if (!active_) held_ = slow_;
+      active_ = true;
+      left_s_ = hold_s;
+    } else if (active_ && ((left_s_ -= dt) <= 0 || t >= held_ - 1)) {
+      active_ = false;
+    }
+    return active_ && held_ > t ? held_ : t;
+  }
+  bool active() const { return active_; }
+
+ private:
+  static constexpr float TAU_S = 30;
+  float slow_ = 0, held_ = 0, left_s_ = 0;
+  bool primed_ = false, active_ = false;
+};
+
 // Отсев недостоверных показаний DS18B20: обрыв (-127), мусор и «85,0» —
 // значение после сброса питания датчика. Настоящие 85,0 °C принимаются, если
-// прошлое показание было рядом. Датчик неисправен после FAULT_AFTER_S без
-// достоверных показаний.
+// прошлое показание было рядом. Датчик неисправен, если достоверных
+// показаний нет дольше timeout_s.
 class SensorFilter {
  public:
-  static constexpr float FAULT_AFTER_S = 10;
   void update(float raw, float dt) {
     bool ok = raw > -55 && raw <= 125;  // 125 — предел датчика, а не ошибка; NaN даёт false
     if (ok && raw == 85.0f && !(seen_ && value_ > 75 && value_ < 95)) ok = false;
@@ -106,7 +138,7 @@ class SensorFilter {
       silent_s_ += dt;
     }
   }
-  bool valid() const { return seen_ && silent_s_ < FAULT_AFTER_S; }
+  bool valid(float timeout_s = 10) const { return seen_ && silent_s_ < timeout_s; }
   float value() const { return value_; }
 
  private:

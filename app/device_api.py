@@ -23,7 +23,6 @@ from .rate_limit import limiter
 bp = Blueprint("device_api", __name__, url_prefix="/device-api")
 
 MAX_BODY = 8 * 1024
-ALARM_REPEAT = dt.timedelta(minutes=30)  # об одной и той же аварии — не чаще
 
 
 def _payload() -> dict:
@@ -69,11 +68,12 @@ def pair():
 
 def _notify_alarms(module: GarageModule, state: dict, now: dt.datetime) -> None:
     """Новые аварии — собственникам. Отметка о сообщённой аварии живёт
-    ALARM_REPEAT: температура у порога не засыпает человека сообщениями."""
+    alarm_repeat (настройка вида): температура у порога не засыпает человека сообщениями."""
     before = json.loads(module.state).get("alarms", []) if module.state else []
+    repeat = dt.timedelta(minutes=config_of(module).get("alarm_repeat", 30))
     sent = json.loads(module.alarms_sent or "{}")
     fresh = [code for code in state["alarms"] if code not in before
-             and (code not in sent or now - dt.datetime.fromisoformat(sent[code]) > ALARM_REPEAT)]
+             and (code not in sent or now - dt.datetime.fromisoformat(sent[code]) > repeat)]
     if not fresh:
         return
     module.alarms_sent = json.dumps({**sent, **{code: now.isoformat() for code in fresh}})

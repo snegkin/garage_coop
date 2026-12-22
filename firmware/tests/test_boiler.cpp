@@ -19,7 +19,8 @@ static Output hold(Controller& k, const Config& c, float t, int seconds, Manual 
 // Только пороги и гистерезис, без ПИД.
 static Config plain() {
   Config c;
-  c.lead = c.ki = c.fan_down_delay = 0;
+  c.pid.lead_s = c.pid.ki = c.fan_down_delay = 0;
+  c.draw_guard = false;
   return c;
 }
 
@@ -66,7 +67,7 @@ static float full_speed_at(const Config& c, float rate) {
 
 static void lead() {
   Config c;
-  c.ki = 0;
+  c.pid.ki = 0;
   CHECK(std::abs(full_speed_at(c, 0.7f) - 93) < 1);  // 100 − 0,7 °C/мин × 10 мин
   CHECK(std::abs(full_speed_at(c, 0.35f) - 96.5f) < 1);
   CHECK(std::abs(full_speed_at(c, 1.5f) - 85) < 1);  // быстрый для этого котла рост
@@ -80,6 +81,7 @@ static void lead() {
 
 static void integral() {
   Config c;
+  c.draw_guard = false;
   Controller k;
   CHECK(hold(k, c, 95, 60).fan == 2);
   CHECK(hold(k, c, 95, 900).fan == 3);             // долго выше рабочей — добавить
@@ -127,6 +129,40 @@ static void runaway() {
   }
   CHECK(early);                                    // ещё до перегрева
   CHECK(!hold(k, c, 95, 600).runaway);
+  c.runaway_rate = 2;                              // порог тревоги настраивается
+  Controller q;
+  for (float t = 60; t < 99; t += 0.7f / 60) CHECK(!q.step(c, {}, true, t, 1).runaway);
+}
+
+// Котёл 95 °C; открыли горячую воду — датчик в змеевике падает до 40 °C.
+static void hot_water_draw() {
+  Config c;
+  c.pid.ki = 0;
+  c.stage_on[2] = 90;
+  Controller k;
+  CHECK(hold(k, c, 95, 300).fan == 3);
+  float t = 95;
+  for (; t > 40; t -= 0.5f) CHECK(k.step(c, {}, true, t, 1).fan == 3);
+  Output o = hold(k, c, 40, 900);                  // моются 15 минут
+  CHECK(o.draw && o.fan == 3 && o.pump_on);
+  bool alarm = false;
+  for (; t < 95; t += 0.2f) alarm |= k.step(c, {}, true, t, 1).runaway;  // змеевик прогрелся
+  CHECK(!alarm);                                   // это не разгон
+  o = hold(k, c, 95, 60);
+  CHECK(!o.draw && o.fan == 3);
+
+  Controller hot;                                  // перегрев разбором воды не снимается
+  hold(hot, c, 104, 60);
+  CHECK(hold(hot, c, 60, 600).overheat);
+
+  Controller out;                                  // дрова прогорели: 1,5 °C/мин — верим
+  hold(out, c, 95, 300);
+  for (t = 95; t > 40; t -= 1.5f / 60) o = out.step(c, {}, true, t, 1);
+  CHECK(!o.draw && o.fan == 0 && !o.pump_on);
+  Controller late;                                 // упало и не вернулось — когда-то поверить
+  hold(late, c, 95, 300);
+  CHECK(hold(late, c, 40, 1000).fan == 3);
+  CHECK(hold(late, c, 40, 1000).fan == 0);
 }
 
 static void pump() {
@@ -176,6 +212,7 @@ static void sensor_lost() {
   hold(hot, c, 118, 10);
   o = hold(hot, c, 0, 600, Manual{0, 0}, false);
   CHECK(o.overheat && o.fan == 3 && o.pump_on);
+  c.draw_guard = false;
   CHECK(!hold(hot, c, 70, 600).overheat);
 }
 
@@ -206,12 +243,12 @@ static void bad_config() {
   c.speeds = 40;
   c.stage_on[1] = 10;
   c.fail_stage = 9;
-  c.lead = -5;
+  c.pid.lead_s = -5;
   c.overheat = 500;
   c.fan_hyst = -4;
   sanitize(c);
   CHECK(c.speeds == 5 && c.stage_on[1] >= c.stage_on[0] && c.fail_stage == 5);
-  CHECK(c.lead == 0 && c.overheat == 115 && c.fan_hyst > 0);
+  CHECK(c.pid.lead_s == 0 && c.overheat == 115 && c.fan_hyst > 0);
 }
 
 int main() {
@@ -221,6 +258,7 @@ int main() {
   integral();
   boiler_model();
   runaway();
+  hot_water_draw();
   pump();
   safety();
   sensor_lost();

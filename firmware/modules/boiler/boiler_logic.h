@@ -9,15 +9,16 @@ namespace boiler {
 
 constexpr int MAX_SPEEDS = 5;
 constexpr float SAFETY_HYST = 3;       // °C, снятие перегрева и защиты от замерзания
-constexpr float RUNAWAY_RATE = 1;      // °C/мин: медленнее — ещё не разгон
+constexpr float RUNAWAY_RATE = 0.2f;   // °C/мин: медленнее — ещё не разгон
+constexpr float RUNAWAY_HOLD_S = 300;  // столько полной скорости дать, прежде чем тревожить
 
 struct Config {
   int speeds = 3;  // рабочих скоростей, без «выкл»
   float stage_on[MAX_SPEEDS] = {60, 75, 100, 105, 110};
   float fan_hyst = 3;
-  float fan_down_delay = 60;  // с
+  float fan_down_delay = 180;  // с
   float work_temp = 90;       // выше неё копится добавка
-  float lead = 180;           // с, опережение
+  float lead = 600;           // с, опережение
   float ki = 0.1f;            // °C/мин на °C
 
   float pump_target = 55;
@@ -48,7 +49,7 @@ inline void sanitize(Config& c) {
   c.fan_hyst = clampf(c.fan_hyst, 0.5f, 20);
   c.fan_down_delay = clampf(c.fan_down_delay, 0, 900);
   c.work_temp = clampf(c.work_temp, 40, 110);
-  c.lead = clampf(c.lead, 0, 900);
+  c.lead = clampf(c.lead, 0, 1800);
   c.ki = clampf(c.ki, 0, 5);
   for (int i = 0; i < c.speeds; i++) {
     c.stage_on[i] = clampf(c.stage_on[i], 20, 115);
@@ -73,11 +74,12 @@ class Controller {
       // Первую скорость включает только настоящая температура: опережение на
       // холодном котле остужало бы его на растопке.
       const float ahead = pid_.update(t, c.work_temp, c.lead, c.ki, dt);
-      o.fan = stages_.update(t < c.stage_on[0] ? t : ahead, c.stage_on, c.speeds, c.fan_hyst, c.fan_down_delay, dt);
+      o.fan = stages_.update(t < c.stage_on[0] ? t : ahead, t, c.stage_on, c.speeds, c.fan_hyst, c.fan_down_delay, dt);
       o.rate = pid_.rate_per_min();
       // Уже на полной, а температура идёт за перегрев — вентилятор не справляется.
-      runaway_ = o.fan == c.speeds && t >= c.stage_on[0] && o.rate > RUNAWAY_RATE &&
-                 t + o.rate * c.lead / 60 > c.overheat + SAFETY_HYST;
+      full_s_ = o.fan == c.speeds && t >= c.stage_on[0] ? full_s_ + dt : 0;
+      runaway_ = full_s_ >= RUNAWAY_HOLD_S && o.rate > RUNAWAY_RATE &&
+                 t + o.rate * c.lead / 60 > c.overheat;
       o.pump_on = pump_.update(t, c.pump_target, c.pump_hyst);
     } else {
       // Температура неизвестна, котёл может быть горячим: воду гоним, скорость
@@ -108,6 +110,7 @@ class Controller {
   control::Hysteresis overheat_, pump_;
   control::Stages stages_;
   control::StagePid pid_;
+  float full_s_ = 0;
   bool frost_ = false, runaway_ = false;
 };
 

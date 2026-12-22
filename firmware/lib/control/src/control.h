@@ -23,15 +23,20 @@ class Hysteresis {
 };
 
 // Номер ступени 0..count по возрастающим порогам on[]. Вверх — сразу по
-// порогу. Вниз — когда значение держится ниже порога ступени на band не
-// меньше down_delay секунд подряд.
+// порогу. Вниз — когда down_delay секунд подряд и value ниже порога ступени на
+// band, и actual (настоящая температура) на band ниже той, при которой ступень
+// включили: иначе, включившись с опережением, она тут же отключалась бы.
 class Stages {
  public:
-  int update(float value, const float* on, int count, float band, float down_delay, float dt) {
+  static constexpr int MAX = 8;
+  int update(float value, float actual, const float* on, int count, float band, float down_delay, float dt) {
     if (stage_ > count) stage_ = count;
-    while (stage_ < count && value >= on[stage_]) stage_++;
+    while (stage_ < count && value >= on[stage_]) {
+      entry_[stage_] = actual < on[stage_] ? actual : on[stage_];
+      stage_++;
+    }
     int lower = stage_;
-    while (lower > 0 && value < on[lower - 1] - band) lower--;
+    while (lower > 0 && value < on[lower - 1] - band && actual < entry_[lower - 1] - band) lower--;
     if (lower == stage_) {
       below_s_ = 0;
     } else if ((below_s_ += dt) >= down_delay) {
@@ -41,11 +46,14 @@ class Stages {
     return stage_;
   }
   int stage() const { return stage_; }
-  void raise(int stage) { if (stage > stage_) stage_ = stage; }
+  void raise(int stage) {
+    while (stage_ < stage && stage_ < MAX) entry_[stage_++] = 1000;  // снизить можно сразу по порогу
+  }
 
  private:
   int stage_ = 0;
   float below_s_ = 0;
+  float entry_[MAX] = {};
 };
 
 // ПИД для ступенчатой нагрузки: выход — расчётная температура, по которой
@@ -54,8 +62,8 @@ class Stages {
 // рабочей. При остывании Д не работает: раньше времени скорость не сбрасываем.
 class StagePid {
  public:
-  static constexpr float RATE_TAU_S = 30;   // сглаживание: шаг DS18B20 — 0,06 °C
-  static constexpr float MAX_LEAD = 40;     // °C
+  static constexpr float RATE_TAU_S = 120;  // сглаживание: рост — десятые доли °C/мин, шаг DS18B20 — 0,06 °C
+  static constexpr float MAX_LEAD = 15;     // °C, скачок от включения насоса — ещё не разгон
   static constexpr float MAX_INTEGRAL = 20; // °C
 
   // ki — °C добавки в минуту на каждый °C выше target

@@ -4,7 +4,7 @@
   <div>
     <div class="text-muted small">{{ _("Теплоноситель") }}</div>
     <div class="fs-2 lh-1 {{ 'text-danger' if state.alarms }}">{% if state.t is not none %}{{ "%.1f"|format(state.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
-    {% if state.rate is not none and state.rate|abs >= 0.5 %}
+    {% if state.rate is not none and state.rate|abs >= 0.1 %}
     <div class="small text-muted"><i class="bi bi-arrow-{{ 'up' if state.rate > 0 else 'down' }}" aria-hidden="true"></i> {{ "%.1f"|format(state.rate|abs)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("°C/мин") }}</div>
     {% endif %}
   </div>

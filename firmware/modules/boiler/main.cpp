@@ -155,7 +155,7 @@ void publish(bool valid, float t) {
   JsonDocument doc;
   if (valid) doc["t"] = roundf(t * 10) / 10;
   doc["fan"] = output.fan;
-  if (valid) doc["rate"] = roundf(output.rate * 10) / 10;
+  if (valid) doc["rate"] = roundf(output.rate * 100) / 100;
   doc["pump_on"] = output.pump_on;
   if (manual_active) {
     doc["manual"]["fan"] = manual.fan;

@@ -67,8 +67,10 @@ static float full_speed_at(const Config& c, float rate) {
 static void lead() {
   Config c;
   c.ki = 0;
-  CHECK(std::abs(full_speed_at(c, 5) - 85) < 1);   // 100 − 5 °C/мин × 3 мин
-  CHECK(full_speed_at(c, 2) > 93);
+  CHECK(std::abs(full_speed_at(c, 0.7f) - 93) < 1);  // 100 − 0,7 °C/мин × 10 мин
+  CHECK(std::abs(full_speed_at(c, 0.35f) - 96.5f) < 1);
+  CHECK(std::abs(full_speed_at(c, 1.5f) - 85) < 1);  // быстрый для этого котла рост
+  CHECK(std::abs(full_speed_at(c, 5) - 85) < 1);     // опережение не больше 15 °C
   Controller k;                                    // холодный котёл не обдуваем
   for (float t = 20; t < 59.9f; t += 0.15f) CHECK(k.step(c, {}, true, t, 1).fan == 0);
   Controller s;                                    // дрожание показаний — не разгон
@@ -86,13 +88,17 @@ static void integral() {
 
 // Грубая модель котла: разгорелся до heat °C/мин, вентилятор снимает тепло.
 // Возвращает наибольшую температуру.
-static float peak(const Config& c, float heat) {
-  const float cooling[] = {0, 2, 4, 8};            // °C/мин при 90 °C
+static float peak(const Config& c, float heat, int& switches) {
+  const float cooling[] = {0, 0.4f, 0.8f, 1.6f};   // °C/мин при 90 °C
   Controller k;
-  float t = 55, top = 0, fire = 2;
-  for (int i = 0; i < 3 * 3600; i++) {
-    fire += (heat - fire) / 600;
+  float t = 55, top = 0, fire = 0.5f;
+  int prev = 0;
+  switches = 0;
+  for (int i = 0; i < 8 * 3600; i++) {
+    fire += (heat - fire) / 3600;
     const int fan = k.step(c, {}, true, std::round(t * 16) / 16, 1).fan;
+    switches += fan != prev;
+    prev = fan;
     t += (fire - cooling[fan] * (t - 20) / 70) / 60;
     if (t > top) top = t;
   }
@@ -102,22 +108,25 @@ static float peak(const Config& c, float heat) {
 static void boiler_model() {
   Config c;
   c.overheat = 115;                                // чтобы сравнить сам ПИД
-  const float with = peak(c, 7), without = [&] {
-    Config p = plain();
-    p.overheat = 115;
-    return peak(p, 7);
-  }();
-  printf("пик: пороги %.1f, с опережением %.1f\n", without, with);
-  CHECK(with < 97 && with < without - 3);
+  Config p = plain();
+  p.overheat = 115;
+  int sw_with, sw_without;
+  const float with = peak(c, 1.4f, sw_with), without = peak(p, 1.4f, sw_without);
+  printf("пик: пороги %.1f (%d перекл.), с опережением %.1f (%d) за 8 ч\n", without, sw_without, with, sw_with);
+  CHECK(with < 97 && with < without - 3 && sw_with <= sw_without);
 }
 
 static void runaway() {
   Config c;
   Controller k;
   bool early = false;
-  for (float t = 60; t < 95; t += 6.0f / 60) early |= k.step(c, {}, true, t, 1).runaway;
-  CHECK(early);                                    // до 100 °C ещё есть время
-  CHECK(!hold(k, c, 95, 300).runaway);
+  for (float t = 60; t < 99; t += 0.7f / 60) {
+    const bool now = k.step(c, {}, true, t, 1).runaway;
+    CHECK(!(now && t < 94));                       // полной скорости сначала дать поработать
+    early |= now;
+  }
+  CHECK(early);                                    // ещё до перегрева
+  CHECK(!hold(k, c, 95, 600).runaway);
 }
 
 static void pump() {

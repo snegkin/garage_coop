@@ -4524,3 +4524,59 @@ class MaxUserRoute(Base):
     linked_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.now)
 
     __table_args__ = (UniqueConstraint("max_user_id", "coop_code", name="uq_max_user_route"),)
+
+
+# ---------------------------------------------------------------------------
+# Автоматика гаражей (app/garage_modules.py, прошивки — firmware/)
+# ---------------------------------------------------------------------------
+
+class GarageModule(Base):
+    """Модуль автоматики (ESP32) в гараже: котёл и т.п. Модуль сам ходит на
+    сайт (app/device_api.py) с токеном, в БД — только его sha256. Настройки
+    (config, JSON по схеме вида) уходят модулю, когда его config_rev отстал."""
+    __tablename__ = "garage_module"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    garage_id: Mapped[int] = mapped_column(ForeignKey("garage.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # garage_modules.KINDS
+    name: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    # Одноразовый код привязки: вводится на самом модуле, меняется на токен.
+    pair_code_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    pair_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime)  # UTC
+    token_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    uid: Mapped[str | None] = mapped_column(String(20))        # MAC платы
+    version: Mapped[str | None] = mapped_column(String(20))    # прошивка
+    config: Mapped[str] = mapped_column(Text, default="{}")
+    config_rev: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    device_rev: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # применено модулем
+    manual: Mapped[str | None] = mapped_column(Text)           # JSON команды ручного режима
+    manual_until: Mapped[dt.datetime | None] = mapped_column(DateTime)  # UTC
+    state: Mapped[str | None] = mapped_column(Text)            # JSON последнего состояния
+    rssi: Mapped[int | None] = mapped_column(Integer)
+    seen_at: Mapped[dt.datetime | None] = mapped_column(DateTime)    # UTC, последний обмен
+    viewed_at: Mapped[dt.datetime | None] = mapped_column(DateTime)  # UTC, страница открыта — опрос чаще
+    alarms_sent: Mapped[str | None] = mapped_column(Text)      # JSON {код аварии: когда сообщили}
+    update_firmware_id: Mapped[int | None] = mapped_column(ForeignKey("module_firmware.id", ondelete="SET NULL"))
+    update_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # образ уже скачан
+    update_error: Mapped[str | None] = mapped_column(String(100))
+
+    garage: Mapped["Garage"] = relationship()
+    update_firmware: Mapped["ModuleFirmware | None"] = relationship()
+
+
+class ModuleFirmware(Base):
+    """Прошивка в библиотеке сайта: загружает админ, модуль скачивает её
+    сам, когда хозяин нажал «Обновить»."""
+    __tablename__ = "module_firmware"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    version: Mapped[str] = mapped_column(String(20))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+    uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    image: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+    __table_args__ = (UniqueConstraint("kind", "version", name="uq_module_firmware"),)

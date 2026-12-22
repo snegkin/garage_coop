@@ -398,6 +398,12 @@ def create_app(config_class=Config):
     # Агент ЭЗП ходит со своим Bearer-токеном, без сессии и CSRF-токена формы.
     csrf.exempt(postal_agent_bp)
     app.register_blueprint(postal_agent_bp)
+    from .garage_modules import bp as garage_modules_bp
+    from .device_api import bp as device_api_bp
+    app.register_blueprint(garage_modules_bp)
+    # Модули автоматики ходят со своим Bearer-токеном, без сессии и CSRF.
+    csrf.exempt(device_api_bp)
+    app.register_blueprint(device_api_bp)
     app.register_blueprint(annual_reports_bp)
     app.register_blueprint(year_report_bp)
     app.register_blueprint(system_logs_bp)

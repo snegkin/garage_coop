@@ -483,9 +483,11 @@ def detail(garage_id):
     # Локальный импорт: applications тянет legal_docs → persons, а те — garages.
     from .applications import visible_applications
     from .documents import visible_documents
+    from .garage_modules import panel_context
 
     return render_template(
         "garages/detail.html",
+        modules_panel=panel_context(garage),
         garage=garage,
         all_persons=all_persons,
         total_share=total_share,

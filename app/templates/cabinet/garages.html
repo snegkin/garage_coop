@@ -15,6 +15,9 @@
       <p class="card-text mb-3"><strong>{{ _("Кадастровый номер гаража") }}:</strong> {{ garage.cadastral_number or "—" }}</p>
       <div class="d-flex flex-wrap gap-2">
       <a class="btn btn-sm btn-primary" href="{{ url_for('garages.detail', garage_id=garage.id) }}">{{ _("Открыть и обновить данные") }}</a>
+      {% if feature_on("garage_modules") %}
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('garages.detail', garage_id=garage.id, tab='modules') }}"><i class="bi bi-cpu" aria-hidden="true"></i> {{ _("Автоматика") }}</a>
+      {% endif %}
       {% if share is not none and feature_on("applications") %}
       {# Справку о владении тоже просят заявлением в правление — вид
          «справка о владении гаражом» (app/applications.py). #}

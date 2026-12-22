@@ -51,10 +51,20 @@
     <a class="nav-link {{ _tc }}" href="{{ url_for('garages.detail', garage_id=garage.id, tab='account') }}">{{ _("Электричество и счёт") }}</a>
   </li>
   {% endif %}
+  {% if modules_panel %}
+  <li class="nav-item">
+    <a class="nav-link {{ 'active' if _active_tab == 'modules' }}" href="{{ url_for('garages.detail', garage_id=garage.id, tab='modules') }}">{{ _("Автоматика") }}</a>
+  </li>
+  {% endif %}
 </ul>
 
+{# ===== Вкладка: Автоматика ===== #}
+{% if _active_tab == 'modules' and modules_panel %}
+{% with panel=modules_panel %}{% include "garage_modules/_panel.html" %}{% endwith %}
+{% endif %}
+
 {# ===== Вкладка: Информация ===== #}
-{% if _active_tab != 'account' %}
+{% if _active_tab != 'account' and not (_active_tab == 'modules' and modules_panel) %}
 <div class="row g-4">
   <div class="col-md-6">
     <div class="card mb-3">

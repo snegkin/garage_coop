@@ -1,0 +1,96 @@
+{# Вкладка «Автоматика» на странице гаража; panel — garage_modules.panel_context #}
+<div id="garageModules">
+{% for card in panel.cards %}
+{% with module=card.module, kind=card.kind, config=card.config, state=card.state, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code %}
+{% include "garage_modules/_card.html" %}
+{% endwith %}
+{% endfor %}
+<form method="post" action="{{ url_for('garage_modules.add', garage_id=garage.id) }}" data-ajax class="row g-2 align-items-end">
+  <div class="col-auto">
+    <label class="form-label small mb-1" for="moduleKind">{{ _("Добавить модуль") }}</label>
+    <select class="form-select" name="kind" id="moduleKind">
+      {% for k in panel.kinds %}<option value="{{ k.code }}">{{ _(k.label) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button class="btn {{ 'btn-outline-primary' if panel.cards else 'btn-primary' }}">{{ _("Добавить") }}</button></div>
+</form>
+</div>
+<script>
+(function () {
+  var root = document.getElementById("garageModules");
+  if (!root) return;
+
+  // Поля, которые при выбранных настройках ни на что не влияют, скрыты.
+  function syncFields(form) {
+    form.querySelectorAll("[data-show-if]").forEach(function (box) {
+      var rule = box.dataset.showIf.match(/^(\w+)(>=|:)(.+)$/);
+      var value = form.elements[rule[1]].value;
+      box.hidden = rule[2] === ">=" ? !(parseInt(value, 10) >= parseInt(rule[3], 10))
+                                    : rule[3].split(",").indexOf(value) < 0;
+    });
+  }
+
+  function showStatus(card, html) {
+    card.querySelector("[data-module-status]").innerHTML = html;
+    initUtcDatetimes(card);
+  }
+
+  function post(url, body) {
+    return fetch(url, {method: "POST", body: body, headers: {"X-Requested-With": "XMLHttpRequest",
+      "X-CSRFToken": document.querySelector('meta[name="csrf-token"]').content}})
+      .then(function (resp) { return resp.json().then(function (data) {
+        if (!resp.ok) throw new Error(data.error);
+        return data;
+      }); });
+  }
+
+  root.querySelectorAll("[data-module]").forEach(function (card) {
+    card.querySelectorAll("[data-module-form]").forEach(function (form) {
+      syncFields(form);
+      form.addEventListener("input", function () { syncFields(form); });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var button = form.querySelector("button"), message = form.querySelector("[data-module-message]");
+        button.disabled = true;
+        post(form.action, new FormData(form)).then(function (data) {
+          message.className = "small text-success";
+          message.textContent = data.message;
+          setTimeout(function () { message.textContent = ""; }, 4000);
+          showStatus(card, data.html);
+          if (data.name) card.querySelector("[data-module-name]").textContent = data.name;
+          var manual = card.querySelector("[data-module-manual]");
+          if (data.manual_html && manual) manual.innerHTML = data.manual_html;
+        }).catch(function (err) {
+          message.className = "small text-danger";
+          message.textContent = err instanceof SyntaxError || err instanceof TypeError || !err.message
+            ? {{ _("Не удалось сохранить — проверьте связь.")|tojson }} : err.message;
+        }).then(function () { button.disabled = false; });
+      });
+    });
+    card.addEventListener("click", function (e) {
+      var button = e.target.closest("[data-module-update]");
+      if (!button) return;
+      button.disabled = true;
+      post(button.dataset.moduleUpdate).then(function (data) { showStatus(card, data.html); })
+        .catch(function () { button.disabled = false; });
+    });
+  });
+
+  var busy = false;
+  var timer = setInterval(function () {
+    if (!document.body.contains(root)) { clearInterval(timer); return; }  // страницу подменили
+    if (document.hidden || busy) return;
+    busy = true;
+    Promise.all(Array.from(root.querySelectorAll("[data-module]")).map(function (card) {
+      return fetch(card.dataset.statusUrl, {credentials: "same-origin", cache: "no-store"})
+        .then(function (resp) { return resp.json(); })
+        .then(function (data) {
+          showStatus(card, data.html);
+          // Модуль только что подключился — показать управление вместо кода.
+          if (data.paired && card.querySelector("[data-pairing]") && window.refreshMainContent) window.refreshMainContent();
+        })
+        .catch(function () {});
+    })).then(function () { busy = false; });
+  }, 4000);
+})();
+</script>

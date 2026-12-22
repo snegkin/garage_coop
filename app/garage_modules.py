@@ -1,0 +1,307 @@
+"""
+Автоматика гаражей: модули на ESP32 (firmware/), которыми хозяин гаража
+управляет из вкладки «Автоматика» на странице гаража.
+
+Видят и управляют собственник гаража и его лица для связи, а также
+администратор сайта (помочь с настройкой). Правлению чужая автоматика не
+показывается — это личное оборудование.
+
+Модуль сам опрашивает сайт (app/device_api.py) раз в IDLE_POLL секунд, а
+пока вкладка открыта — раз в FAST_POLL. Управляет он сам, по сохранённым у
+себя настройкам: сайт и сеть могут быть недоступны сколько угодно.
+
+Привязка: «Добавить модуль» → одноразовый код на PAIR_TTL → его вводят на
+странице настройки модуля → модуль меняет код на токен. Настройки вида —
+app/module_kinds.py.
+
+Прошивки: админ загружает .bin (страница «Прошивки модулей»), вид и версия
+берутся из метки внутри образа. Обновление запускает только хозяин.
+"""
+import datetime as dt
+import hashlib
+import json
+import re
+import secrets
+
+from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+
+from . import audit, database, features
+from .auth import admin_required, login_required
+from .i18n import translate as _
+from .models import Garage, GarageModule, ModuleFirmware
+from .module_kinds import KINDS
+from .permissions import is_admin
+
+bp = Blueprint("garage_modules", __name__, url_prefix="/garage-modules")
+
+FAST_POLL = 3
+IDLE_POLL = 20
+VIEWER_TTL = dt.timedelta(seconds=30)
+ONLINE_TTL = dt.timedelta(seconds=90)
+PAIR_TTL = dt.timedelta(hours=1)
+MANUAL_HOURS = (1, 4, 12)
+MAX_PER_GARAGE = 10
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # без похожих 0/O, 1/I/L
+IMAGE_MARK = re.compile(rb"GARAGE-MODULE\|([a-z0-9_]{1,20})\|([0-9][0-9.]{0,18})\|")
+ESP32_S2_CHIP_ID = 2
+
+
+def digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def allowed(garage: Garage) -> bool:
+    if g.user is None:
+        return False
+    if is_admin():
+        return True
+    pid = g.user.person_id
+    return pid is not None and (pid in {o.person_id for o in garage.ownerships}
+                                or pid in {c.person_id for c in garage.contacts})
+
+
+def _module(module_id: int) -> GarageModule:
+    module = database.db_session.get(GarageModule, module_id)
+    if module is None:
+        abort(404)
+    if not allowed(module.garage):
+        abort(403)
+    return module
+
+
+def config_of(module: GarageModule) -> dict:
+    """Настройки с умолчаниями для полей, появившихся позже."""
+    return {**KINDS[module.kind].defaults(), **json.loads(module.config or "{}")}
+
+
+def version_key(version: str | None) -> tuple:
+    return tuple(int(part) for part in (version or "").split(".") if part.isdigit())
+
+
+def manual_of(module: GarageModule, now: dt.datetime) -> tuple[dict | None, int]:
+    """Действующая команда ручного режима и сколько ей осталось, с."""
+    if not module.manual or module.manual_until is None or module.manual_until <= now:
+        return None, 0
+    return json.loads(module.manual), int((module.manual_until - now).total_seconds())
+
+
+def _latest_firmware(kind: str) -> ModuleFirmware | None:
+    rows = database.db_session.query(ModuleFirmware).filter_by(kind=kind).all()
+    return max(rows, key=lambda fw: version_key(fw.version), default=None)
+
+
+def card_context(module: GarageModule) -> dict:
+    now = dt.datetime.utcnow()
+    kind = KINDS[module.kind]
+    config = config_of(module)
+    state = json.loads(module.state) if module.state else None
+    manual, manual_left = manual_of(module, now)
+    firmware = _latest_firmware(module.kind)
+    temps = {item["id"]: item["t"] for item in (state or {}).get("sensors", ())}
+    return {
+        "pair_code": _pair_code(module), "module": module, "kind": kind, "config": config, "state": state, "temps": temps,
+        "online": module.seen_at is not None and now - module.seen_at < ONLINE_TTL,
+        "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,
+        "pending": module.token_hash is not None and module.device_rev != module.config_rev,
+        "firmware": firmware if firmware and version_key(firmware.version) > version_key(module.version) else None,
+    }
+
+
+def panel_context(garage: Garage) -> dict | None:
+    """Для вкладки на странице гаража; None — вкладки нет."""
+    if not features.enabled("garage_modules") or not allowed(garage):
+        return None
+    modules = (database.db_session.query(GarageModule).filter_by(garage_id=garage.id)
+               .order_by(GarageModule.id).all())
+    return {"cards": [card_context(m) for m in modules if m.kind in KINDS], "kinds": list(KINDS.values())}
+
+
+def _back(garage_id: int):
+    return redirect(url_for("garages.detail", garage_id=garage_id, tab="modules"))
+
+
+def _issue_code(module: GarageModule) -> str:
+    code = "".join(secrets.choice(CODE_ALPHABET) for _i in range(8))
+    module.pair_code_hash = digest(code)
+    module.pair_expires_at = dt.datetime.utcnow() + PAIR_TTL
+    return code
+
+
+def _remember_code(module: GarageModule, code: str) -> None:
+    session["module_codes"] = {str(module.id): code}
+
+
+def _pair_code(module: GarageModule) -> str | None:
+    """Ещё не использованный код — тому, кто его получил: сам код хранится
+    только в его сессии, в БД — хеш."""
+    code = session.get("module_codes", {}).get(str(module.id))
+    if code and module.pair_code_hash == digest(code) and module.pair_expires_at > dt.datetime.utcnow():
+        return code
+    return None
+
+
+@bp.route("/garage/<int:garage_id>/add", methods=["POST"])
+@login_required
+def add(garage_id):
+    garage = database.db_session.get(Garage, garage_id)
+    if garage is None:
+        abort(404)
+    if not allowed(garage):
+        abort(403)
+    kind = KINDS.get(request.form.get("kind", ""))
+    if kind is None:
+        abort(400)
+    if database.db_session.query(GarageModule).filter_by(garage_id=garage.id).count() >= MAX_PER_GARAGE:
+        flash(_("В гараже уже слишком много модулей."), "warning")
+        return _back(garage.id)
+    name = (request.form.get("name") or "").strip()[:60] or _(kind.label)
+    module = GarageModule(garage_id=garage.id, kind=kind.code, name=name,
+                          config=json.dumps(kind.defaults(), ensure_ascii=False))
+    code = _issue_code(module)
+    database.db_session.add(module)
+    database.db_session.flush()
+    audit.record("garage_module.add", f"Гараж №{garage.number}: добавлен модуль «{name}»", "garage", garage.id)
+    database.db_session.commit()
+    _remember_code(module, code)
+    return _back(garage.id)
+
+
+@bp.route("/<int:module_id>/code", methods=["POST"])
+@login_required
+def new_code(module_id):
+    """Новый код — заново привязать ту же или другую плату. Прежняя плата
+    остаётся на связи, пока код не введут."""
+    module = _module(module_id)
+    code = _issue_code(module)
+    database.db_session.commit()
+    _remember_code(module, code)
+    return _back(module.garage_id)
+
+
+@bp.route("/<int:module_id>/delete", methods=["POST"])
+@login_required
+def delete(module_id):
+    module = _module(module_id)
+    garage = module.garage
+    audit.record("garage_module.delete", f"Гараж №{garage.number}: удалён модуль «{module.name}»", "garage", garage.id)
+    database.db_session.delete(module)
+    database.db_session.commit()
+    flash(_("Модуль удалён. Сама плата продолжит работать по последним настройкам."), "success")
+    return _back(garage.id)
+
+
+def _status_html(module: GarageModule) -> str:
+    return render_template("garage_modules/_status.html", **card_context(module))
+
+
+@bp.route("/<int:module_id>/status")
+@login_required
+def status(module_id):
+    module = _module(module_id)
+    now = dt.datetime.utcnow()
+    if module.viewed_at is None or now - module.viewed_at > VIEWER_TTL / 3:
+        module.viewed_at = now
+        database.db_session.commit()
+    return jsonify(html=_status_html(module), paired=module.pair_code_hash is None)
+
+
+@bp.route("/<int:module_id>/settings", methods=["POST"])
+@login_required
+def save_settings(module_id):
+    module = _module(module_id)
+    current = config_of(module)
+    values, error = KINDS[module.kind].parse_form(request.form, current)
+    if error:
+        return jsonify(error=error), 400
+    name = (request.form.get("module_name") or "").strip()[:60]
+    if name:
+        module.name = name
+    if values != current:
+        module.config = json.dumps(values, ensure_ascii=False)
+        module.config_rev += 1
+    database.db_session.commit()
+    manual_html = render_template(f"garage_modules/_manual_{module.kind}.html", **card_context(module))
+    return jsonify(message=_("Сохранено"), name=module.name, html=_status_html(module), manual_html=manual_html)
+
+
+@bp.route("/<int:module_id>/manual", methods=["POST"])
+@login_required
+def set_manual(module_id):
+    module = _module(module_id)
+    command = KINDS[module.kind].clean_manual(request.form, config_of(module))
+    hours = request.form.get("hours", type=int)
+    if hours not in MANUAL_HOURS or all(value < 0 for value in command.values()):
+        module.manual = module.manual_until = None
+    else:
+        module.manual = json.dumps(command)
+        module.manual_until = dt.datetime.utcnow() + dt.timedelta(hours=hours)
+    database.db_session.commit()
+    return jsonify(message=_("Передано модулю"), html=_status_html(module))
+
+
+@bp.route("/<int:module_id>/update", methods=["POST"])
+@login_required
+def request_update(module_id):
+    module = _module(module_id)
+    firmware = _latest_firmware(module.kind)
+    if firmware is not None and version_key(firmware.version) > version_key(module.version):
+        module.update_firmware_id = firmware.id
+        module.update_sent = False
+        module.update_error = None
+        database.db_session.commit()
+    return jsonify(message="", html=_status_html(module))
+
+
+# ---------------------------------------------------------------------------
+# Библиотека прошивок
+# ---------------------------------------------------------------------------
+
+def parse_image(data: bytes) -> tuple[str, str] | None:
+    """(вид, версия) из образа прошивки ESP32-S2 или None, если это не он."""
+    if len(data) < 1024 or data[0] != 0xE9 or int.from_bytes(data[12:14], "little") != ESP32_S2_CHIP_ID:
+        return None
+    marks = {(kind.decode(), version.decode()) for kind, version in IMAGE_MARK.findall(data)}
+    return marks.pop() if len(marks) == 1 else None
+
+
+@bp.route("/firmware/")
+@admin_required
+def firmware_page():
+    rows = database.db_session.query(ModuleFirmware).all()
+    rows.sort(key=lambda fw: (fw.kind, version_key(fw.version)), reverse=True)
+    return render_template("garage_modules/firmware.html", rows=rows, kinds=KINDS)
+
+
+@bp.route("/firmware/", methods=["POST"])
+@admin_required
+def firmware_upload():
+    upload = request.files.get("file")
+    data = upload.read() if upload else b""
+    parsed = parse_image(data)
+    if parsed is None or parsed[0] not in KINDS:
+        flash(_("Это не прошивка модуля: нужен firmware.bin, собранный из каталога firmware."), "danger")
+        return redirect(url_for("garage_modules.firmware_page"))
+    kind, version = parsed
+    if database.db_session.query(ModuleFirmware).filter_by(kind=kind, version=version).count():
+        flash(_("Версия {version} уже загружена — у новой прошивки должен быть новый номер.", version=version), "warning")
+        return redirect(url_for("garage_modules.firmware_page"))
+    row = ModuleFirmware(kind=kind, version=version, size=len(data), image=data,
+                         sha256=hashlib.sha256(data).hexdigest(), notes=(request.form.get("notes") or "").strip() or None)
+    database.db_session.add(row)
+    audit.record("module_firmware.upload", f"Загружена прошивка «{KINDS[kind].label}» {version}")
+    database.db_session.commit()
+    flash(_("Прошивка загружена."), "success")
+    return redirect(url_for("garage_modules.firmware_page"))
+
+
+@bp.route("/firmware/<int:firmware_id>/delete", methods=["POST"])
+@admin_required
+def firmware_delete(firmware_id):
+    row = database.db_session.get(ModuleFirmware, firmware_id)
+    if row is None:
+        abort(404)
+    audit.record("module_firmware.delete", f"Удалена прошивка «{row.kind}» {row.version}")
+    database.db_session.delete(row)
+    database.db_session.commit()
+    flash(_("Прошивка удалена."), "success")
+    return redirect(url_for("garage_modules.firmware_page"))

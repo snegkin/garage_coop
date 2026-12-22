@@ -1,0 +1,330 @@
+"""
+Автоматика гаражей: вкладка у гаража (app/garage_modules.py), API модуля
+(app/device_api.py), настройки видов (app/module_kinds.py), прошивки.
+"""
+import datetime as dt
+import io
+import json
+import re
+
+import pytest
+
+from app.i18n import TRANSLATIONS
+from app.models import AuditLog, Cooperative, GarageModule, ModuleFirmware, RoleEnum
+from app.module_kinds import KINDS
+
+from tests.conftest import login, make_garage, make_ownership, make_person, make_user
+
+SENSOR = "28ff641e8216c3a1"
+
+
+@pytest.fixture()
+def garage(db):
+    db.add(Cooperative(full_name="ГСК «Тест»", inn="7610037501", kpp="761001001", ogrn="1027600000000",
+                       disabled_features="+garage_modules"))
+    garage = make_garage(db, "7")
+    owner = make_person(db, "Хозяин Гаража")
+    make_ownership(db, garage, owner)
+    make_user(db, "owner", "pass12345", person=owner)
+    make_user(db, "stranger", "pass12345", person=make_person(db, "Чужой Человек"))
+    make_user(db, "chair", "pass12345", role=RoleEnum.CHAIRMAN, person=make_person(db, "Председатель Тест"))
+    make_user(db, "admin2", "pass12345", role=RoleEnum.CHAIRMAN, person=make_person(db, "Админ Тест"), is_admin=True)
+    db.commit()
+    return garage
+
+
+def _add(client, garage):
+    """Добавить модуль, вернуть его код привязки со страницы."""
+    page = client.post(f"/garage-modules/garage/{garage.id}/add", data={"kind": "boiler"},
+                       follow_redirects=True).get_data(as_text=True)
+    return re.search(r"user-select-all\">([A-Z0-9]{8})<", page).group(1)
+
+
+def _pair(client, code, kind="boiler", version="1.0.0"):
+    return client.post("/device-api/pair", json={"code": code, "uid": "a0b1c2d3e4f5", "kind": kind, "version": version})
+
+
+def _sync(client, token, **data):
+    body = {"version": "1.0.0", "config_rev": 0, "rssi": -60, "state": {}, **data}
+    return client.post("/device-api/sync", json=body, headers={"Authorization": f"Bearer {token}"})
+
+
+def _state(t=64.5, **extra):
+    return {"t": t, "fan": 1, "pump_pct": 70, "pump_on": True, "alarms": [], "sensors": [{"id": SENSOR, "t": t}], **extra}
+
+
+@pytest.fixture()
+def token(client, garage):
+    login(client, "owner", "pass12345")
+    return _pair(client, _add(client, garage)).get_json()["token"]
+
+
+def _form(**changes):
+    values = {k: ("1" if v else "") if isinstance(v, bool) else str(v) for k, v in KINDS["boiler"].defaults().items()}
+    return {**values, **changes}
+
+
+def _module(db):
+    module = db.query(GarageModule).one()
+    db.refresh(module)
+    return module
+
+
+def test_section_off_by_default(client, db, garage):
+    db.query(Cooperative).one().disabled_features = None
+    db.commit()
+    login(client, "owner", "pass12345")
+    assert "tab=modules" not in client.get(f"/garages/{garage.id}").get_data(as_text=True)
+    assert client.post("/device-api/pair", json={}).status_code == 404
+
+
+def test_only_owner_and_admin_see_and_control(client, db, garage, token):
+    module_id = _module(db).id
+    urls = [("get", f"/garage-modules/{module_id}/status"), ("post", f"/garage-modules/{module_id}/settings"),
+            ("post", f"/garage-modules/{module_id}/manual"), ("post", f"/garage-modules/{module_id}/code"),
+            ("post", f"/garage-modules/{module_id}/update"), ("post", f"/garage-modules/{module_id}/delete"),
+            ("post", f"/garage-modules/garage/{garage.id}/add")]
+    for username in ("stranger", "chair"):
+        client.get("/auth/logout")
+        client.post("/auth/logout")
+        login(client, username, "pass12345")
+        for method, url in urls:
+            assert getattr(client, method)(url).status_code == 403, (username, url)
+    assert "tab=modules" not in client.get(f"/garages/{garage.id}?tab=modules").get_data(as_text=True)
+    client.post("/auth/logout")
+    client.get("/auth/logout")
+    login(client, "admin2", "pass12345")
+    assert client.get(f"/garage-modules/{module_id}/status").status_code == 200
+
+
+def test_pairing_code_is_one_time(client, db, garage):
+    login(client, "owner", "pass12345")
+    code = _add(client, garage)
+    assert code not in (_module(db).pair_code_hash or "")
+    assert _pair(client, "WRONGCOD").status_code == 403
+    assert _pair(client, "").status_code == 403
+    assert _pair(client, code, kind="gate").status_code == 409
+    answer = _pair(client, code.lower())
+    assert answer.status_code == 200
+    assert answer.get_json()["token"] not in _module(db).token_hash
+    assert _pair(client, code).status_code == 403
+    page = client.get(f"/garages/{garage.id}?tab=modules").get_data(as_text=True)
+    assert code not in page
+
+
+def test_expired_code(client, db, garage):
+    login(client, "owner", "pass12345")
+    code = _add(client, garage)
+    _module(db).pair_expires_at = dt.datetime.utcnow() - dt.timedelta(minutes=1)
+    db.commit()
+    assert _pair(client, code).status_code == 403
+
+
+def test_new_code_replaces_board_only_after_pairing(client, db, garage, token):
+    client.post(f"/garage-modules/{_module(db).id}/code")
+    assert _sync(client, token).status_code == 200
+    page = client.get(f"/garages/{garage.id}?tab=modules").get_data(as_text=True)
+    code = re.search(r"user-select-all\">([A-Z0-9]{8})<", page).group(1)
+    fresh = _pair(client, code).get_json()["token"]
+    assert _sync(client, token).status_code == 401
+    assert _sync(client, fresh).status_code == 200
+
+
+def test_sync_needs_token(client, garage):
+    assert client.post("/device-api/sync", json={}).status_code == 401
+    assert _sync(client, "nope").status_code == 401
+
+
+def test_config_goes_once_until_changed(client, db, token):
+    answer = _sync(client, token).get_json()
+    assert answer["config"]["speeds"] == 3
+    assert [answer["config"][f"stage{i}_on"] for i in (1, 2, 3)] == [60, 75, 100]
+    assert answer["poll"] == 20
+    rev = answer["config_rev"]
+    assert "config" not in _sync(client, token, config_rev=rev).get_json()
+
+    module = _module(db)
+    saved = client.post(f"/garage-modules/{module.id}/settings",
+                        data=_form(stage1_on="62,5", speeds="4", stage4_name="Турбо", module_name="Котёл у ворот"))
+    assert saved.status_code == 200
+    assert "не дошли" in saved.get_json()["html"]
+    assert "Турбо" in saved.get_json()["manual_html"]
+    answer = _sync(client, token, config_rev=rev).get_json()
+    assert answer["config"]["stage1_on"] == 62.5 and answer["config"]["speeds"] == 4
+    _sync(client, token, config_rev=answer["config_rev"], state=_state())
+    status = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    assert "не дошли" not in status and "64,5" in status
+    # то же самое ещё раз — новой версии настроек нет
+    client.post(f"/garage-modules/{module.id}/settings", data=_form(stage1_on="62,5", speeds="4", stage4_name="Турбо"))
+    assert _module(db).config_rev == answer["config_rev"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"stage2_on": "61"},                       # меньше гистерезиса от первой
+    {"stage2_on": "50"}, {"overheat": "130"}, {"stage1_on": "горячо"}, {"stage1_on": "nan"}, {"speeds": "0"},
+    {"speeds": "6"}, {"pump_mode": "9"}, {"fail_stage": "4"}, {"frost": "15", "pump_target": "20"},
+])
+def test_bad_settings_are_refused(client, db, token, bad):
+    module = _module(db)
+    answer = client.post(f"/garage-modules/{module.id}/settings", data=_form(**bad))
+    assert answer.status_code == 400 and answer.get_json()["error"]
+    assert _module(db).config_rev == 1
+
+
+def test_open_page_makes_device_poll_faster(client, db, token):
+    client.get(f"/garage-modules/{_module(db).id}/status")
+    assert _sync(client, token).get_json()["poll"] == 3
+
+
+def test_manual_mode_expires(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}/manual"
+    assert _sync(client, token).get_json()["manual"] == {"left": 0}
+    client.post(url, data={"fan": "2", "pump": "", "hours": "4"})
+    manual = _sync(client, token).get_json()["manual"]
+    assert (manual["fan"], manual["pump"]) == (2, -1) and 14390 <= manual["left"] <= 14400
+    client.post(url, data={"fan": "9", "pump": "", "hours": "4"})  # такой скорости нет
+    assert _sync(client, token).get_json()["manual"] == {"left": 0}
+    client.post(url, data={"fan": "0", "pump": "0", "hours": "1"})
+    _module(db).manual_until = dt.datetime.utcnow() - dt.timedelta(seconds=1)
+    db.commit()
+    assert _sync(client, token).get_json()["manual"] == {"left": 0}
+
+
+def test_garbage_from_device_does_not_break_page(client, db, garage, token):
+    state = {"t": "<b>", "fan": 99, "pump_pct": -5, "pump_on": 1, "alarms": ["nope", 5], "manual": 1,
+             "sensors": [{"id": "<script>", "t": 5}, 7, {"id": SENSOR, "t": 1e9}]}
+    assert _sync(client, token, state=state, rssi="x", config_rev="y", version=5).status_code == 200
+    assert _sync(client, token, state=[1]).status_code == 200
+    assert client.post("/device-api/sync", data=b"\xff", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    saved = json.loads(_module(db).state)
+    assert saved["t"] is None and saved["fan"] == 0 and saved["alarms"] == []
+    assert saved["sensors"] == [{"id": SENSOR, "t": None}]
+    assert client.get(f"/garages/{garage.id}?tab=modules").status_code == 200
+
+
+def test_alarm_notifies_owner_once(client, db, token, monkeypatch):
+    from app import notifications
+    sent = []
+    monkeypatch.setattr(notifications, "_deliver", lambda user, event, subject, body, url=None, back_url=None:
+                        sent.append((user.username, subject, body, url)))
+    _sync(client, token, state=_state(80))
+    assert sent == []
+    for _i in range(3):
+        _sync(client, token, state=_state(101.5, alarms=["overheat"]))
+    assert len(sent) == 1
+    username, subject, body, url = sent[0]
+    assert username == "owner" and "№7" in subject and "перегрев" in subject and "101,5" in body
+    assert url.endswith("?tab=modules")
+    _sync(client, token, state=_state(96))                             # отпустило и снова
+    _sync(client, token, state=_state(100, alarms=["overheat"]))
+    assert len(sent) == 1
+    _sync(client, token, state={**_state(), "t": None, "alarms": ["sensor"]})  # другая авария
+    assert len(sent) == 2
+
+
+def _image(kind="boiler", version="1.1.0", chip=2):
+    head = bytes([0xE9, 5, 2, 0x2F]) + b"\0" * 8 + chip.to_bytes(2, "little")
+    return head + b"\0" * 2000 + f"GARAGE-MODULE|{kind}|{version}|".encode() + b"\0" * 100
+
+
+def _upload(client, data):
+    return client.post("/garage-modules/firmware/", data={"file": (io.BytesIO(data), "firmware.bin")},
+                       follow_redirects=True).get_data(as_text=True)
+
+
+def test_firmware_library_is_admin_only(client, db, garage):
+    login(client, "chair", "pass12345")
+    assert client.get("/garage-modules/firmware/").status_code == 302
+    client.post("/garage-modules/firmware/", data={"file": (io.BytesIO(_image()), "firmware.bin")})
+    assert db.query(ModuleFirmware).count() == 0
+
+
+def test_firmware_upload_checks_image(client, db, garage):
+    login(client, "admin2", "pass12345")
+    for bad in (b"", b"text" * 1000, _image(chip=0), _image(kind="unknown"),
+                _image() + _image(version="2.0.0")):
+        assert "Это не прошивка модуля" in _upload(client, bad)
+    assert "Прошивка загружена" in _upload(client, _image())
+    assert "уже загружена" in _upload(client, _image())
+    row = db.query(ModuleFirmware).one()
+    assert (row.kind, row.version) == ("boiler", "1.1.0")
+    client.post(f"/garage-modules/firmware/{row.id}/delete")
+    assert db.query(ModuleFirmware).count() == 0
+
+
+def _add_firmware(db, version="1.1.0"):
+    import hashlib
+    data = _image(version=version)
+    row = ModuleFirmware(kind="boiler", version=version, size=len(data), image=data, sha256=hashlib.sha256(data).hexdigest())
+    db.add(row)
+    db.commit()
+    return row
+
+
+def test_update_only_when_owner_asks(client, db, token):
+    row = _add_firmware(db)
+    _add_firmware(db, "1.0.0")
+    module = _module(db)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert "update" not in _sync(client, token).get_json()
+    assert client.get(f"/device-api/firmware/{row.id}", headers=headers).status_code == 404
+    assert "обновить до 1.1.0" in client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    client.post(f"/garage-modules/{module.id}/update")
+    offer = _sync(client, token).get_json()["update"]
+    assert offer["sha256"] == row.sha256
+    assert client.get(offer["path"]).status_code == 401
+    assert client.get(offer["path"], headers=headers).data == _image()
+    html = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    assert "обновляется" in html
+    assert "update" not in _sync(client, token, version="1.1.0").get_json()
+    html = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    assert "прошивка 1.1.0" in html and "обновить" not in html and "не прошло" not in html
+
+
+@pytest.mark.parametrize("downloaded, error", [(True, ""), (False, "download 500")])
+def test_failed_update_is_not_repeated(client, db, token, downloaded, error):
+    """Модуль откатился или не смог скачать — не предлагать по кругу."""
+    _add_firmware(db)
+    module = _module(db)
+    client.post(f"/garage-modules/{module.id}/update")
+    offer = _sync(client, token).get_json()["update"]
+    if downloaded:
+        client.get(offer["path"], headers={"Authorization": f"Bearer {token}"})
+    assert "update" not in _sync(client, token, update_error=error).get_json()
+    assert "не прошло" in client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    client.post(f"/garage-modules/{module.id}/update")
+    assert "update" in _sync(client, token).get_json()
+
+
+def test_delete_module(client, db, token):
+    client.post(f"/garage-modules/{_module(db).id}/delete")
+    assert db.query(GarageModule).count() == 0
+    assert _sync(client, token).status_code == 401
+    assert db.query(AuditLog).filter_by(action="garage_module.delete").count() == 1
+
+
+def test_kind_labels_have_english():
+    """Подписи схемы идут в _() переменной — test_i18n_complete их не видит."""
+    english = TRANSLATIONS["en"]
+    texts = set()
+    for kind in KINDS.values():
+        texts |= {kind.label, *kind.alarms.values(), *(title for title, _f in kind.groups)}
+        for f in kind.fields:
+            texts |= {f.label, f.hint, f.unit, *(label for _v, label in f.choices)}
+    missing = sorted(t for t in texts if re.search("[А-Яа-я]", t) and t not in english)
+    assert not missing
+
+
+def test_firmware_reads_every_setting():
+    """Ключи настроек на сайте и в прошивке — одни и те же."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent / "firmware" / "modules"
+    display_only = {"sensor_return", "sensor_room"}
+    for kind in KINDS.values():
+        source = (root / kind.code / "main.cpp").read_text(encoding="utf-8")
+        assert f'GARAGE_MODULE("{kind.code}"' in source
+        for f in kind.fields:
+            if f.type == "text" or f.key in display_only or re.fullmatch(r"stage\d_on", f.key):
+                continue
+            assert f'doc["{f.key}"]' in source, f.key

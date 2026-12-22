@@ -1,0 +1,58 @@
+{% import "_actions.html" as actions with context %}
+{% from "garage_modules/_field.html" import field with context %}
+<div class="card mb-3" data-module data-status-url="{{ url_for('garage_modules.status', module_id=module.id) }}">
+  <div class="card-body">
+    <div class="d-flex flex-nowrap justify-content-between align-items-start">
+      <h5 class="card-title"><i class="bi bi-{{ kind.icon }}" aria-hidden="true"></i> <span data-module-name>{{ module.name }}</span></h5>
+      {% call actions.menu() %}
+        {{ actions.post(url_for('garage_modules.new_code', module_id=module.id), "link-45deg", _("Подключить заново"), ajax=True) }}
+        {{ actions.post(url_for('garage_modules.delete', module_id=module.id), "trash", _("Удалить"), confirm=_("Удалить модуль и его настройки?"), danger=True) }}
+      {% endcall %}
+    </div>
+    {% if pair_code %}
+    <ol class="ps-3 mb-3" data-pairing>
+      <li>{{ _("Включите модуль: светодиод часто мигает. Если нет — удерживайте кнопку «0» пять секунд.") }}</li>
+      <li>{{ _("Подключите телефон к сети Garage-XXXX, пароль garage-setup. Откроется страница настройки, если нет — адрес 192.168.4.1.") }}</li>
+      <li>{{ _("Укажите сеть Wi-Fi, адрес сайта {host} и код:", host=request.host) }} <strong class="font-monospace fs-5 user-select-all">{{ pair_code }}</strong></li>
+    </ol>
+    <p class="text-muted small">{{ _("Код действует один час.") }}</p>
+    {% endif %}
+    <div data-module-status>{% include "garage_modules/_status.html" %}</div>
+    {% if module.token_hash is not none %}
+    <form method="post" action="{{ url_for('garage_modules.set_manual', module_id=module.id) }}" data-module-form data-no-ajax class="mt-3">
+      <div class="row g-2 align-items-end">
+        <div class="col-auto"><div class="row g-2" data-module-manual>{% include "garage_modules/_manual_" ~ kind.code ~ ".html" %}</div></div>
+        <div class="col-auto">
+          <label class="form-label small mb-1" for="hours-{{ module.id }}">{{ _("Вручную на") }}</label>
+          <select class="form-select form-select-sm" name="hours" id="hours-{{ module.id }}">
+            {% for h in manual_hours %}<option value="{{ h }}">{{ h }} {{ _("ч") }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-auto"><button class="btn btn-sm btn-primary">{{ _("Применить") }}</button></div>
+        <div class="col-auto small" data-module-message role="status"></div>
+      </div>
+    </form>
+    {% endif %}
+    <details class="mt-3">
+      <summary>{{ _("Настройки") }}</summary>
+      <form method="post" action="{{ url_for('garage_modules.save_settings', module_id=module.id) }}" data-module-form data-no-ajax class="mt-3">
+        <div class="row g-3">
+          <div class="col-sm-6 col-lg-4">
+            <label class="form-label small mb-1" for="name-{{ module.id }}">{{ _("Название модуля") }}</label>
+            <input class="form-control form-control-sm" name="module_name" id="name-{{ module.id }}" value="{{ module.name }}" maxlength="60">
+          </div>
+        </div>
+        {% for title, fields in kind.groups %}
+        <h6 class="mt-3">{{ _(title) }}</h6>
+        <div class="row g-3">
+          {% for f in fields %}{{ field(f, config[f.key], module, state) }}{% endfor %}
+        </div>
+        {% endfor %}
+        <div class="d-flex align-items-center gap-3 mt-3">
+          <button class="btn btn-primary">{{ _("Сохранить") }}</button>
+          <span class="small" data-module-message role="status"></span>
+        </div>
+      </form>
+    </details>
+  </div>
+</div>

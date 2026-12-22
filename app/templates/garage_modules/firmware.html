@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Прошивки модулей") }}{% endblock %}
+{% block content %}
+<h3 class="mb-3">{{ _("Прошивки модулей") }}</h3>
+<form method="post" enctype="multipart/form-data" action="{{ url_for('garage_modules.firmware_upload') }}" data-ajax class="bg-body p-3 rounded border mb-4" style="max-width:720px">
+  <div class="mb-3">
+    <label class="form-label" for="fwFile">{{ _("Файл firmware.bin") }}</label>
+    <input class="form-control" type="file" name="file" id="fwFile" accept=".bin" required>
+    <div class="form-text">{{ _("Вид модуля и версия берутся из самого файла. Хозяева увидят у своего модуля «обновить», сама прошивка не ставится.") }}</div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="fwNotes">{{ _("Что изменилось") }}</label>
+    <input class="form-control" name="notes" id="fwNotes" maxlength="500">
+  </div>
+  <button class="btn btn-primary">{{ _("Загрузить") }}</button>
+</form>
+{% if rows %}
+<div class="table-responsive">
+<table class="table table-sm align-middle">
+  <thead><tr><th>{{ _("Модуль") }}</th><th>{{ _("Версия") }}</th><th>{{ _("Загружена") }}</th><th>{{ _("Что изменилось") }}</th><th class="no-sort"></th></tr></thead>
+  <tbody>
+    {% for fw in rows %}
+    <tr>
+      <td>{{ _(kinds[fw.kind].label) if fw.kind in kinds else fw.kind }}</td>
+      <td>{{ fw.version }}</td>
+      <td>{{ fmt_date(fw.uploaded_at) }}</td>
+      <td>{{ fw.notes or "" }}</td>
+      <td class="text-end">
+        <form method="post" action="{{ url_for('garage_modules.firmware_delete', firmware_id=fw.id) }}" onsubmit="return confirm('{{ _('Удалить прошивку из библиотеки?') }}')">
+          <button class="btn btn-sm btn-outline-danger btn-icon-square" title="{{ _('Удалить') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

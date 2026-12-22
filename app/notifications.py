@@ -484,6 +484,15 @@ def notify_user_id(user_id: int | None, event: str, subject: str, body_text: str
     notify(database.db_session.get(User, user_id), event, subject, body_text, url=url)
 
 
+def deliver_to_user_id(user_id: int, event: str, subject: str, body_text: str, url: str | None = None) -> None:
+    """Для after_commit(): без проверки подписки на событие — авария модуля,
+    который человек сам поставил в своём гараже (app/device_api.py). Каналы
+    доставки — его обычные."""
+    user = database.db_session.get(User, user_id)
+    if user is not None:
+        _deliver(user, event, subject, body_text, url=url)
+
+
 # ---------------------------------------------------------------------------
 # Уведомления правлению о событиях журнала аудита
 # ---------------------------------------------------------------------------
@@ -554,7 +563,7 @@ BOARD_EVENT_GROUPS = {
     "settings": {
         "label": "Почта и настройки",
         "actions": ("cooperative.settings_edit", "cooperative.features", "mailbox.*", "telegram.*", "max.*", "disk_exchange.*", "external_login.*", "sms.*", "postal_api.*",
-                    "notification_group.*"),
+                    "notification_group.*", "module_firmware.*"),
     },
     "surveillance": {
         "label": "Видеонаблюдение: запросы видео из архива",
@@ -617,6 +626,8 @@ IGNORED_BOARD_ACTIONS = frozenset({
     # Разовая загрузка фото гаражей с обхода (scripts/import_garage_photos.py) —
     # тоже из консоли, запись остаётся в журнале.
     "import.garage_photos",
+    # Личная автоматика в гараже члена кооператива — не дело правления.
+    "garage_module.add", "garage_module.delete",
 })
 
 # Действия, решение по которым принимает только председатель — остальным

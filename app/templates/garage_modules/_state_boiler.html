@@ -1,0 +1,24 @@
+{# Состояние котла: config, state, temps — garage_modules.card_context #}
+{% set fan_names = [_("выкл")] + [config.stage1_name, config.stage2_name, config.stage3_name, config.stage4_name, config.stage5_name] %}
+<div class="d-flex flex-wrap align-items-end gap-4">
+  <div>
+    <div class="text-muted small">{{ _("Теплоноситель") }}</div>
+    <div class="fs-2 lh-1 {{ 'text-danger' if state.alarms }}">{% if state.t is not none %}{{ "%.1f"|format(state.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
+  </div>
+  <div>
+    <div class="text-muted small">{{ _("Калорифер") }}</div>
+    <div class="fs-5"><i class="bi bi-fan" aria-hidden="true"></i> {{ fan_names[state.fan] }}</div>
+  </div>
+  <div>
+    <div class="text-muted small">{{ _("Насос") }}</div>
+    <div class="fs-5"><i class="bi bi-droplet{{ '-fill' if state.pump_on }}" aria-hidden="true"></i>
+      {% if config.pump_mode == 0 %}{{ _("вкл") if state.pump_on else _("выкл") }}{% else %}{{ state.pump_pct }} %{% endif %}</div>
+  </div>
+  {% for key, label in (("sensor_return", _("Обратка")), ("sensor_room", _("Воздух"))) if config[key] %}
+  <div>
+    <div class="text-muted small">{{ label }}</div>
+    {% set t = temps.get(config[key]) %}
+    <div class="fs-5">{% if t is not none %}{{ "%.1f"|format(t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>

@@ -1,0 +1,57 @@
+// Общая часть всех модулей: Wi-Fi, первичная настройка, привязка к гаражу,
+// обмен с сайтом, обновление прошивки. Работает в своей задаче и никогда не
+// останавливает loop(): модуль управляет оборудованием и без сети — по
+// последним настройкам из своей памяти.
+//
+// Обмен — только исходящий HTTPS (POST /device-api/sync): модулю не нужны
+// ни проброс портов, ни доступ из интернета в сеть кооператива.
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <WiFiClientSecure.h>
+
+// Метка в образе: по ней сайт узнаёт вид модуля и версию загруженной прошивки
+// (app/garage_modules.py: parse_image).
+#define GARAGE_MODULE(kind, version) \
+  extern const char GARAGE_MODULE_MARK[] = "GARAGE-MODULE|" kind "|" version "|";
+
+class GarageNode {
+ public:
+  // mark — GARAGE_MODULE_MARK
+  void begin(const char* mark);
+
+  // Всё ниже вызывается из loop().
+  void handleButton();                 // кнопка «0»: удержание 5 с — режим настройки
+  void publish(JsonDocument& state);   // состояние для сайта (уйдёт с ближайшим обменом)
+  bool takeConfig(JsonDocument& out);  // true — пришли новые настройки (и один раз при старте)
+  bool takeManual(JsonDocument& out);  // true — пришла новая команда ручного режима
+
+ private:
+  static void taskEntry(void* self);
+  void task();
+  void connectWifi();
+  void runPortal();
+  void handlePortalSave(WebServer& server);
+  bool pair();
+  uint32_t sync();                     // пауза до следующего обмена, мс
+  int post(const char* path, const String& body, String& reply);
+  int postOnce(const char* path, const String& body, String& reply);
+  String shortId() const { return uid_.substring(uid_.length() - 4); }
+  void update(JsonObjectConst info);
+  void led(uint32_t period_ms);
+
+  Preferences prefs_;
+  WiFiClientSecure tls_;
+  HTTPClient http_;                    // общий: соединение держится между обменами, TLS на S2 — секунды
+  SemaphoreHandle_t lock_ = nullptr;
+  String kind_, version_, uid_;
+  String ssid_, pass_, host_, token_, code_, portal_error_, update_error_, failed_sha_;
+  String state_ = "{}", config_, manual_;
+  uint32_t config_rev_ = 0;
+  bool config_fresh_ = false, manual_fresh_ = false;
+  volatile bool portal_request_ = false;
+  bool unverified_ = false;            // первая загрузка после обновления
+};

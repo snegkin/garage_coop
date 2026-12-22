@@ -1,0 +1,31 @@
+{# Обновляется сама, пока вкладка открыта (garage_modules.status). #}
+{% if module.token_hash is none %}
+<p class="text-muted mb-0">{{ _("Модуль ещё не подключён.") }}</p>
+{% elif state is none %}
+<p class="text-muted mb-0">{{ _("Модуль подключён, ждём первые показания.") }}</p>
+{% else %}
+{% for code in state.alarms %}
+<div class="text-danger mb-2"><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> {{ _(kind.alarms[code]) }}</div>
+{% endfor %}
+<div class="{{ 'opacity-50' if not online }}">{% include "garage_modules/_state_" ~ kind.code ~ ".html" %}</div>
+{% endif %}
+{% if module.token_hash is not none %}
+<div class="text-muted small mt-2 d-flex flex-wrap gap-3 align-items-center">
+  {% if online %}
+  <span title="{{ _('Сигнал Wi-Fi: {rssi} дБм', rssi=module.rssi) if module.rssi is not none }}"><i class="bi bi-wifi text-success" aria-hidden="true"></i> {{ _("на связи") }}</span>
+  {% else %}
+  <span><i class="bi bi-wifi-off" aria-hidden="true"></i> {{ _("нет связи") }}{% if module.seen_at %}, {{ _("последняя") }} <time data-utc-datetime="{{ module.seen_at.isoformat() }}Z">{{ module.seen_at.strftime("%d.%m.%Y %H:%M") }}</time>{% endif %}</span>
+  {% endif %}
+  {% if manual %}<span><i class="bi bi-hand-index" aria-hidden="true"></i> {{ _("ручной режим, ещё {h} ч {m} мин", h=manual_left // 3600, m=manual_left % 3600 // 60) }}</span>{% endif %}
+  {% if pending %}<span><i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ _("настройки ещё не дошли до модуля") }}</span>{% endif %}
+  {% if module.version %}<span>{{ _("прошивка {version}", version=module.version) }}</span>{% endif %}
+  {% if module.update_firmware_id %}
+  <span><i class="bi bi-arrow-repeat" aria-hidden="true"></i> {{ _("обновляется до {version}", version=module.update_firmware.version) }}</span>
+  {% elif firmware %}
+  <button type="button" class="btn btn-sm btn-link p-0" data-module-update="{{ url_for('garage_modules.request_update', module_id=module.id) }}" title="{{ firmware.notes or '' }}">{{ _("обновить до {version}", version=firmware.version) }}</button>
+  {% endif %}
+  {% if module.update_error and not module.update_firmware_id %}
+  <span class="text-danger" title="{{ module.update_error }}">{{ _("обновление не прошло, работает прежняя прошивка") }}</span>
+  {% endif %}
+</div>
+{% endif %}

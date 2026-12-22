@@ -1,0 +1,18 @@
+<div class="col-auto">
+  <label class="form-label small mb-1" for="fan-{{ module.id }}">{{ _("Калорифер") }}</label>
+  <select class="form-select form-select-sm" name="fan" id="fan-{{ module.id }}">
+    <option value="">{{ _("Авто") }}</option>
+    <option value="0" {{ 'selected' if manual and manual.fan == 0 }}>{{ _("Выкл") }}</option>
+    {% for i in range(1, config.speeds + 1) %}
+    <option value="{{ i }}" {{ 'selected' if manual and manual.fan == i }}>{{ config["stage" ~ i ~ "_name"] }}</option>
+    {% endfor %}
+  </select>
+</div>
+<div class="col-auto">
+  <label class="form-label small mb-1" for="pump-{{ module.id }}">{{ _("Насос") }}</label>
+  <select class="form-select form-select-sm" name="pump" id="pump-{{ module.id }}">
+    <option value="">{{ _("Авто") }}</option>
+    <option value="1" {{ 'selected' if manual and manual.pump == 1 }}>{{ _("Вкл") }}</option>
+    <option value="0" {{ 'selected' if manual and manual.pump == 0 }}>{{ _("Выкл") }}</option>
+  </select>
+</div>

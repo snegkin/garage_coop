@@ -19,7 +19,7 @@
   <div class="col-6 col-sm-4 col-md-3 col-lg-2">
     <div class="card h-100">
       <img src="{{ url_for('surveillance.camera_history_frame', camera_id=camera.id, filename=filename) }}"
-           class="card-img-top js-lightbox" loading="lazy" alt="{{ camera.label }} — {{ fmt_date(ts) }} {{ ts.strftime('%H:%M:%S') }}"
+           class="card-img-top js-lightbox" data-lightbox-fit loading="lazy" alt="{{ camera.label }} — {{ fmt_date(ts) }} {{ ts.strftime('%H:%M:%S') }}"
            style="aspect-ratio:4/3; object-fit:cover; background:#000; cursor:zoom-in;">
       <div class="card-body py-1 px-2 text-center">
         <span class="small text-muted" data-utc-datetime="{{ ts.isoformat() }}Z">{{ fmt_date(ts) }} {{ ts.strftime('%H:%M:%S') }}</span>

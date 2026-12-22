@@ -2240,6 +2240,9 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
 .lightbox-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .92); z-index: 2000; display: flex; align-items: center; justify-content: center; }
 .lightbox-overlay.d-none { display: none; }
 .lightbox-image { max-width: 92vw; max-height: 88vh; object-fit: contain; }
+/* Кадры камер (data-lightbox-fit) растягиваются до экрана, даже если сам
+   кадр меньше; --ratio (ширина/высота) выставляет initLightbox(). */
+.lightbox-image--fit { width: min(92vw, 88vh * var(--ratio, 1.78)); height: auto; }
 .lightbox-close { position: absolute; top: 1rem; right: 1.25rem; font-size: 2rem; line-height: 1; background: none; border: none; color: #fff; cursor: pointer; }
 .lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 1.5rem; background: rgba(255, 255, 255, .15); border: none; color: #fff; cursor: pointer; padding: .5rem .9rem; border-radius: .375rem; }
 .lightbox-nav:hover { background: rgba(255, 255, 255, .3); }
@@ -3963,6 +3966,9 @@ function initLightbox() {
   var nextBtn = overlay.querySelector(".lightbox-next");
   var images = allImages;
   var current = 0;
+  imgEl.addEventListener("load", function () {
+    if (imgEl.naturalHeight) imgEl.style.setProperty("--ratio", imgEl.naturalWidth / imgEl.naturalHeight);
+  });
 
   function groupOf(img) {
     var scope = img.closest("[data-lightbox-group]");
@@ -3974,6 +3980,7 @@ function initLightbox() {
 
   function open(img) {
     images = groupOf(img);
+    imgEl.classList.toggle("lightbox-image--fit", img.hasAttribute("data-lightbox-fit"));
     var single = images.length <= 1;
     prevBtn.classList.toggle("d-none", single);
     nextBtn.classList.toggle("d-none", single);

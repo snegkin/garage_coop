@@ -245,7 +245,7 @@
             <li><a class="dropdown-item" href="{{ url_for('cabinet.garages') }}"><span class="dropdown-icon"><i class="bi bi-house-door" aria-hidden="true"></i></span>{{ _("Мой гараж") }}</a></li>
             {% if feature_on("meter_photos") %}<li><a class="dropdown-item" href="{{ url_for('meter_photos.index') }}"><span class="dropdown-icon"><i class="bi bi-camera" aria-hidden="true"></i></span>{{ _("Показания по фото") }}</a></li>{% endif %}
             {% if feature_on("elections") %}<li><a class="dropdown-item" href="{{ url_for('cabinet.candidacy') }}"><span class="dropdown-icon"><i class="bi bi-person-raised-hand" aria-hidden="true"></i></span>{{ _("Выдвижение на выборы") }}</a></li>{% endif %}
-            <li><a class="dropdown-item" href="{{ url_for('pd4.select') }}"><span class="dropdown-icon"><i class="bi bi-receipt" aria-hidden="true"></i></span>{{ _("Квитанции (по форме ПД-4)") }}</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('pd4.select') }}"><span class="dropdown-icon"><i class="bi bi-receipt" aria-hidden="true"></i></span>{{ _("Кому платить") if pays_in_person() else _("Квитанции (по форме ПД-4)") }}</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item" href="{{ url_for('auth.logout') }}"><span class="dropdown-icon"><i class="bi bi-box-arrow-right" aria-hidden="true"></i></span>{{ _("Выйти") }}</a></li>
           </ul>
@@ -343,7 +343,7 @@
 {% set bottom_tabs = [
   (home_endpoint, 'house', _("Главная")),
   ('cabinet.garages', 'car-front', _("Гараж")),
-  ('pd4.select', 'receipt', _("Квитанции")),
+  ('pd4.print_slips', 'cash-coin', _("Оплата")) if pays_in_person() else ('pd4.select', 'receipt', _("Квитанции")),
   ('cabinet.profile', 'person', _("Профиль")),
 ] %}
 {% else %}

@@ -221,7 +221,7 @@
       <tr><td>{{ _("Казначейский счёт") }}</td><td>{{ item.section.treasury_account if item.section else "—" }}</td></tr>
       <tr><td>{{ _("ОКТМО") }}</td><td>{{ item.section.treasury_oktmo if item.section else "—" }}</td></tr>
       <tr><td>{{ _("КБК") }}</td><td>{{ item.section.treasury_kbk if item.section else "—" }}</td></tr>
-      <tr><td>{{ _("Плательщик") }}</td><td>{{ (coop.short_name or coop.full_name) if coop else "" }}, {{ _("ИНН") }} {{ coop.inn if coop else "" }}</td></tr>
+      <tr><td>{{ _("Плательщик") }}</td><td>{{ (coop.short_name or coop.full_name) if coop else "" }}{% if coop and coop.inn %}, {{ _("ИНН") }} {{ coop.inn }}{% endif %}</td></tr>
       <tr><td>{{ _("Назначение платежа") }}</td><td>{{ _("Государственная пошлина за подачу искового заявления к {name}", name=fio_dative(item.person.full_name)) }}</td></tr>
       <tr><td><strong>{{ _("Сумма") }}</strong></td><td><strong>{{ fmt2(item.duty_amount) }} ₽</strong></td></tr>
     </tbody>

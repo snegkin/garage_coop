@@ -62,11 +62,13 @@
 <h4>{{ _("Реквизиты") }}</h4>
 <table class="table table-bordered bg-body table-labels mb-4">
   <tr><th class="table-label">{{ _("Получатель") }}</th><td>{{ coop.short_name or coop.full_name }}</td></tr>
-  <tr><th>{{ _("ИНН") }}</th><td>{{ coop.inn or "—" }}</td></tr>
+  {% if coop.inn or coop.payment_method == "bank" %}<tr><th>{{ _("ИНН") }}</th><td>{{ coop.inn or "—" }}</td></tr>
   <tr><th>{{ _("КПП") }}</th><td>{{ coop.kpp or "—" }}</td></tr>
-  <tr><th>{{ _("ОГРН") }}</th><td>{{ coop.ogrn or "—" }}</td></tr>
+  <tr><th>{{ _("ОГРН") }}</th><td>{{ coop.ogrn or "—" }}</td></tr>{% endif %}
   <tr><th>{{ _("Юридический адрес") }}</th><td>{{ coop.legal_address or "—" }}</td></tr>
-  {% if primary_account %}
+  {% if coop.payment_method != "bank" %}
+  <tr><th>{{ _("Приём платежей") }}</th><td>{{ _(payment_methods[coop.payment_method]) }}</td></tr>
+  {% elif primary_account %}
   <tr><th>{{ _("Расчётный счёт") }}</th><td class="text-nowrap">{{ primary_account.checking_account }}</td></tr>
   <tr><th>{{ _("Банк") }}</th><td>{{ primary_account.bank_name }}</td></tr>
   <tr><th>{{ _("БИК") }}</th><td>{{ primary_account.bik or "—" }}</td></tr>

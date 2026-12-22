@@ -3,7 +3,7 @@
 свои данные и предложить изменения контактной информации. Изменения
 применяются только после одобрения председателем — см. PersonDataRevision.
 """
-from flask import Blueprint, render_template, request, redirect, url_for, flash, g, jsonify
+from flask import Blueprint, render_template, request, redirect, url_for, flash, g, jsonify, abort
 import json
 import secrets
 import datetime as dt
@@ -14,6 +14,7 @@ from . import database
 from . import audit
 from . import notifications
 from . import max_bot
+from . import pay_to
 from . import telegram_bot
 from . import webpush
 from . import person_revisions
@@ -156,11 +157,38 @@ def profile():
         telegram_link_url=telegram_link_url,
         max_available=max_bot.is_configured(max_settings) or bool(person.max_user_id),
         max_link_url=max_link_url,
+        sbp_person=person if pay_to.payment_method() == pay_to.CASH_SBP and pay_to.may_receive(person) else None,
         webpush_public_key=webpush.get_or_create_settings().public_key,
         my_notification_groups=[
             notifications.BOARD_EVENT_GROUPS[code]["label"] for code in notifications.user_notification_groups(g.user)
         ],
     )
+
+
+@bp.route("/profile/sbp", methods=["POST"])
+@login_required
+def sbp_settings():
+    """Принимать взносы переводом по СБП — решает сам получатель (старший
+    или председатель); пустой телефон — только наличными."""
+    person = _current_person()
+    if pay_to.payment_method() != pay_to.CASH_SBP or not pay_to.may_receive(person):
+        abort(403)
+    phone = format_phone((request.form.get("sbp_phone") or "").strip()) or None
+    bank = " ".join((request.form.get("sbp_bank") or "").split())[:100] or None
+    if phone and not bank:
+        flash(_("Укажите банк — перевод по СБП отправляют на телефон и банк получателя."), "danger")
+        return redirect(url_for("cabinet.profile"))
+    if phone and len(phone) > 30:
+        flash(_("Укажите один номер телефона."), "danger")
+        return redirect(url_for("cabinet.profile"))
+    person.sbp_phone, person.sbp_bank = (phone, bank) if phone else (None, None)
+    audit.record(
+        "person.sbp", entity_type="person", entity_id=person.id,
+        summary=f"{person.full_name}: " + ("принимает взносы переводом по СБП" if phone else "не принимает переводы по СБП"),
+    )
+    database.db_session.commit()
+    flash(_("Сохранено."), "success")
+    return redirect(url_for("cabinet.profile"))
 
 
 @bp.route("/profile/notifications", methods=["POST"])

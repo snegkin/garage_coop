@@ -27,6 +27,7 @@ from werkzeug.security import generate_password_hash
 from . import database
 from . import audit
 from .i18n import translate as _, parse_decimal, parse_optional_decimal as _parse_decimal
+from . import pay_to
 from .auth import admin_required, roles_required
 from .permissions import sync_user_role
 from .models import (
@@ -48,9 +49,9 @@ bp = Blueprint("setup_wizard", __name__, url_prefix="/setup")
 def wizard_status() -> dict:
     """Считает готовность каждого шага мастера по фактическим данным в БД."""
     coop = database.db_session.query(Cooperative).first()
-    cooperative_done = bool(coop and coop.full_name and coop.inn and coop.kpp and coop.ogrn)
+    cooperative_done = bool(coop and coop.full_name)
 
-    bank_account_done = database.db_session.query(BankAccount).count() > 0
+    bank_account_done = pay_to.is_personal() or database.db_session.query(BankAccount).count() > 0
 
     settings = database.db_session.query(ElectricitySettings).first()
     counterparty_done = bool(settings and settings.supplier_id)
@@ -164,9 +165,9 @@ def cooperative_step():
         f = request.form
         coop.full_name = f["full_name"]
         coop.short_name = f.get("short_name") or None
-        coop.inn = compact_requisite(f["inn"]) or ""
-        coop.kpp = compact_requisite(f["kpp"]) or ""
-        coop.ogrn = compact_requisite(f["ogrn"]) or ""
+        coop.inn = compact_requisite(f.get("inn")) or ""
+        coop.kpp = compact_requisite(f.get("kpp")) or ""
+        coop.ogrn = compact_requisite(f.get("ogrn")) or ""
         coop.legal_address = f.get("legal_address") or None
         coop.postal_address = f.get("postal_address") or None
         reg_date = f.get("registration_date")

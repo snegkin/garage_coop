@@ -60,17 +60,18 @@
 
     <div class="col-12"><hr></div>
     <div class="col-12"><h5>{{ _("Реквизиты") }}</h5></div>
+    <div class="col-12 form-text mt-0">{{ _("ИНН, КПП и ОГРН оставьте пустыми, если кооператив не юридическое лицо.") }}</div>
     <div class="col-md-4">
       <label class="form-label">{{ _("ИНН") }}</label>
-      <input class="form-control" name="inn" value="{{ coop.inn or '' }}" required>
+      <input class="form-control" name="inn" value="{{ coop.inn or '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label">{{ _("КПП") }}</label>
-      <input class="form-control" name="kpp" value="{{ coop.kpp or '' }}" required>
+      <input class="form-control" name="kpp" value="{{ coop.kpp or '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label">{{ _("ОГРН") }}</label>
-      <input class="form-control" name="ogrn" value="{{ coop.ogrn or '' }}" required>
+      <input class="form-control" name="ogrn" value="{{ coop.ogrn or '' }}">
     </div>
     <div class="col-md-6">
       <label class="form-label">{{ _("Юридический адрес") }}</label>
@@ -81,6 +82,18 @@
       <input class="form-control" name="postal_address" value="{{ coop.postal_address or '' }}">
     </div>
     <div class="col-12 form-text mt-2">{{ _("Банковские реквизиты берутся из основного расчётного счёта — раздел «Расчётные счета».") }}</div>
+
+    <div class="col-12"><hr></div>
+    <div class="col-12"><h5>{{ _("Приём платежей") }}</h5></div>
+    <div class="col-md-8">
+      <label class="form-label" for="paymentMethod">{{ _("Как принимаются платежи") }}</label>
+      <select class="form-select" name="payment_method" id="paymentMethod">
+        {% for value, label in payment_methods.items() %}
+        <option value="{{ value }}" {{ "selected" if (coop.payment_method or "bank") == value }}>{{ _(label) }}</option>
+        {% endfor %}
+      </select>
+      <div class="form-text">{{ _("При личном приёме вместо квитанций ПД-4 владельцы видят, кому платить: старшему своего гаража, а если его нет — председателю. Для СБП получатель сам указывает телефон и банк в своём профиле.") }}</div>
+    </div>
 
     <div class="col-12"><hr></div>
     <div class="col-12"><h5>{{ _("Площади и налоги") }}</h5></div>

@@ -5,7 +5,7 @@ from decimal import Decimal
 import segno
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g, abort, Response
 
-from . import database
+from . import database, pay_to
 from .i18n import translate as _
 from .auth import login_required
 from .permissions import is_board, is_privileged
@@ -36,7 +36,7 @@ def select():
     гаража (см. _print_electricity_slip), в этот список не попадает и
     здесь не выбирается, даже если правление знает garage_id напрямую.
     """
-    if not is_board():
+    if not is_board() or pay_to.is_personal():
         return redirect(url_for("pd4.print_slips"))
 
     privileged = is_privileged()
@@ -62,6 +62,21 @@ def select():
     rows.sort(key=lambda r: (r[0].person.full_name, garage_number_key(r[0].garage.number if r[0].garage else "")))
 
     return render_template("pd4/select.html", rows=rows, all_persons=all_persons, q=q)
+
+
+def _pay_to_page(member_account_ids: list[int], electricity_garage_ids: list[int], payer_id: int | None, own_garages=()):
+    """«Кому платить» вместо платёжек ПД-4, когда кооператив принимает деньги
+    лично (app/pay_to.py). Права уже проверены вызывающим."""
+    s = database.db_session
+    accounts = {a.id: a for a in s.query(MemberAccount).filter(MemberAccount.id.in_(member_account_ids))}
+    for account in list(accounts.values()):
+        sibling = penalty_sibling_account(account)
+        if sibling is not None:
+            accounts.setdefault(sibling.id, sibling)
+    garages = s.query(Garage).filter(Garage.id.in_(electricity_garage_ids)).all()
+    return render_template(
+        "pd4/pay_to.html", with_sbp=pay_to.payment_method() == pay_to.CASH_SBP,
+        groups=pay_to.build_groups(accounts.values(), garages, payer_id, own_garages))
 
 
 def _collect_account_ids(person_id: int) -> list[int]:
@@ -119,6 +134,8 @@ def print_slips():
             if not is_board() and account.person_id != g.user.person_id:
                 abort(403)
             member_account_ids, electricity_garage_ids = [account_id], []
+            if pay_to.is_personal():
+                return _pay_to_page([account_id], [], account.person_id)
         else:
             person_id = g.user.person_id
             if person_id is None:
@@ -126,6 +143,10 @@ def print_slips():
                 return redirect(url_for("main.dashboard"))
             # все свои задолженности сразу — и взносы, и электричество по своим гаражам
             member_account_ids, electricity_garage_ids = _collect_member_debts(person_id)
+            if pay_to.is_personal():
+                own = [o.garage for o in database.db_session.query(GarageOwnership).filter_by(person_id=person_id)]
+                own.sort(key=lambda x: garage_number_key(x.number))
+                return _pay_to_page(member_account_ids, electricity_garage_ids, person_id, own)
 
         if not member_account_ids and not electricity_garage_ids:
             flash(_("Нет задолженностей — печатать нечего."), "info")
@@ -137,6 +158,8 @@ def print_slips():
 
         return render_template("pd4/print.html", slips=slips, coop=coop, bank_account=bank_account)
 
+    if pay_to.is_personal():
+        return redirect(url_for("pd4.print_slips"))
     # POST — выборочная печать (для правления, с формы select) — только взносы
     if not is_board():
         abort(403)
@@ -186,6 +209,8 @@ def _print_electricity_slip(garage_id: int):
     if garage.account is None:
         flash(_("Лицевой счёт на электричество для этого гаража не создан."), "warning")
         return redirect(url_for("cabinet.garages"))
+    if pay_to.is_personal():
+        return _pay_to_page([], [garage_id], g.user.person_id)
 
     coop, bank_account, slips = _build_mixed_slips([], [garage_id])
     if slips is None:
@@ -293,6 +318,8 @@ def _build_mixed_slips(member_account_ids: list[int], electricity_garage_ids: li
 @bp.route("/print/pdf", methods=["GET", "POST"])
 @login_required
 def print_pdf():
+    if pay_to.is_personal():
+        return redirect(url_for("pd4.print_slips"))
     if request.method == "POST":
         if is_board():
             # Пост-запрос с формы select — правление, только взносы

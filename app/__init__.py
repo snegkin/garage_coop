@@ -84,6 +84,10 @@ def create_app(config_class=Config):
     app.jinja_env.globals["coop_contacts_line"] = coop_contacts.contacts_line
     app.jinja_env.globals["coop_primary_email"] = coop_contacts.primary_email
     app.jinja_env.globals["pd4_purpose"] = accounting.pd4_purpose
+    from . import pay_to
+    app.jinja_env.globals["pays_in_person"] = pay_to.is_personal
+    app.jinja_env.globals["payment_methods"] = pay_to.PAYMENT_METHODS
+    app.jinja_env.globals["coop_requisites_line"] = pay_to.requisites_line
     app.jinja_env.globals["render_news_html"] = news_format.render_html
     app.jinja_env.globals["news_excerpt"] = news_format.excerpt
     # Вики использует тот же markdown-рендер, что и новости (news_format.py

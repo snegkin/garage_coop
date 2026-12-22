@@ -9,6 +9,7 @@ from . import database
 from . import audit
 from . import coop_contacts
 from . import notifications
+from . import pay_to
 from .i18n import translate as _, parse_optional_decimal as _parse_decimal
 from .auth import login_required, roles_required
 from .models import Cooperative, BankAccount, BankApiProvider, RoleEnum, Document, DocumentType, Person, Counterparty, PostalDispatch
@@ -138,9 +139,9 @@ def edit():
         f = request.form
         coop.full_name = f["full_name"]
         coop.short_name = f.get("short_name") or None
-        coop.inn = compact_requisite(f["inn"]) or ""
-        coop.kpp = compact_requisite(f["kpp"]) or ""
-        coop.ogrn = compact_requisite(f["ogrn"]) or ""
+        coop.inn = compact_requisite(f.get("inn")) or ""
+        coop.kpp = compact_requisite(f.get("kpp")) or ""
+        coop.ogrn = compact_requisite(f.get("ogrn")) or ""
         coop.legal_address = f.get("legal_address") or None
         coop.postal_address = f.get("postal_address") or None
         coop.email = f.get("email") or None
@@ -163,18 +164,24 @@ def edit():
         coop.comment = f.get("comment") or None
         voting_mode_changed = coop.one_member_one_vote != bool(f.get("one_member_one_vote"))
         coop.one_member_one_vote = bool(f.get("one_member_one_vote"))
+        payment_method = f.get("payment_method")
+        payment_method_changed = payment_method in pay_to.PAYMENT_METHODS and payment_method != coop.payment_method
+        if payment_method_changed:
+            coop.payment_method = payment_method
         audit.record(
             "cooperative.settings_edit",
             f"Изменены реквизиты/настройки кооператива: ставка налога — {coop.land_tax_rate_percent}%"
             + ((", голосования: " + ("один член — один голос" if coop.one_member_one_vote else "по долям владения"))
-               if voting_mode_changed else ""),
+               if voting_mode_changed else "")
+            + (f", приём платежей: {pay_to.PAYMENT_METHODS[coop.payment_method]}" if payment_method_changed else ""),
         )
         database.db_session.commit()
         flash(_("Информация о кооперативе сохранена."), "success")
         return redirect(url_for("cooperative.view"))
 
     own_person = database.db_session.get(Person, g.user.person_id) if g.user.person_id else None
-    return render_template("cooperative/form.html", coop=coop, own_person=own_person, today=dt.date.today())
+    return render_template("cooperative/form.html", coop=coop, own_person=own_person, today=dt.date.today(),
+                           payment_methods=pay_to.PAYMENT_METHODS)
 
 
 # ---------------------------------------------------------------------------

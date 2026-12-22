@@ -532,6 +532,15 @@ def _is_known(raw_key: str) -> bool:
     return bool(DATE_SHIFT_RE.match(raw_key)) or raw_key.lower() in _BY_KEY
 
 
+# «(ИНН {{ИНН}}, КПП {{КПП}})», «<br>ОГРН {{ОГРН}}» — у кооператива без
+# юрлица таких реквизитов нет, и прочерк «ИНН ____» в бланке не нужен.
+_LEGAL_ID_RE = re.compile(
+    r"<tr>\s*<td[^>]*>\s*(?:ИНН / КПП|ОГРН)\s*</td>\s*<td[^>]*>(?:[\s/]|\{\{(?:ИНН|КПП|ОГРН)\}\})*</td>\s*</tr>"
+    r"|\s*\((?:(?:,\s*)?(?:ИНН|КПП|ОГРН) \{\{(?:ИНН|КПП|ОГРН)\}\})+\)"
+    r"|(?:,\s*|<br\s*/?>\s*)(?:ИНН|КПП|ОГРН) \{\{(?:ИНН|КПП|ОГРН)\}\}"
+    r"|(?<=\()(?:ИНН|КПП|ОГРН) \{\{(?:ИНН|КПП|ОГРН)\}\}, (?:ОГРН \{\{ОГРН\}\}, )?")
+
+
 def fill(html: str, ctx: Context, missing: set[str] | None = None, header: bool = False) -> str:
     """Подставить значения в HTML шаблона. Неизвестные ключи остаются как
     есть (видно, что опечатка), пустые значения — прочерк для заполнения
@@ -555,6 +564,8 @@ def fill(html: str, ctx: Context, missing: set[str] | None = None, header: bool 
                 return str(Markup("<br>").join(escape(line) for line in blank))
             return HEADER_BLANKS.get(key, BLANK) if header else BLANK
         return str(Markup("<br>").join(escape(line) for line in value.strip("\n").splitlines()))
+    if ctx.coop is not None and not (ctx.coop.inn or ctx.coop.kpp or ctx.coop.ogrn):
+        html = _LEGAL_ID_RE.sub("", html or "")
     # Абзац, от которого после подстановки ничего не осталось (например,
     # {{нет_задолженности}} при долге), — убирается.
     return _EMPTY_P_RE.sub("", PLACEHOLDER_RE.sub(replace, html or ""))

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Кому платить") }}{% endblock %}
+{% block content %}
+<h3 class="mb-3">{{ _("Кому платить") }}</h3>
+{% if not groups %}
+<p class="text-muted">{{ _("За вами не числится ни одного гаража.") }}</p>
+{% endif %}
+<div class="row g-3">
+{% for g in groups %}
+<div class="col-lg-6">
+  <div class="card">
+    <div class="card-body">
+      <h5 class="card-title">{{ _("Гараж №{n}", n=g.garage.number) if g.garage else _("Личные счета") }}</h5>
+      {% if g.rows %}
+      <table class="table table-sm mb-3">
+        <tbody>
+          {% for name, number, amount in g.rows %}
+          <tr><td>{{ _(name) }}</td><td class="text-end text-nowrap">{{ fmt2(amount) }} ₽</td></tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><th>{{ _("К оплате") }}</th><th class="text-end text-nowrap">{{ fmt2(g.total) }} ₽</th></tr></tfoot>
+      </table>
+      {% else %}
+      <p class="text-success">{{ _("Долгов нет.") }}</p>
+      {% endif %}
+
+      {% for person in g.recipients %}
+      <div class="border-top pt-3 {{ 'mb-3' if not loop.last }}">
+        <div class="fw-semibold">{{ person.full_name }}</div>
+        <div class="text-muted small mb-2">{{ _("председатель") if person.is_chairman else _("старший по гаражу") }}</div>
+        <div>{{ _("Наличными лично") }}{% if person.phones %}: {{ phones_html(person.phones) }}{% endif %}</div>
+        {% if with_sbp and person.sbp_phone and person.sbp_bank %}
+        <div class="mt-2">{{ _("Или переводом по СБП") }}: <span class="text-nowrap">{{ person.sbp_phone }}</span>, {{ person.sbp_bank }}</div>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+          <button type="button" class="btn btn-sm btn-outline-primary" data-copy="{{ person.sbp_phone }}"><i class="bi bi-copy" aria-hidden="true"></i> {{ _("Телефон") }}</button>
+          {% if g.rows %}
+          <button type="button" class="btn btn-sm btn-outline-primary" data-copy="{{ g.copy_total }}"><i class="bi bi-copy" aria-hidden="true"></i> {{ _("Сумма") }}</button>
+          {% endif %}
+          <button type="button" class="btn btn-sm btn-outline-primary" data-copy="{{ g.message }}" title="{{ g.message }}"><i class="bi bi-copy" aria-hidden="true"></i> {{ _("Сообщение") }}</button>
+        </div>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="text-muted mb-0">{{ _("Платежи принимаете вы сами.") if g.own else _("Получатель не назначен — обратитесь в правление.") }}</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endfor %}
+</div>
+{% if groups %}
+<p class="text-muted small mt-3">{{ _("Долг уменьшится, когда получатель внесёт ваш платёж на сайт.") }}</p>
+{% endif %}
+<script>
+// Копирование телефона, суммы и сообщения — для вставки в приложение банка.
+document.addEventListener("click", function (e) {
+  var btn = e.target.closest ? e.target.closest("[data-copy]") : null;
+  if (!btn || !navigator.clipboard) return;
+  navigator.clipboard.writeText(btn.dataset.copy).then(function () {
+    var icon = btn.querySelector(".bi");
+    if (!icon) return;
+    icon.className = "bi bi-check-lg";
+    setTimeout(function () { icon.className = "bi bi-copy"; }, 1500);
+  }, function () { /* нет доступа к буферу — текст виден на странице */ });
+});
+</script>
+{% endblock %}

@@ -18,6 +18,29 @@ LANGUAGE_FLAGS = {"ru": "🇷🇺", "en": "🇬🇧"}
 # ru -> en
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "en": {
+        # приём платежей лично (app/pay_to.py)
+        "Платежи принимаете вы сами.": "You accept the payments yourself.",
+        "Кому платить": "Who to pay",
+        "К оплате": "To pay",
+        "Долгов нет.": "No debts.",
+        "старший по гаражу": "garage supervisor",
+        "Наличными лично": "Cash in person",
+        "Или переводом по СБП": "Or by SBP transfer",
+        "Сообщение": "Message",
+        "Получатель не назначен — обратитесь в правление.": "No recipient assigned — contact the board.",
+        "Долг уменьшится, когда получатель внесёт ваш платёж на сайт.": "Your debt will decrease once the recipient records your payment on the site.",
+        "Приём платежей": "Accepting payments",
+        "Как принимаются платежи": "How payments are accepted",
+        "На расчётный счёт кооператива": "To the cooperative's bank account",
+        "Наличными лично старшему по гаражам или председателю": "Cash in person to the garage supervisor or the chairman",
+        "Наличными лично или переводом по СБП старшему либо председателю": "Cash in person or by SBP transfer to the supervisor or the chairman",
+        "При личном приёме вместо квитанций ПД-4 владельцы видят, кому платить: старшему своего гаража, а если его нет — председателю. Для СБП получатель сам указывает телефон и банк в своём профиле.": "With in-person payments, owners see who to pay instead of PD-4 receipts: their garage supervisor or, if there is none, the chairman. For SBP, the recipient enters their phone and bank in their own profile.",
+        "ИНН, КПП и ОГРН оставьте пустыми, если кооператив не юридическое лицо.": "Leave INN, KPP and OGRN empty if the cooperative is not a legal entity.",
+        "Укажите банк — перевод по СБП отправляют на телефон и банк получателя.": "Specify the bank — SBP transfers go to the recipient's phone and bank.",
+        "Укажите один номер телефона.": "Enter a single phone number.",
+        "Сохранено.": "Saved.",
+        "Приём взносов по СБП": "Accepting dues by SBP",
+        "Их увидят вошедшие на сайт владельцы гаражей, которые платят вам. Не хотите принимать переводы — оставьте телефон пустым.": "Signed-in garage owners who pay you will see them. If you don't want transfers, leave the phone empty.",
         # разделы меню «Кооператив» (nav_sections)
         "Дерево счётчиков и потери в сети": "Meter tree and network losses",
         "Ввод кооператива, тарифы, показания": "Cooperative input, tariffs, readings",

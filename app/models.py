@@ -117,6 +117,9 @@ class Cooperative(Base):
     # сама роль в учётной записи не меняется, см. auth.access_role.
     supervisors_full_access: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
+    # Как принимаются платежи — app/pay_to.py: PAYMENT_METHODS.
+    payment_method: Mapped[str] = mapped_column(String(10), default="bank", server_default="bank")
+
     # Отключённые администратором разделы сайта — коды через запятую
     # (app/features.py: FEATURES). Пусто — включено всё.
     disabled_features: Mapped[str | None] = mapped_column(String(500))
@@ -1744,6 +1747,11 @@ class Person(Base):
     # (просто контакт для карточки).
     max_user_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
     max_link_token: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+
+    # Перевод взносов по СБП лично этому человеку (старшему или председателю) —
+    # app/pay_to.py. Заполняет он сам в профиле; пусто — принимает только наличные.
+    sbp_phone: Mapped[str | None] = mapped_column(String(30))
+    sbp_bank: Mapped[str | None] = mapped_column(String(100))
 
     @property
     def short_name(self) -> str:

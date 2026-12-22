@@ -13,7 +13,7 @@ constexpr int PIN_SENSORS = 16;   // шина DS18B20
 constexpr int PIN_PUMP = 18;      // реле насоса
 constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 39, 40};  // реле скоростей
 constexpr uint32_t STEP_MS = 1000;
-constexpr int MAX_SENSORS = 6;
+constexpr int MAX_SENSORS = 8;
 
 GarageNode node;
 OneWire bus(PIN_SENSORS);
@@ -33,8 +33,11 @@ struct Sensor {
 };
 Sensor sensors[MAX_SENSORS];
 int sensor_count = 0;
-String supply_name, heater_in_name;
-String other_names;  // датчики, которым на сайте выбрано другое место, через пробел
+// Места датчиков с сайта: номер датчика и "supply", "heater_in" или прочее (только показ).
+struct Place {
+  String name, place;
+} places[MAX_SENSORS];
+int place_count = 0;
 
 void relay(int pin, bool on) { digitalWrite(pin, on != relay_active_low ? HIGH : LOW); }
 
@@ -112,27 +115,40 @@ void readSensors(float dt) {
   bus.write(0x44);
 }
 
-// Температура теплоносителя. Пока датчик не выбран на сайте — самый горячий
-// из тех, кому место не назначено, и отказ любого считается отказом: пропавшим мог быть как раз
-// датчик подачи.
+float valueOf(const String& name) {
+  for (int i = 0; i < sensor_count; i++)
+    if (name == sensors[i].name && sensors[i].filter.valid(config.sensor_timeout)) return sensors[i].filter.value();
+  return NAN;
+}
+
+// Температура теплоносителя — самый горячий из датчиков «Теплоноситель»; не
+// выбран ни один — из тех, кому место не назначено. Отказ любого из них
+// считается отказом: пропавшим мог быть как раз самый горячий.
 bool coolant(float& t) {
-  bool found = false;
+  bool found = false, chosen = false;
+  auto take = [&](const String& name) {
+    const float value = valueOf(name);
+    if (isnan(value)) return false;
+    if (!found || value > t) t = value;
+    return found = true;
+  };
+  for (int i = 0; i < place_count; i++) {
+    if (places[i].place != "supply") continue;
+    chosen = true;
+    if (!take(places[i].name)) return false;
+  }
+  if (chosen) return found;
   for (int i = 0; i < sensor_count; i++) {
-    if (supply_name.length() && supply_name != sensors[i].name) continue;
-    if (!supply_name.length() && other_names.indexOf(sensors[i].name) >= 0) continue;
-    if (!sensors[i].filter.valid(config.sensor_timeout)) return false;
-    if (!found || sensors[i].filter.value() > t) {
-      t = sensors[i].filter.value();
-      found = true;
-    }
+    bool placed = false;
+    for (int k = 0; k < place_count; k++) placed |= places[k].name == sensors[i].name;
+    if (!placed && !take(sensors[i].name)) return false;
   }
   return found;
 }
 
 float heaterIn() {
-  for (int i = 0; i < sensor_count; i++)
-    if (heater_in_name == sensors[i].name && sensors[i].filter.valid(config.sensor_timeout))
-      return sensors[i].filter.value();
+  for (int i = 0; i < place_count; i++)
+    if (places[i].place == "heater_in") return valueOf(places[i].name);
   return NAN;
 }
 
@@ -168,12 +184,12 @@ void applyConfig(JsonDocument& doc) {
   c.flow_hold = doc["flow_hold"] | c.flow_hold;
   boiler::sanitize(c);
   config = c;
-  supply_name = doc["sensor_supply"] | "";
-  heater_in_name = doc["sensor_heater_in"] | "";
-  other_names = "";
-  for (const char* name : {doc["sensor_heater_in"] | "", doc["sensor_return"] | "", doc["sensor_rad_in"] | "",
-                           doc["sensor_rad_out"] | "", doc["sensor_room"] | ""})
-    other_names += String(name) + " ";
+  place_count = 0;
+  const int wanted = constrain(doc["sensors"] | 0, 0, MAX_SENSORS);
+  for (int i = 1; i <= wanted; i++) {
+    const String name = doc["sensor" + String(i) + "_id"] | "";
+    if (name.length()) places[place_count++] = {name, doc["sensor" + String(i) + "_place"] | ""};
+  }
   relay_active_low = doc["relay_active_low"] | true;
   pump_nc = doc["pump_nc"] | false;
   if (!outputs_ready) enableOutputs();

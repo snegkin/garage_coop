@@ -1,6 +1,6 @@
 {% macro field(f, value, module, state) %}
 {% set id = f.key ~ "-" ~ module.id %}
-<div class="{{ 'col-6' if f.key.startswith('stage') else 'col-12' }} col-sm-6 col-lg-4" {% if f.show_if %}data-show-if="{{ f.show_if }}"{% endif %}>
+<div class="{{ f.col }}" {% if f.show_if %}data-show-if="{{ f.show_if }}"{% endif %}>
   {% if f.type == "bool" %}
   <div class="form-check">
     <input class="form-check-input" type="checkbox" name="{{ f.key }}" value="1" id="{{ id }}" {{ 'checked' if value }}>
@@ -16,7 +16,7 @@
   {% elif f.type == "sensor" %}
   {% set found = (state.sensors if state else [])|map(attribute="id")|list %}
   <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}">
-    <option value="">{{ _("самый горячий") if f.key == "sensor_supply" else _("нет") }}</option>
+    <option value="">{{ _("не выбран") }}</option>
     {% for s in (state.sensors if state else []) %}
     <option value="{{ s.id }}" {{ 'selected' if s.id == value }}>{{ s.id[-6:] }}{% if s.t is not none %} — {{ "%.1f"|format(s.t) }} °C{% endif %}</option>
     {% endfor %}

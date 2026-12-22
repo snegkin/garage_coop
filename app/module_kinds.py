@@ -25,6 +25,7 @@ class Field:
     choices: tuple = ()          # ((значение, подпись), …)
     show_if: str = ""            # "ключ:знач,знач" или "ключ>=N" — когда поле видно
     device: bool = True          # False — нужна только сайту, прошивка её не читает
+    col: str = "col-12 col-sm-6 col-lg-4"  # ширина в форме
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class Kind:
     clean_state: Callable[[dict], dict]             # что оставить из присланного модулем
     clean_manual: Callable[[dict, dict], dict]      # форма ручного режима -> команда
     alarms: dict = field(default_factory=dict)      # код -> текст
-    sensor_keys: tuple = ()
+    places: dict = field(default_factory=dict)      # место датчика -> подпись
 
     @property
     def fields(self) -> list[Field]:
@@ -85,7 +86,7 @@ def _sensors(raw) -> list[dict]:
     for item in raw if isinstance(raw, list) else ():
         if isinstance(item, dict) and re.fullmatch(r"[0-9a-f]{16}", str(item.get("id", ""))):
             result.append({"id": item["id"], "t": _number(item.get("t"), -55, 125)})
-    return result[:6]
+    return result[:BOILER_MAX_SENSORS]
 
 
 # ---------------------------------------------------------------------------
@@ -93,6 +94,7 @@ def _sensors(raw) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 BOILER_MAX_SPEEDS = 5
+BOILER_MAX_SENSORS = 8
 _SPEED_NAMES = ("Мин", "Норм", "Макс", "Скорость 4", "Скорость 5")
 _SPEED_ON = (60.0, 75.0, 100.0, 105.0, 110.0)
 _BOILER_ALARMS = {
@@ -104,25 +106,50 @@ _BOILER_ALARMS = {
 }
 
 
-_BOILER_SENSORS = ("sensor_supply", "sensor_heater_in", "sensor_return", "sensor_rad_in", "sensor_rad_out",
-                   "sensor_room")
+# Прошивка различает supply и heater_in, остальные места — только показ.
+_BOILER_PLACES = {
+    "supply": "Теплоноситель",
+    "heater_in": "Вход калорифера",
+    "heater_out": "Выход калорифера",
+    "rad_in": "Подача радиаторов",
+    "rad_out": "Обратка радиаторов",
+    "room": "Воздух",
+    "other": "Другое",
+}
+
+
+def _sensor_fields():
+    yield Field("sensors", "Сколько датчиков", 1, "int", min=1, max=BOILER_MAX_SENSORS, col="col-12",
+                hint="Котлом управляет «Теплоноситель». Таких датчиков может быть несколько — берётся самый горячий. "
+                     "Не выбран ни один — самый горячий из тех, кому место не назначено.")
+    places = list(_BOILER_PLACES)
+    for i in range(BOILER_MAX_SENSORS):
+        show = f"sensors>={i + 1}"
+        yield Field(f"sensor{i + 1}_id", f"Датчик {i + 1}", "", "sensor", show_if=show, col="col-12 col-sm-4")
+        yield Field(f"sensor{i + 1}_place", "Где стоит", places[min(i, len(places) - 1)], "choice",
+                    choices=tuple(_BOILER_PLACES.items()), show_if=show, col="col-6 col-sm-4")
+        yield Field(f"sensor{i + 1}_name", "Своё название", "", "text", show_if=show, col="col-6 col-sm-4")
 
 
 def _speed_fields():
     for i in range(BOILER_MAX_SPEEDS):
         show = f"speeds>={i + 1}"
-        yield Field(f"stage{i + 1}_name", f"Скорость {i + 1}: название", _SPEED_NAMES[i], "text", show_if=show)
+        yield Field(f"stage{i + 1}_name", f"Скорость {i + 1}: название", _SPEED_NAMES[i], "text", show_if=show,
+                    col="col-6 col-lg-4")
         yield Field(f"stage{i + 1}_on", f"Скорость {i + 1}: включать от", _SPEED_ON[i], min=30, max=110,
-                    unit="°C", show_if=show)
+                    unit="°C", show_if=show, col="col-6 col-lg-4")
 
 
 def _check_boiler(v: dict) -> str | None:
     on = [v[f"stage{i + 1}_on"] for i in range(v["speeds"])]
     if any(b - a <= v["fan_hyst"] for a, b in zip(on, on[1:])):
         return _("Пороги скоростей должны возрастать, а разница между ними — быть больше гистерезиса.")
-    chosen = [v[key] for key in _BOILER_SENSORS if v[key]]
-    if len(chosen) != len(set(chosen)):
+    chosen = [(v[f"sensor{i + 1}_id"], v[f"sensor{i + 1}_place"]) for i in range(v["sensors"])
+              if v[f"sensor{i + 1}_id"]]
+    if len({sensor for sensor, _place in chosen}) != len(chosen):
         return _("Один и тот же датчик выбран в двух местах.")
+    if sum(place == "heater_in" for _sensor, place in chosen) > 1:
+        return _("На входе калорифера может быть только один датчик.")
     if v["rate_fast"] <= v["rate_normal"]:
         return _("Быстрый рост должен быть больше обычного.")
     if v["frost"] + v["safety_hyst"] >= v["pump_target"] - v["pump_hyst"]:
@@ -155,7 +182,7 @@ def _clean_boiler_manual(form, config: dict) -> dict:
 BOILER = Kind(
     code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS,
     check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual,
-    sensor_keys=_BOILER_SENSORS,
+    places=_BOILER_PLACES,
     groups=(
         ("Калорифер", (
             Field("speeds", "Число скоростей, без «выкл»", 3, "int", min=1, max=BOILER_MAX_SPEEDS),
@@ -225,13 +252,8 @@ BOILER = Kind(
             Field("volume", "Воды в котле и системе", 0, "int", min=0, max=10000, unit="л", device=False,
                   hint="Покажем, сколько лишнего тепла не снимает калорифер. 0 — не показывать."),
         )),
+        ("Датчики", tuple(_sensor_fields())),
         ("Подключение", (
-            Field("sensor_supply", "Датчик теплоносителя", "", "sensor"),
-            Field("sensor_heater_in", "Датчик на входе калорифера", "", "sensor"),
-            Field("sensor_return", "Датчик на выходе калорифера", "", "sensor"),
-            Field("sensor_rad_in", "Датчик на подаче радиаторов", "", "sensor"),
-            Field("sensor_rad_out", "Датчик на обратке радиаторов", "", "sensor"),
-            Field("sensor_room", "Датчик воздуха", "", "sensor"),
             Field("relay_active_low", "Реле включаются низким уровнем", True, "bool",
                   hint="Так устроено большинство релейных плат."),
             Field("pump_nc", "Насос через нормально замкнутый контакт", False, "bool",

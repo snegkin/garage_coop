@@ -22,11 +22,15 @@
     <div class="fs-5"><i class="bi bi-droplet{{ '-fill' if state.pump_on }}" aria-hidden="true"></i>
       {{ _("вкл") if state.pump_on else _("выкл") }}</div>
   </div>
-  {% for key, label in (("sensor_heater_in", _("Вход калорифера")), ("sensor_return", _("Выход калорифера")), ("sensor_rad_in", _("Подача радиаторов")), ("sensor_rad_out", _("Обратка радиаторов")), ("sensor_room", _("Воздух"))) if config[key] %}
+  {% for n in range(1, config.sensors + 1) %}
+  {% set id, place, name = config["sensor%d_id"|format(n)], config["sensor%d_place"|format(n)], config["sensor%d_name"|format(n)] %}
+  {# «Теплоноситель» уже показан крупно; отдельно — если ему дали своё название #}
+  {% if id and (place != "supply" or name) %}
   <div>
-    <div class="text-muted small">{{ label }}</div>
-    {% set t = temps.get(config[key]) %}
+    <div class="text-muted small">{{ name or (_(kind.places[place]) if place != "other" else _("Датчик {n}", n=n)) }}</div>
+    {% set t = temps.get(id) %}
     <div class="fs-5">{% if t is not none %}{{ "%.1f"|format(t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
   </div>
+  {% endif %}
   {% endfor %}
 </div>

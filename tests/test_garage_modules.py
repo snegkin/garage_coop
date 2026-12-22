@@ -175,18 +175,30 @@ def test_heater_and_radiator_sensors(client, db, token):
     module = _module(db)
     url = f"/garage-modules/{module.id}/settings"
     inlet, outlet = "28ff641e8216c3a2", "28ff641e8216c3a3"
-    same = client.post(url, data=_form(sensor_supply=SENSOR, sensor_return=SENSOR))
+    tank = "28ff641e8216c3a4"
+    same = client.post(url, data=_form(sensors="2", sensor1_id=SENSOR, sensor2_id=SENSOR))
     assert same.status_code == 400 and "в двух местах" in same.get_json()["error"]
-    assert client.post(url, data=_form(sensor_supply=SENSOR, sensor_heater_in=inlet,
-                                       sensor_return=outlet)).status_code == 200
+    two = client.post(url, data=_form(sensors="2", sensor1_id=SENSOR, sensor1_place="heater_in", sensor2_id=inlet))
+    assert two.status_code == 400 and "только один" in two.get_json()["error"]
+    for bad in ({"sensors": "9"}, {"sensors": "0"}, {"sensor1_place": "roof"}):
+        assert client.post(url, data=_form(**bad)).status_code == 400
+    # места первых датчиков уже предложены; четвёртый в счёт не входит
+    assert client.post(url, data=_form(sensors="4", sensor1_id=SENSOR, sensor2_id=inlet, sensor3_id=outlet,
+                                       sensor4_id=tank, sensor4_place="other", sensor4_name="Дымоход",
+                                       sensor5_id=SENSOR)).status_code == 200
     config = _sync(client, token).get_json()["config"]
-    assert (config["sensor_heater_in"], config["heater_min"], config["flow_gap"]) == (inlet, 40, 20)
-    sensors = [{"id": SENSOR, "t": 82}, {"id": inlet, "t": 31.5}, {"id": outlet, "t": 24}]
+    assert (config["sensor2_id"], config["sensor2_place"], config["heater_min"]) == (inlet, "heater_in", 40)
+    sensors = [{"id": SENSOR, "t": 82}, {"id": inlet, "t": 31.5}, {"id": outlet, "t": 24},
+               {"id": tank, "t": 61}]
     _sync(client, token, state=_state(82, fan=0, fan_wait=True, alarms=["no_flow"], sensors=sensors))
     page = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
-    for text in ("Вход калорифера", "31,5", "Выход калорифера", "24,0", "ждёт горячей воды", "не доходит"):
+    for text in ("Вход калорифера", "31,5", "Выход калорифера", "24,0", "Дымоход", "61,0", "ждёт горячей воды", "не доходит"):
         assert text in page
     assert "радиаторов" not in page
+    # настройки целиком лежат в одной строке NVS, а она не длиннее 4000 байт
+    full = {**config, **{f"sensor{i}_name": "Ж" * 20 for i in range(1, 9)}, **{f"sensor{i}_id": SENSOR for i in range(1, 9)},
+            **{f"stage{i}_name": "Ж" * 20 for i in range(1, 6)}}
+    assert len(json.dumps(full, ensure_ascii=False).encode()) < 3800
 
 
 def test_open_page_makes_device_poll_faster(client, db, token):
@@ -373,6 +385,6 @@ def test_firmware_reads_every_setting():
         source = (root / kind.code / "main.cpp").read_text(encoding="utf-8")
         assert f'GARAGE_MODULE("{kind.code}"' in source
         for f in kind.fields:
-            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on", f.key):
+            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on|sensor\d_(id|place)", f.key):
                 continue
             assert f'doc["{f.key}"]' in source, f.key

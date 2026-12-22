@@ -17,7 +17,7 @@
   <div class="d-flex gap-2 align-items-center flex-wrap">
     {{ legal.facsimile_toggle() }}
     <button class="btn btn-primary" onclick="window.print()"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</button>
-    <a class="btn btn-outline-secondary" href="{{ url_for('year_report.plan_view', year=next_year) }}">{{ _("Назад") }}</a>
+    {% if is_chairman() %}<a class="btn btn-outline-secondary" href="{{ url_for('year_report.plan_view', year=next_year) }}">{{ _("Назад") }}</a>{% endif %}
   </div>
   <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
     <input type="hidden" name="year" value="{{ next_year }}">

@@ -1,8 +1,8 @@
-{# Статус годового отчёта: черновик (видит правление) → у правления → утверждён собранием. #}
+{# Статус годового отчёта: черновик (видит правление) → показан всем членам → утверждён собранием. #}
 {%- if report.status == "approved" -%}
 <span class="badge bg-success">{{ _("утверждён") }}</span>
 {%- elif report.status == "board" -%}
-<span class="badge bg-warning text-dark">{{ _("у правления") }}</span>
+<span class="badge bg-warning text-dark">{{ _("показан всем членам") }}</span>
 {%- else -%}
 <span class="badge bg-secondary">{{ _("черновик") }}</span>
 {%- endif -%}

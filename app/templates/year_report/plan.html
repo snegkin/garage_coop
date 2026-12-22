@@ -32,6 +32,8 @@
   {% endif %}
   {% if sections %}
   <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('year_report.plan_print', year=year) }}"><i class="bi bi-printer me-1" aria-hidden="true"></i>{{ _("Печать") }}</a>
+  <button type="button" class="btn btn-sm btn-outline-secondary" id="boardLink" data-url="{{ url_for('year_report.plan_print', year=year) }}" data-done="{{ _('Скопировано') }}"
+          title="{{ _('Скопировать ссылку для чата: смету увидят только правление и бухгалтер, без правки') }}"><i class="bi bi-link-45deg me-1" aria-hidden="true"></i><span>{{ _("Ссылка для правления") }}</span></button>
   {% endif %}
   <form method="get" class="d-flex align-items-center gap-2">
     <label class="form-label mb-0 small text-muted" for="planYear">{{ _("Год") }}</label>
@@ -317,6 +319,19 @@
 
 <script>
 (function () {
+  // Ссылка на просмотр сметы — в чат правления. Буфер обмена недоступен
+  // (http в локальной сети, запрет браузера) — показываем адрес для копирования.
+  var boardLink = document.getElementById("boardLink");
+  if (boardLink) boardLink.addEventListener("click", function () {
+    var url = new URL(boardLink.dataset.url, window.location.href).href, label = boardLink.querySelector("span"), text = label.textContent;
+    function manual() { window.prompt(text, url); }
+    if (!navigator.clipboard || !window.isSecureContext) { manual(); return; }
+    navigator.clipboard.writeText(url).then(function () {
+      label.textContent = boardLink.dataset.done;
+      boardLink.disabled = true;
+      setTimeout(function () { label.textContent = text; boardLink.disabled = false; }, 1500);
+    }, manual);
+  });
   // «+» у траты прошлого года — такая же позиция в новой смете: название,
   // сумма и раздел подставлены, перед добавлением их можно поправить.
   var retroModal = document.getElementById("retroItemModal");

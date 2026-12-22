@@ -1038,14 +1038,14 @@ class GeneralMeeting(Base):
 class AnnualReport(Base):
     """Годовой отчёт председателя: отчёт по расходам, смета и взносы на
     следующий год. Готовится черновиком (собрание можно не указывать),
-    передаётся правлению, утверждается на годовом отчётном собрании
+    показывается всем членам, утверждается на годовом отчётном собрании
     (GeneralMeeting.is_annual_report_meeting); meeting_id уникален: одно
     такое собрание — один отчёт. При утверждении смета N+1 и расчёт
     взносов замораживаются в snapshot (см. app/annual_reports.py)."""
     __tablename__ = "annual_report"
 
     STATUS_DRAFT = "draft"        # видит только правление
-    STATUS_BOARD = "board"        # передан правлению, виден всем членам
+    STATUS_BOARD = "board"        # виден всем членам (черновик — только правлению)
     STATUS_APPROVED = "approved"  # утверждён собранием, смета и ставки заморожены
 
     id: Mapped[int] = mapped_column(primary_key=True)

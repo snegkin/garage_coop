@@ -196,10 +196,11 @@ PLAN_PRINT_PARTS = {"next_items", "fees", "retro"}
 
 
 @bp.route("/plan/print")
-@roles_required(RoleEnum.CHAIRMAN)
+@roles_required(RoleEnum.BOARD)
 def plan_print():
     """Печать одной сметы года — без остального годового отчёта, даже если
-    он ещё не начат. Смета, утверждённая собранием, печатается из снимка
+    он ещё не начат. Открыта и правлению — только просмотр: ссылку кидают
+    в чат, чтобы обсудить смету до общего собрания. Смета, утверждённая собранием, печатается из снимка
     отчёта, как утверждена, а не из текущих правок."""
     from .annual_reports import report_data
     year = request.args.get("year", type=int) or dt.date.today().year + 1

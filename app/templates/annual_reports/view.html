@@ -13,7 +13,7 @@
   <h3 class="mb-0">{{ _("Годовой отчёт за {year} год", year=report.year) }} <span class="fs-6 align-middle">{% include "annual_reports/_status_badge.html" %}</span></h3>
   <div class="d-flex gap-2 align-items-center">
     {% if is_chairman() %}
-    {# Смена статуса: черновик → правлению → утверждён собранием (и на шаг назад). #}
+    {# Смена статуса: черновик → показан всем членам → утверждён собранием (и на шаг назад). #}
     {% macro status_button(to, label, cls, confirm_text=none) %}
     <form method="post" action="{{ url_for('annual_reports.set_status', report_id=report.id) }}" data-ajax class="d-inline"
           {% if confirm_text %}onsubmit="return confirm({{ confirm_text|tojson }})"{% endif %}>
@@ -22,8 +22,8 @@
     </form>
     {% endmacro %}
     {% if report.status == "draft" %}
-    {{ status_button("board", _("Передать правлению"), "btn-outline-primary",
-                     _("Отчёт станет виден всем членам кооператива. Передать правлению?")) }}
+    {{ status_button("board", _("Показать всем членам"), "btn-outline-primary",
+                     _("Отчёт и смету увидят все члены кооператива. Правление видит их и в черновике. Показать всем?")) }}
     {% elif report.status == "board" %}
     {{ status_button("draft", _("В черновик"), "btn-outline-secondary") }}
     {% if report.meeting %}

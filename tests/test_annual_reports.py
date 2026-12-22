@@ -438,3 +438,22 @@ def test_budget_printed_alone(db, client):
     assert "Проект сметы на 2027 год" in client.get("/year-report/plan/print?year=2027").get_data(as_text=True)
     assert db.query(AnnualReport).count() == 0
     assert "Составить отчёт за 2026 год" in client.get("/year-report/plan?year=2027").get_data(as_text=True)
+
+
+def test_board_sees_budget_by_link_before_meeting(db, client):
+    """Обсуждение до собрания: печать сметы открыта правлению (без правки),
+    рядовому члену — нет."""
+    _report_with_next_budget(db, client)
+    assert 'id="boardLink"' in client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    make_user(db, "board1", "pass12345", role=RoleEnum.BOARD)
+    make_user(db, "member1", "pass12345", role=RoleEnum.MEMBER)
+    db.commit()
+    client.get("/logout")
+    login(client, "board1", "pass12345")
+    resp = client.get("/year-report/plan/print?year=2027")
+    assert resp.status_code == 200 and "Щебень" in resp.get_data(as_text=True)
+    assert "/year-report/plan?year=2027" not in resp.get_data(as_text=True)
+    assert client.get("/year-report/plan?year=2027").status_code == 302
+    client.get("/logout")
+    login(client, "member1", "pass12345")
+    assert client.get("/year-report/plan/print?year=2027").status_code == 302

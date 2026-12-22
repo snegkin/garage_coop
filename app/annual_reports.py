@@ -438,7 +438,7 @@ def edit(report_id):
 @bp.route("/<int:report_id>/status", methods=["POST"])
 @roles_required(RoleEnum.CHAIRMAN)
 def set_status(report_id):
-    """Черновик → правлению → утверждён собранием (и обратно на шаг).
+    """Черновик → показан всем членам → утверждён собранием (и обратно на шаг).
     При утверждении смета N+1 и расчёт взносов замораживаются, снятие
     утверждения снимок убирает."""
     report = database.db_session.get(AnnualReport, report_id)
@@ -471,7 +471,7 @@ def set_status(report_id):
         report.budget_approved = False
         summary = f"С годового отчёта за {report.year} год снято утверждение"
     elif target == AnnualReport.STATUS_BOARD:
-        summary = f"Годовой отчёт за {report.year} год передан правлению"
+        summary = f"Годовой отчёт за {report.year} год показан всем членам"
     else:
         summary = f"Годовой отчёт за {report.year} год возвращён в черновик"
     report.status = target

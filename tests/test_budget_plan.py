@@ -238,3 +238,14 @@ def test_item_like_last_year_spending(app, db, client):
         ("Дорога", "Заказ отсыпки", Decimal("12000.00")), ("Дорога", "Хоз. работы", Decimal("500.00"))]
     assert db.query(BudgetSection).filter_by(year=2027, name="Дорога").one().is_target
     assert not db.query(Expense).one().retro_approval
+
+
+def test_quantity_shown_as_plain_number(app, db, client):
+    """Круглое кол-во — «20», а не «2E+1»; дробное — с запятой."""
+    _chairman(db, client)
+    db.add_all([BudgetItem(year=2027, section="Банк", name=n, quantity=Decimal(q), price=Decimal("200"),
+                           amount=Decimal(q) * 200, position=i)
+                for i, (n, q) in enumerate((("Платёжки", "20"), ("Щебень", "2.5")))])
+    db.commit()
+    body = client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    assert 'value="20" aria-label="Кол-во"' in body and 'value="2,5" aria-label="Кол-во"' in body

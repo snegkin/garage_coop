@@ -109,7 +109,7 @@
                 {% if not item.amount and not item.person %}<div class="small text-muted mt-1"><span class="badge bg-body-tertiary text-body border fw-normal">{{ _("не было в смете") }}</span> {{ _("заведена по факту траты; план 0") }}</div>{% endif %}
               </td>
               <td class="bp-qty bp-hide-sm"><input class="form-control form-control-sm text-end js-autosave" name="quantity" form="bpItem{{ item.id }}" inputmode="decimal"
-                         value="{{ item.quantity.normalize() if item.quantity is not none else '' }}" aria-label="{{ _('Кол-во') }}"></td>
+                         value="{{ "{:f}".format(item.quantity.normalize())|replace(".", ",") if item.quantity is not none else '' }}" aria-label="{{ _('Кол-во') }}"></td>
               <td class="bp-num bp-hide-sm"><input class="form-control form-control-sm text-end js-autosave" name="price" form="bpItem{{ item.id }}" inputmode="decimal"
                          value="{{ fmt2(item.price) if item.price is not none else '' }}" aria-label="{{ _('Цена') }}"></td>
               <td class="bp-amount"><input class="form-control form-control-sm text-end js-autosave" name="amount" form="bpItem{{ item.id }}" inputmode="decimal"

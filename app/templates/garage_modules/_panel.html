@@ -1,7 +1,7 @@
 {# Вкладка «Автоматика» на странице гаража; panel — garage_modules.panel_context #}
 <div id="garageModules">
 {% for card in panel.cards %}
-{% with module=card.module, kind=card.kind, config=card.config, state=card.state, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code %}
+{% with module=card.module, kind=card.kind, config=card.config, state=card.state, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host %}
 {% include "garage_modules/_card.html" %}
 {% endwith %}
 {% endfor %}

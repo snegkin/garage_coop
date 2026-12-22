@@ -13,7 +13,7 @@
     <ol class="ps-3 mb-3" data-pairing>
       <li>{{ _("Включите модуль: светодиод часто мигает. Если нет — удерживайте кнопку «0» пять секунд.") }}</li>
       <li>{{ _("Подключите телефон к сети Garage-XXXX, пароль garage-setup. Откроется страница настройки, если нет — адрес 192.168.4.1.") }}</li>
-      <li>{{ _("Укажите сеть Wi-Fi, адрес сайта {host} и код:", host=request.host) }} <strong class="font-monospace fs-5 user-select-all">{{ pair_code }}</strong></li>
+      <li>{{ _("Укажите сеть Wi-Fi, адрес сайта {host} и код:", host=site_host) }} <strong class="font-monospace fs-5 user-select-all">{{ pair_code }}</strong></li>
     </ol>
     <p class="text-muted small">{{ _("Код действует один час.") }}</p>
     {% endif %}

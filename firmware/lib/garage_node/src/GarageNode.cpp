@@ -6,6 +6,7 @@
 #include <esp_ota_ops.h>
 #include <mbedtls/sha256.h>
 
+#include "idn.h"
 #include "root_ca.h"
 
 namespace {
@@ -36,12 +37,6 @@ String htmlEscape(const String& text) {
   return out;
 }
 
-bool validHost(const String& host) {
-  if (host.length() < 4 || host.length() > 100 || host.indexOf('.') < 0) return false;
-  for (char c : host)
-    if (!isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-') return false;
-  return true;
-}
 }  // namespace
 
 // Новая прошивка остаётся «на испытании», пока не свяжется с сайтом, — иначе
@@ -68,6 +63,7 @@ void GarageNode::begin(const char* mark) {
   ssid_ = prefs_.getString("ssid");
   pass_ = prefs_.getString("pass");
   host_ = prefs_.getString("host");
+  host_typed_ = prefs_.getString("host_typed", host_);
   token_ = prefs_.getString("token");
   code_ = prefs_.getString("code");
   config_ = prefs_.getString("config");
@@ -174,12 +170,19 @@ void GarageNode::connectWifi() {
 // ---------------------------------------------------------------------------
 
 void GarageNode::handlePortalSave(WebServer& server) {
-  String ssid = server.arg("ssid"), host = server.arg("host"), code = server.arg("code");
-  host.trim();
-  host.toLowerCase();
+  String ssid = server.arg("ssid"), typed = server.arg("host"), code = server.arg("code");
+  typed.trim();
+  const String host = idn::host(typed.c_str()).c_str();
   code.trim();
   code.toUpperCase();
-  if (ssid.isEmpty() || !validHost(host) || (code.isEmpty() && (token_.isEmpty() || host != host_))) {
+  if (ssid.length() && typed.length() && host.isEmpty()) {
+    host_typed_ = typed.substring(0, 200);
+    portal_error_ = "Проверьте адрес сайта: нужен только домен, например пример.рф.";
+    server.sendHeader("Location", "/");
+    server.send(303);
+    return;
+  }
+  if (ssid.isEmpty() || host.isEmpty() || (code.isEmpty() && (token_.isEmpty() || host != host_))) {
     portal_error_ = "Заполните сеть, адрес сайта и код с сайта.";
     server.sendHeader("Location", "/");
     server.send(303);
@@ -189,9 +192,11 @@ void GarageNode::handlePortalSave(WebServer& server) {
   if (server.arg("pass").length() || ssid != ssid_) pass_ = server.arg("pass");
   ssid_ = ssid;
   host_ = host;
+  host_typed_ = typed.substring(0, 200);
   prefs_.putString("ssid", ssid_);
   prefs_.putString("pass", pass_);
   prefs_.putString("host", host_);
+  prefs_.putString("host_typed", host_typed_);
   if (code.length()) {
     code_ = code;
     token_ = "";
@@ -227,12 +232,11 @@ void GarageNode::runPortal() {
         "input{width:100%;box-sizing:border-box;font-size:16px;padding:.5rem;margin:.25rem 0 1rem}"
         "button{font-size:16px;padding:.6rem 1.2rem}.e{color:#b00}</style><h3>Настройка модуля</h3>";
     if (portal_error_.length()) html += "<p class=e>" + htmlEscape(portal_error_) + "</p>";
-    html += "<form method=post action=/save onsubmit=\"try{host.value=new URL('https://'+host.value.trim()"
-            ".replace(/^https?:\\/\\//,'')).host}catch(e){}\">"
+    html += "<form method=post action=/save>"
             "<label>Сеть Wi-Fi<input name=ssid list=n required value=\"" + htmlEscape(ssid_) + "\"></label>"
             "<datalist id=n>" + options + "</datalist>"
             "<label>Пароль сети<input name=pass type=password autocomplete=off></label>"
-            "<label>Адрес сайта кооператива<input name=host required value=\"" + htmlEscape(host_) + "\"></label>"
+            "<label>Адрес сайта кооператива<input name=host required value=\"" + htmlEscape(host_typed_) + "\"></label>"
             "<label>Код со страницы гаража<input name=code autocapitalize=characters autocomplete=off></label>"
             "<button>Сохранить</button></form><p><small>" + kind_ + " " + version_ + "</small></p>";
     server.send(200, "text/html; charset=utf-8", html);

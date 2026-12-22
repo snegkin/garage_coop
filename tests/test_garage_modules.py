@@ -112,6 +112,14 @@ def test_pairing_code_is_one_time(client, db, garage):
     assert code not in page
 
 
+def test_pairing_shows_cyrillic_address(client, garage):
+    site = "https://" + "гм-восход.рф".encode("idna").decode()
+    client.post("/auth/login", data={"username": "owner", "password": "pass12345"}, base_url=site)
+    client.post(f"/garage-modules/garage/{garage.id}/add", data={"kind": "boiler"}, base_url=site)
+    page = client.get(f"/garages/{garage.id}?tab=modules", base_url=site).get_data(as_text=True)
+    assert "адрес сайта гм-восход.рф и код" in page
+
+
 def test_expired_code(client, db, garage):
     login(client, "owner", "pass12345")
     code = _add(client, garage)

@@ -48,7 +48,7 @@ class GarageNode {
   HTTPClient http_;                    // общий: соединение держится между обменами, TLS на S2 — секунды
   SemaphoreHandle_t lock_ = nullptr;
   String kind_, version_, uid_;
-  String ssid_, pass_, host_, token_, code_, portal_error_, update_error_, failed_sha_;
+  String ssid_, pass_, host_, host_typed_, token_, code_, portal_error_, update_error_, failed_sha_;
   String state_ = "{}", config_, manual_;
   uint32_t config_rev_ = 0;
   bool config_fresh_ = false, manual_fresh_ = false;

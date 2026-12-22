@@ -27,6 +27,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 
 from . import audit, database, features
 from .auth import admin_required, login_required
+from .chat_markup import display_url
 from .i18n import translate as _
 from .models import Garage, GarageModule, ModuleFirmware
 from .module_kinds import KINDS
@@ -99,6 +100,8 @@ def card_context(module: GarageModule) -> dict:
     firmware = _latest_firmware(module.kind)
     temps = {item["id"]: item["t"] for item in (state or {}).get("sensors", ())}
     return {
+        # кириллический домен — буквами, а не xn--…: его вводят с телефона руками
+        "site_host": display_url(f"https://{request.host}").removeprefix("https://"),
         "pair_code": _pair_code(module), "module": module, "kind": kind, "config": config, "state": state, "temps": temps,
         "online": module.seen_at is not None and now - module.seen_at < ONLINE_TTL,
         "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,

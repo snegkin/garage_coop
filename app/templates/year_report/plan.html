@@ -196,7 +196,7 @@
     {% set retro_year = year - 1 %}
     <div class="card mb-4" id="retro"><div class="card-body">
       <h5 class="card-title">{{ _("Вне сметы {year} — на одобрение", year=retro_year) }}</h5>
-      <p class="small text-muted">{{ _("Что купили или сделали в {year} году без сметы. Отмеченное попадёт в годовой отчёт председателя — общее собрание одобрит эти расходы задним числом. В сумму новой сметы они не входят: деньги уже потрачены.", year=retro_year) }}</p>
+      <p class="small text-muted">{{ _("Что купили или сделали в {year} году без сметы. Отмеченное попадёт в годовой отчёт председателя — общее собрание одобрит эти расходы задним числом. В сумму новой сметы они не входят: деньги уже потрачены.", year=retro_year) }} {{ _("Нужно то же самое в {year} году — «+» справа заведёт такую же позицию в новой смете.", year=year) }}</p>
       <form method="post" action="{{ url_for('year_report.plan_retro_approval') }}" data-ajax>
         <input type="hidden" name="year" value="{{ year }}">
         <input type="hidden" name="shown" value="{{ retro|map(attribute='expenses')|sum(start=[])|map(attribute='id')|join(',') }}">
@@ -207,16 +207,22 @@
               <input class="form-check-input me-1 js-retro-all" type="checkbox" {{ "checked" if g.approval|length == g.expenses|length }}>
               {{ g.name }}{% if g.section %} <span class="badge bg-body-tertiary text-body border fw-normal">{{ _("не было в смете") }}</span>{% endif %}
             </label>
-            <span class="text-nowrap">{{ fmt2(g.total) }}</span>
+            <span class="text-nowrap">{{ fmt2(g.total) }}
+              <button type="button" class="btn btn-sm btn-link p-0 align-self-start" data-bs-toggle="modal" data-bs-target="#retroItemModal"
+                      data-name="{{ g.name }}" data-amount="{{ fmt2(g.total) }}" data-section="{{ g.section or '' }}" data-kind="{{ 'target' if g.is_target else 'membership' }}"
+                      title="{{ _('Добавить в смету {year}', year=year) }}" aria-label="{{ _('Добавить в смету {year}', year=year) }}"><i class="bi bi-plus-lg" aria-hidden="true"></i></button></span>
           </div>
           {% if g.section %}<div class="small text-muted">{{ _("раздел «{name}»", name=g.section) }}</div>{% endif %}
           <ul class="list-unstyled small mb-0 ms-4">
             {% for e in g.expenses %}
-            <li><label class="d-flex gap-2">
+            <li class="d-flex gap-2"><label class="d-flex gap-2 flex-grow-1">
               <input class="form-check-input js-retro-one js-autosave" type="checkbox" name="expense_id" value="{{ e.id }}" {{ "checked" if e.retro_approval }}>
               <span class="flex-grow-1">{{ fmt_date(e.date) }} · {{ e.counterparty.name }}{% if e.description %} — {{ e.description|truncate(60) }}{% endif %}</span>
               <span class="text-nowrap">{{ fmt2(e.amount) }}</span>
-            </label></li>
+            </label>
+              <button type="button" class="btn btn-sm btn-link p-0 align-self-start" data-bs-toggle="modal" data-bs-target="#retroItemModal"
+                      data-name="{{ e.description or g.name }}" data-amount="{{ fmt2(e.amount) }}" data-section="{{ g.section or '' }}" data-kind="{{ 'target' if g.is_target else 'membership' }}"
+                      title="{{ _('Добавить в смету {year}', year=year) }}" aria-label="{{ _('Добавить в смету {year}', year=year) }}"><i class="bi bi-plus-lg" aria-hidden="true"></i></button></li>
             {% endfor %}
           </ul>
         </div>
@@ -264,8 +270,67 @@
   </div>
 </div>
 
+{% if retro %}
+<div class="modal fade" id="retroItemModal" tabindex="-1" aria-labelledby="retroItemTitle">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('year_report.plan_add_item') }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="retroItemTitle">{{ _("Добавить в смету {year}", year=year) }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" name="year" value="{{ year }}">
+          <label class="form-label small" for="retroItemName">{{ _("Наименование позиции") }}</label>
+          <input class="form-control mb-2" id="retroItemName" name="name" required maxlength="500">
+          <label class="form-label small" for="retroItemSection">{{ _("Раздел") }}</label>
+          <select class="form-select mb-2" id="retroItemSection" name="section">
+            {% for s in sections %}<option value="{{ s.name }}">{{ s.name }} ({{ _("целевой") if s.is_target else _("членский") }})</option>{% endfor %}
+            <option value="">{{ _("+ новый раздел…") }}</option>
+          </select>
+          <div class="row g-2 mb-2 js-new-section d-none">
+            <div class="col-8"><input class="form-control" name="new_section" maxlength="255" placeholder="{{ _('Название нового раздела') }}" aria-label="{{ _('Название нового раздела') }}"></div>
+            <div class="col-4"><select class="form-select" name="kind" aria-label="{{ _('Назначение раздела') }}">
+              <option value="membership">{{ _("членский") }}</option><option value="target">{{ _("целевой") }}</option></select></div>
+          </div>
+          <label class="form-label small" for="retroItemAmount">{{ _("Сумма") }}</label>
+          <input class="form-control text-end" style="max-width:10rem" id="retroItemAmount" name="amount" inputmode="decimal" required>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+          <button class="btn btn-primary">{{ _("Добавить") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <script>
 (function () {
+  // «+» у траты прошлого года — такая же позиция в новой смете: название,
+  // сумма и раздел подставлены, перед добавлением их можно поправить.
+  var retroModal = document.getElementById("retroItemModal");
+  if (retroModal) {
+    var rf = retroModal.querySelector("form"), sectionSel = rf.elements.section;
+    var syncSection = function () {
+      var isNew = sectionSel.value === "";
+      retroModal.querySelector(".js-new-section").classList.toggle("d-none", !isNew);
+      rf.elements.new_section.required = isNew;
+    };
+    sectionSel.addEventListener("change", syncSection);
+    retroModal.addEventListener("show.bs.modal", function (ev) {
+      var d = ev.relatedTarget.dataset;
+      rf.elements.name.value = d.name;
+      rf.elements.amount.value = d.amount;
+      rf.elements.new_section.value = d.section;
+      rf.elements.kind.value = d.kind;
+      var known = Array.from(sectionSel.options).some(function (o) { return o.value === d.section; });
+      if (d.section) sectionSel.value = known ? d.section : "";
+      else sectionSel.selectedIndex = 0;
+      syncSection();
+    });
+  }
   // Сохранение сразу: поле изменили (ушли из него / выбрали значение) —
   // форма отправляется через data-ajax, страница подменяется без перезагрузки.
   document.querySelectorAll(".js-autosave").forEach(function (el) {

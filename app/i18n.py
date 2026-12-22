@@ -4607,6 +4607,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Вне сметы {year} — на одобрение": "Off-budget {year} — for approval",
         "Что купили или сделали в {year} году без сметы. Отмеченное попадёт в годовой отчёт председателя — общее собрание одобрит эти расходы задним числом. В сумму новой сметы они не входят: деньги уже потрачены.": "What was bought or done in {year} without a budget. Marked spending goes into the chairman's annual report — the general meeting approves it retroactively. It is not added to the new budget: the money has already been spent.",
         "раздел «{name}»": "section “{name}”",
+        "Нужно то же самое в {year} году — «+» справа заведёт такую же позицию в новой смете.": "Need the same in {year}? The “+” on the right creates the same item in the new budget.",
+        "Добавить в смету {year}": "Add to the {year} budget",
         "На одобрение: {amount} ₽": "For approval: {amount} ₽",
         "Возмещение людям": "Reimbursement to people",
         "Всего по смете": "Budget total",

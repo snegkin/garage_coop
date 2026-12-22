@@ -215,3 +215,26 @@ def test_off_budget_spending_marked_for_retro_approval(app, db, client):
     client.post("/year-report/plan/retro-approval", data={"year": "2027", "shown": shown})
     db.expire_all()
     assert not db.get(Expense, camera.id).retro_approval
+
+
+def test_item_like_last_year_spending(app, db, client):
+    """«+» у траты вне сметы: такая же позиция в новой смете — в новом или
+    существующем разделе; назначение существующего раздела не меняется."""
+    _chairman(db, client)
+    db.add(BudgetItem(year=2026, section="Содержание", name="Покос", amount=Decimal("3000"), position=0))
+    cp = Counterparty(name="Карьер")
+    db.add(cp)
+    db.flush()
+    db.add(Expense(counterparty_id=cp.id, date=dt.date(2026, 8, 2), amount=Decimal("12000"), category="Хоз. работы",
+                   description="Заказ отсыпки", kind=ExpenseKind.CHARGE, off_budget=True))
+    db.commit()
+    body = client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    assert 'data-name="Заказ отсыпки"' in body and 'data-name="Хоз. работы"' in body and 'id="retroItemModal"' in body
+
+    data = {"year": "2027", "section": "", "new_section": "Дорога", "kind": "target"}
+    client.post("/year-report/plan/items/new", data={**data, "name": "Заказ отсыпки", "amount": "12 000,00"})
+    client.post("/year-report/plan/items/new", data={**data, "kind": "membership", "name": "Хоз. работы", "amount": "500"})
+    assert [(i.section, i.name, i.amount) for i in _items(db, 2027)] == [
+        ("Дорога", "Заказ отсыпки", Decimal("12000.00")), ("Дорога", "Хоз. работы", Decimal("500.00"))]
+    assert db.query(BudgetSection).filter_by(year=2027, name="Дорога").one().is_target
+    assert not db.query(Expense).one().retro_approval

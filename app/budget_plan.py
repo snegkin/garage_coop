@@ -126,6 +126,7 @@ def retro_candidates(year: int, plan_fact: dict | None = None) -> list[dict]:
     Перерасход по позициям сметы сюда не входит — он виден в «Смете и факт»."""
     plan_fact = plan_fact if plan_fact is not None else _plan_fact(year)
     groups = []
+    targets = {sec["name"]: sec["is_target"] for sec in year_sections(year)}
     for sec in plan_fact["sections"]:
         for row in sec["items"]:
             item = row["item"]
@@ -133,10 +134,10 @@ def retro_candidates(year: int, plan_fact: dict | None = None) -> list[dict]:
                 continue
             expenses = [e["expense"] for e in row["expenses"]]
             groups.append({"key": f"item{item.id}", "name": item.name, "section": item.section,
-                           "expenses": expenses})
+                           "is_target": targets.get(item.section, False), "expenses": expenses})
     for group in plan_fact["off_groups"]:
         groups.append({"key": f"cat{len(groups)}", "name": group["name"] or _("Без статьи"), "section": None,
-                       "expenses": list(group["expenses"])})
+                       "is_target": False, "expenses": list(group["expenses"])})
     for group in groups:
         group["total"] = sum((e.amount for e in group["expenses"]), Decimal("0"))
         group["approval"] = [e for e in group["expenses"] if e.retro_approval]
@@ -244,9 +245,17 @@ def _insert_item(year: int, section: str, item: BudgetItem) -> None:
 @bp.route("/plan/items/new", methods=["POST"])
 @roles_required(RoleEnum.CHAIRMAN)
 def plan_add_item():
+    """Новая позиция: в разделе сметы или, из окна «Добавить в смету» у
+    траты прошлого года, — в новом разделе (new_section, kind)."""
     f = request.form
     year = f.get("year", type=int)
     section = _section_name(f.get("section"))
+    kind = None
+    if not section:
+        section = _section_name(f.get("new_section"))
+        # Раздел с таким названием уже есть — его назначение не меняем.
+        if section not in {s["name"] for s in year_sections(year)}:
+            kind = f.get("kind") == "target"
     name = " ".join((f.get("name") or "").split())
     if year is None or not section:
         abort(400)
@@ -254,7 +263,7 @@ def plan_add_item():
     if not name or amount is None or amount < 0:
         flash(_("Укажите наименование и сумму (или кол-во и цену)."), "danger")
         return _plan_redirect(year)
-    _ensure_section(year, section)
+    _ensure_section(year, section, kind)
     _insert_item(year, section, BudgetItem(year=year, section=section, name=name, quantity=quantity,
                                            price=price, amount=amount))
     database.db_session.commit()

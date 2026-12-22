@@ -238,6 +238,50 @@ static void sensor_filter() {
   CHECK(s.valid());
 }
 
+static Output with_inlet(Controller& k, const Config& c, float t, float in, int seconds, Manual m = {}) {
+  Output o;
+  for (int i = 0; i < seconds; i++) o = k.step(c, m, true, t, 1, in);
+  return o;
+}
+
+static void heater_inlet() {
+  Config c = plain();
+  Controller k;
+  Output o = with_inlet(k, c, 70, 25, 5);
+  CHECK(o.fan == 0 && o.fan_wait && o.pump_on);      // воду гоним, холодным не дуем
+  o = with_inlet(k, c, 70, 40, 1);
+  CHECK(o.fan == 1 && !o.fan_wait);
+  CHECK(with_inlet(k, c, 70, 38, 1).fan == 1);       // внутри гистерезиса
+  CHECK(with_inlet(k, c, 70, 36, 1).fan == 0);
+  CHECK(with_inlet(k, c, 70, NAN, 1).fan == 1);      // датчик молчит — как без него
+  CHECK(with_inlet(k, c, 91, 20, 1).fan == 2);       // котёл выше рабочей — дуем всё равно
+  Manual m;
+  m.fan = 2;
+  o = with_inlet(k, c, 70, 20, 1, m);
+  CHECK(o.fan == 2 && !o.fan_wait);
+  c.overheat = 80;                                   // перегрев ниже рабочей температуры
+  o = with_inlet(k, c, 82, 20, 1);
+  CHECK(o.fan == 3 && o.overheat && !o.fan_wait);
+  c.heater_min = 0;
+  Controller always;
+  CHECK(with_inlet(always, c, 65, 5, 1).fan == 1);
+}
+
+static void no_flow() {
+  Config c = plain();
+  Controller k;
+  CHECK(!with_inlet(k, c, 74, 30, 3000).no_flow);    // котёл ещё не прогрелся
+  CHECK(!with_inlet(k, c, 80, 30, 599).no_flow);
+  CHECK(with_inlet(k, c, 80, 30, 1).no_flow);
+  CHECK(with_inlet(k, c, 80, 62, 1).no_flow);        // разница 18 — ещё не отпустило
+  CHECK(!with_inlet(k, c, 80, 64, 1).no_flow);
+  CHECK(!with_inlet(k, c, 80, 62, 3000).no_flow);    // остывание по дороге — не авария
+  CHECK(!with_inlet(k, c, 80, NAN, 3000).no_flow);
+  Manual off;
+  off.pump = 0;
+  CHECK(!with_inlet(k, c, 80, 30, 3000, off).no_flow);  // насос выключили сами
+}
+
 static void bad_config() {
   Config c;
   c.speeds = 40;
@@ -263,6 +307,8 @@ int main() {
   safety();
   sensor_lost();
   sensor_filter();
+  heater_inlet();
+  no_flow();
   bad_config();
   printf(failed ? "FAILED: %d\n" : "OK\n", failed);
   return failed != 0;

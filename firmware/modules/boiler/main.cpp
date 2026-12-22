@@ -6,7 +6,7 @@
 
 #include "boiler_logic.h"
 
-GARAGE_MODULE("boiler", "1.0.0")
+GARAGE_MODULE("boiler", "1.1.0")
 
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20
@@ -33,7 +33,8 @@ struct Sensor {
 };
 Sensor sensors[MAX_SENSORS];
 int sensor_count = 0;
-String supply_name;
+String supply_name, heater_in_name;
+String other_names;  // датчики, которым на сайте выбрано другое место, через пробел
 
 void relay(int pin, bool on) { digitalWrite(pin, on != relay_active_low ? HIGH : LOW); }
 
@@ -112,12 +113,13 @@ void readSensors(float dt) {
 }
 
 // Температура теплоносителя. Пока датчик не выбран на сайте — самый горячий
-// из найденных, и отказ любого считается отказом: пропавшим мог быть как раз
+// из тех, кому место не назначено, и отказ любого считается отказом: пропавшим мог быть как раз
 // датчик подачи.
 bool coolant(float& t) {
   bool found = false;
   for (int i = 0; i < sensor_count; i++) {
     if (supply_name.length() && supply_name != sensors[i].name) continue;
+    if (!supply_name.length() && other_names.indexOf(sensors[i].name) >= 0) continue;
     if (!sensors[i].filter.valid(config.sensor_timeout)) return false;
     if (!found || sensors[i].filter.value() > t) {
       t = sensors[i].filter.value();
@@ -125,6 +127,13 @@ bool coolant(float& t) {
     }
   }
   return found;
+}
+
+float heaterIn() {
+  for (int i = 0; i < sensor_count; i++)
+    if (heater_in_name == sensors[i].name && sensors[i].filter.valid(config.sensor_timeout))
+      return sensors[i].filter.value();
+  return NAN;
 }
 
 void applyConfig(JsonDocument& doc) {
@@ -153,9 +162,18 @@ void applyConfig(JsonDocument& doc) {
   c.draw_guard = doc["draw_guard"] | c.draw_guard;
   c.draw_drop = doc["draw_drop"] | c.draw_drop;
   c.draw_hold = doc["draw_hold"] | c.draw_hold;
+  c.heater_min = doc["heater_min"] | c.heater_min;
+  c.flow_from = doc["flow_from"] | c.flow_from;
+  c.flow_gap = doc["flow_gap"] | c.flow_gap;
+  c.flow_hold = doc["flow_hold"] | c.flow_hold;
   boiler::sanitize(c);
   config = c;
   supply_name = doc["sensor_supply"] | "";
+  heater_in_name = doc["sensor_heater_in"] | "";
+  other_names = "";
+  for (const char* name : {doc["sensor_heater_in"] | "", doc["sensor_return"] | "", doc["sensor_rad_in"] | "",
+                           doc["sensor_rad_out"] | "", doc["sensor_room"] | ""})
+    other_names += String(name) + " ";
   relay_active_low = doc["relay_active_low"] | true;
   pump_nc = doc["pump_nc"] | false;
   if (!outputs_ready) enableOutputs();
@@ -168,6 +186,7 @@ void publish(bool valid, float t) {
   if (valid) doc["rate"] = roundf(output.rate * 100) / 100;
   doc["pump_on"] = output.pump_on;
   if (output.draw) doc["draw"] = true;
+  if (output.fan_wait) doc["fan_wait"] = true;
   if (manual_active) {
     doc["manual"]["fan"] = manual.fan;
     doc["manual"]["pump"] = manual.pump;
@@ -175,6 +194,7 @@ void publish(bool valid, float t) {
   JsonArray alarms = doc["alarms"].to<JsonArray>();
   if (output.overheat) alarms.add("overheat");
   if (output.runaway) alarms.add("runaway");
+  if (output.no_flow) alarms.add("no_flow");
   if (output.sensor_fault) alarms.add("sensor");
   if (output.frost) alarms.add("frost");
   JsonArray list = doc["sensors"].to<JsonArray>();
@@ -220,7 +240,7 @@ void loop() {
     const bool valid = coolant(t);
     // Первое измерение готово через секунду — не щёлкать реле «отказом датчика».
     if (!valid && millis() < 5000) return;
-    output = controller.step(config, manual, valid, t, dt);
+    output = controller.step(config, manual, valid, t, dt, heaterIn());
     publish(valid, t);
   }
   applyOutputs();

@@ -98,9 +98,14 @@ _SPEED_ON = (60.0, 75.0, 100.0, 105.0, 110.0)
 _BOILER_ALARMS = {
     "overheat": "Перегрев теплоносителя",
     "runaway": "Котёл разгоняется, полной скорости калорифера не хватает — прикройте подачу воздуха",
+    "no_flow": "Котёл горячий, а тепло до калорифера не доходит — проверьте насос, фильтр, воздух и клапан",
     "sensor": "Нет показаний датчика температуры",
     "frost": "Теплоноситель может замёрзнуть",
 }
+
+
+_BOILER_SENSORS = ("sensor_supply", "sensor_heater_in", "sensor_return", "sensor_rad_in", "sensor_rad_out",
+                   "sensor_room")
 
 
 def _speed_fields():
@@ -115,6 +120,9 @@ def _check_boiler(v: dict) -> str | None:
     on = [v[f"stage{i + 1}_on"] for i in range(v["speeds"])]
     if any(b - a <= v["fan_hyst"] for a, b in zip(on, on[1:])):
         return _("Пороги скоростей должны возрастать, а разница между ними — быть больше гистерезиса.")
+    chosen = [v[key] for key in _BOILER_SENSORS if v[key]]
+    if len(chosen) != len(set(chosen)):
+        return _("Один и тот же датчик выбран в двух местах.")
     if v["rate_fast"] <= v["rate_normal"]:
         return _("Быстрый рост должен быть больше обычного.")
     if v["frost"] + v["safety_hyst"] >= v["pump_target"] - v["pump_hyst"]:
@@ -130,6 +138,7 @@ def _clean_boiler_state(raw: dict) -> dict:
         "rate": _number(raw.get("rate"), -500, 500),
         "pump_on": raw.get("pump_on") is True,
         "draw": raw.get("draw") is True,
+        "fan_wait": raw.get("fan_wait") is True,
         "is_manual": isinstance(raw.get("manual"), dict),
         "alarms": [code for code in _BOILER_ALARMS if isinstance(alarms, list) and code in alarms],
         "sensors": _sensors(raw.get("sensors")),
@@ -146,7 +155,7 @@ def _clean_boiler_manual(form, config: dict) -> dict:
 BOILER = Kind(
     code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS,
     check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual,
-    sensor_keys=("sensor_supply", "sensor_return", "sensor_room"),
+    sensor_keys=_BOILER_SENSORS,
     groups=(
         ("Калорифер", (
             Field("speeds", "Число скоростей, без «выкл»", 3, "int", min=1, max=BOILER_MAX_SPEEDS),
@@ -175,6 +184,14 @@ BOILER = Kind(
             Field("pump_target", "Включать от", 55.0, min=20, max=90, unit="°C",
                   hint="При работающем калорифере насос включён всегда."),
             Field("pump_hyst", "Гистерезис насоса", 3.0, min=0.5, max=20, unit="°C"),
+        )),
+        ("Датчик на входе калорифера", (
+            Field("heater_min", "Не дуть, пока вход холоднее", 40.0, min=0, max=70, unit="°C",
+                  hint="Насос при этом работает. С рабочей температуры котла вентилятор включится всё равно. "
+                       "0 — не ждать."),
+            Field("flow_from", "Проверять проток, когда котёл горячее", 75.0, min=40, max=110, unit="°C"),
+            Field("flow_gap", "Протока нет, если вход холоднее котла на", 20.0, min=5, max=60, unit="°C"),
+            Field("flow_hold", "Сообщить через", 600, "int", min=60, max=3600, unit="сек"),
         )),
         ("Датчик в змеевике ГВС", (
             Field("draw_guard", "Не верить резкому падению температуры", True, "bool",
@@ -210,8 +227,11 @@ BOILER = Kind(
         )),
         ("Подключение", (
             Field("sensor_supply", "Датчик теплоносителя", "", "sensor"),
-            Field("sensor_return", "Датчик обратки", "", "sensor", device=False),
-            Field("sensor_room", "Датчик воздуха", "", "sensor", device=False),
+            Field("sensor_heater_in", "Датчик на входе калорифера", "", "sensor"),
+            Field("sensor_return", "Датчик на выходе калорифера", "", "sensor"),
+            Field("sensor_rad_in", "Датчик на подаче радиаторов", "", "sensor"),
+            Field("sensor_rad_out", "Датчик на обратке радиаторов", "", "sensor"),
+            Field("sensor_room", "Датчик воздуха", "", "sensor"),
             Field("relay_active_low", "Реле включаются низким уровнем", True, "bool",
                   hint="Так устроено большинство релейных плат."),
             Field("pump_nc", "Насос через нормально замкнутый контакт", False, "bool",

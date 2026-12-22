@@ -171,6 +171,24 @@ def test_bad_settings_are_refused(client, db, token, bad):
     assert _module(db).config_rev == 1
 
 
+def test_heater_and_radiator_sensors(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}/settings"
+    inlet, outlet = "28ff641e8216c3a2", "28ff641e8216c3a3"
+    same = client.post(url, data=_form(sensor_supply=SENSOR, sensor_return=SENSOR))
+    assert same.status_code == 400 and "в двух местах" in same.get_json()["error"]
+    assert client.post(url, data=_form(sensor_supply=SENSOR, sensor_heater_in=inlet,
+                                       sensor_return=outlet)).status_code == 200
+    config = _sync(client, token).get_json()["config"]
+    assert (config["sensor_heater_in"], config["heater_min"], config["flow_gap"]) == (inlet, 40, 20)
+    sensors = [{"id": SENSOR, "t": 82}, {"id": inlet, "t": 31.5}, {"id": outlet, "t": 24}]
+    _sync(client, token, state=_state(82, fan=0, fan_wait=True, alarms=["no_flow"], sensors=sensors))
+    page = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    for text in ("Вход калорифера", "31,5", "Выход калорифера", "24,0", "ждёт горячей воды", "не доходит"):
+        assert text in page
+    assert "радиаторов" not in page
+
+
 def test_open_page_makes_device_poll_faster(client, db, token):
     client.get(f"/garage-modules/{_module(db).id}/status")
     assert _sync(client, token).get_json()["poll"] == 3

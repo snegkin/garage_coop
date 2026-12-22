@@ -3,6 +3,8 @@
 //
 // Порядок старшинства: авария → ручной режим → автоматика.
 #pragma once
+#include <cmath>
+
 #include "control.h"
 
 namespace boiler {
@@ -31,6 +33,12 @@ struct Config {
   float draw_drop = 3;        // °C/мин
   float draw_hold = 1200;     // с
   int fail_stage = 3;  // не ниже этой скорости при отказе датчика
+
+  // Датчик на входе калорифера (если есть)
+  float heater_min = 40;   // °C: холоднее — вентилятор ждёт; 0 — не ждать
+  float flow_from = 75;    // °C котла, с которой тепло уже должно доходить
+  float flow_gap = 20;     // °C: вход холоднее котла больше чем на столько — протока нет
+  float flow_hold = 600;   // с, прежде чем тревожить
 };
 
 struct Manual {
@@ -43,6 +51,8 @@ struct Output {
   bool pump_on = false;
   float rate = 0;       // °C/мин
   bool overheat = false, runaway = false, sensor_fault = false, frost = false;
+  bool no_flow = false;   // котёл горячий, а до калорифера тепло не доходит
+  bool fan_wait = false;  // вентилятор ждёт горячей воды на входе калорифера
   bool draw = false;    // идёт разбор горячей воды, температура удерживается
 };
 
@@ -73,6 +83,10 @@ inline void sanitize(Config& c) {
   c.runaway_hold = clampf(c.runaway_hold, 0, 3600);
   c.draw_drop = clampf(c.draw_drop, 1, 60);
   c.draw_hold = clampf(c.draw_hold, 60, 7200);
+  c.heater_min = clampf(c.heater_min, 0, 70);
+  c.flow_from = clampf(c.flow_from, 40, 110);
+  c.flow_gap = clampf(c.flow_gap, 5, 60);
+  c.flow_hold = clampf(c.flow_hold, 60, 3600);
   c.sensor_timeout = clampf(c.sensor_timeout, 5, 120);
   if (c.fail_stage < 0) c.fail_stage = 0;
   if (c.fail_stage > c.speeds) c.fail_stage = c.speeds;
@@ -80,7 +94,8 @@ inline void sanitize(Config& c) {
 
 class Controller {
  public:
-  Output step(const Config& c, const Manual& m, bool valid, float t, float dt) {
+  // heater_in — вход калорифера, NAN — датчика нет или он молчит.
+  Output step(const Config& c, const Manual& m, bool valid, float t, float dt, float heater_in = NAN) {
     Output o;
     o.sensor_fault = !valid;
     if (valid) {
@@ -99,12 +114,17 @@ class Controller {
       full_s_ = o.fan == c.speeds && t >= c.stage_on[0] ? full_s_ + dt : 0;
       runaway_ = full_s_ > 0 && full_s_ >= c.runaway_hold && o.rate > c.runaway_rate &&
                  t + o.rate * c.pid.lead_s / 60 > c.overheat;
-      o.pump_on = pump_.update(t, c.pump_target, c.pump_hyst);
+      o.pump_on = pump_.update(t, c.pump_target, c.pump_hyst) || o.fan > 0;
+      // С рабочей температуры котла дуем в любом случае: датчик мог отойти от трубы.
+      if (std::isnan(heater_in) || heater_in >= c.heater_min) cold_ = false;
+      else if (heater_in < c.heater_min - 3) cold_ = true;
+      o.fan_wait = o.fan > 0 && cold_ && t < c.pid.target;
+      if (o.fan_wait) o.fan = 0;
     } else {
       // Температура неизвестна, котёл может быть горячим: воду гоним, скорость
       // не снижаем. Перегрев остаётся в силе — датчик мог сгореть именно от него.
       pid_.reset();
-      frost_ = runaway_ = false;
+      frost_ = runaway_ = cold_ = false;
       stages_.raise(c.fail_stage);
       o.fan = stages_.stage() > c.speeds ? c.speeds : stages_.stage();
       o.pump_on = true;
@@ -122,6 +142,15 @@ class Controller {
       o.pump_on = true;
     }
     if (o.frost) o.pump_on = true;
+    if (o.fan > 0 || m.fan >= 0) o.fan_wait = false;
+
+    // Разница температур что-то значит, только пока насос включён.
+    const float ease = no_flow_ ? 3 : 0;
+    const bool gap = valid && !std::isnan(heater_in) && o.pump_on && t >= c.flow_from - ease &&
+                     t - heater_in > c.flow_gap - ease;
+    gap_s_ = gap ? gap_s_ + dt : 0;
+    no_flow_ = gap && (no_flow_ || gap_s_ >= c.flow_hold);
+    o.no_flow = no_flow_;
     return o;
   }
 
@@ -130,8 +159,8 @@ class Controller {
   control::Stages stages_;
   control::StagePid pid_;
   control::DrawGuard draw_;
-  float full_s_ = 0;
-  bool frost_ = false, runaway_ = false;
+  float full_s_ = 0, gap_s_ = 0;
+  bool frost_ = false, runaway_ = false, cold_ = false, no_flow_ = false;
 };
 
 }  // namespace boiler

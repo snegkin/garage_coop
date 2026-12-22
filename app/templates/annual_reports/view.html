@@ -50,11 +50,11 @@
     <p><strong>{{ _("Собрание") }}:</strong> {% if report.meeting %}<a href="{{ url_for('meetings.list_meetings') }}">{{ fmt_date(report.meeting.date) }}</a>{% else %}{{ _("не указано") }}{% endif %}</p>
     <p>
       <strong>{{ _("Отчёт о расходах") }}:</strong>
-      {% if report.spending_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.spending_report_document_id) }}">{{ report.spending_report_document.file_name or _("скачать") }}</a>{% else %}—{% endif %}
+      {% if report.spending_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.spending_report_document_id) }}">{{ report.spending_report_document.file_name or _("скачать") }}</a>{% elif site_books %}<a href="{{ url_for('annual_reports.print_report', report_id=report.id, doc="spending") }}">{{ _("открыть") }}</a> <span class="small text-muted">{{ _("по данным сайта") }}</span>{% else %}—{% endif %}
     </p>
     <p class="{{ 'mb-0' if not report.comment }}">
       <strong>{{ _("Финансовая отчётность") }}:</strong>
-      {% if report.accounting_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.accounting_report_document_id) }}">{{ report.accounting_report_document.file_name or _("скачать") }}</a>{% else %}—{% endif %}
+      {% if report.accounting_report_document %}<a href="{{ url_for('cooperative.download_document', doc_id=report.accounting_report_document_id) }}">{{ report.accounting_report_document.file_name or _("скачать") }}</a>{% elif site_books %}<a href="{{ url_for('annual_reports.print_report', report_id=report.id, doc="accounting") }}">{{ _("открыть") }}</a> <span class="small text-muted">{{ _("по данным сайта") }}</span>{% else %}—{% endif %}
     </p>
     {% if report.comment %}<p class="mb-0"><strong>{{ _("Комментарий") }}:</strong> {{ report.comment }}</p>{% endif %}
   </div>

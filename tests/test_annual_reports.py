@@ -457,3 +457,36 @@ def test_board_sees_budget_by_link_before_meeting(db, client):
     client.get("/logout")
     login(client, "member1", "pass12345")
     assert client.get("/year-report/plan/print?year=2027").status_code == 302
+
+
+def test_site_documents_instead_of_files(db, client):
+    """Учёт вёлся на сайте — отчёт о расходах и финансовая отчётность
+    формируются сами; свой файл заменяет документ, его можно убрать."""
+    import datetime as dt
+    from decimal import Decimal
+    from app.models import Counterparty, Expense, ExpenseKind
+    report = _report_with_next_budget(db, client)
+    url = f"/annual-reports/{report.id}"
+    assert "doc=spending" not in client.get(url).get_data(as_text=True)  # трат на сайте нет — и документа нет
+
+    cp = Counterparty(name="Магазин")
+    db.add(cp)
+    db.flush()
+    db.add(Expense(counterparty_id=cp.id, date=dt.date(2026, 8, 2), amount=Decimal("1200"), category="Благоустройство",
+                   kind=ExpenseKind.CHARGE))
+    db.commit()
+    page = client.get(url).get_data(as_text=True)
+    assert "doc=spending" in page and "doc=accounting" in page
+    assert "Документ по данным сайта" in client.get(f"{url}/edit").get_data(as_text=True)
+    printed = client.get(f"{url}/print?doc=spending").get_data(as_text=True)
+    assert "Отчёт о расходах за 2026 год" in printed and "1200,00" in printed
+    assert "Отчёт председателя за" not in printed and "Взносы на 2027 год" not in printed
+    assert "Финансовая отчётность за 2026 год" in client.get(f"{url}/print?doc=accounting").get_data(as_text=True)
+
+    form = {"year": "2026", "meeting_id": str(report.meeting_id)}
+    client.post(f"{url}/edit", data={**form, "spending_report_file": (BytesIO(b"x"), "own.pdf")},
+                content_type="multipart/form-data")
+    page = client.get(url).get_data(as_text=True)
+    assert "own.pdf" in page and "doc=spending" not in page and "doc=accounting" in page
+    client.post(f"{url}/edit", data={**form, "remove_spending_report_file": "1"})
+    assert "doc=spending" in client.get(url).get_data(as_text=True)

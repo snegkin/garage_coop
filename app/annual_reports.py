@@ -309,13 +309,27 @@ def list_reports():
 @login_required
 def view(report_id):
     report = _get_visible(report_id)
-    return render_template("annual_reports/view.html", report=report, data=report_data(report))
+    data = report_data(report)
+    return render_template("annual_reports/view.html", report=report, data=data, site_books=_has_site_books(data))
 
 
 PRINT_PARTS = ("summary", "income", "spending", "plan", "retro", "electricity", "collection",
                "development", "next_budget", "next_items", "fees")
 PRINT_PARTS_DEFAULT = {"summary", "income", "spending", "plan", "retro", "collection",
                        "development", "next_budget", "next_items", "fees"}
+
+
+# Документы отчёта, которые сайт формирует сам, пока не приложен свой файл:
+# та же печатная версия, но со своим заголовком и только нужными разделами.
+PRINT_DOCS = {
+    "spending": {"spending", "plan", "retro"},
+    "accounting": {"income", "spending", "electricity", "collection"},
+}
+
+
+def _has_site_books(data: dict) -> bool:
+    """Велись ли деньги года на сайте — есть из чего формировать документы."""
+    return bool(data["spending"]["total"] or data["income"]["total"]["received"])
 
 
 @bp.route("/<int:report_id>/print")
@@ -328,13 +342,14 @@ def print_report(report_id):
     нет — они в печатной версии «Финансов за год» у председателя."""
     from .models import Person
     report = _get_visible(report_id)
+    doc = request.args.get("doc") if request.args.get("doc") in PRINT_DOCS else None
     if any(part in request.args for part in PRINT_PARTS):
         parts = {part for part in PRINT_PARTS if request.args.get(part) == "1"}
     else:
-        parts = set(PRINT_PARTS_DEFAULT)
+        parts = set(PRINT_DOCS.get(doc, PRINT_PARTS_DEFAULT))
     data = report_data(report)
     return render_template(
-        "annual_reports/print.html", report=report, parts=parts, source="all",
+        "annual_reports/print.html", report=report, parts=parts, doc=doc, source="all",
         today=dt.date.today(), d=data,
         chairman=database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first(),
         **data,
@@ -359,6 +374,8 @@ def _apply_form(report: AnnualReport, f) -> None:
         doc_id = _save_report_document(request.files.get(field), DocumentType.REPORT, doc_title)
         if doc_id is not None:
             setattr(report, field.replace("_file", "_document_id"), doc_id)
+        elif f.get(f"remove_{field}"):  # вместо файла — снова документ с сайта
+            setattr(report, field.replace("_file", "_document_id"), None)
 
 
 def _render_form(report: AnnualReport | None, meeting: GeneralMeeting | None, year: int):
@@ -370,7 +387,7 @@ def _render_form(report: AnnualReport | None, meeting: GeneralMeeting | None, ye
         meetings=_free_meetings(report), fee_types=_rated_fee_types(),
         rates_by_fee_type={rate.fee_type_id: rate for rate in report.fee_rates} if report else {},
         proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
-        drafts=draft_texts(data), frozen=bool(report and report.status == AnnualReport.STATUS_APPROVED),
+        drafts=draft_texts(data), site_books=_has_site_books(data), frozen=bool(report and report.status == AnnualReport.STATUS_APPROVED),
     )
 
 

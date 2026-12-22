@@ -21,6 +21,7 @@
     <a data-back-link data-back-label="&larr; {{ _('Назад') }}" class="btn btn-outline-secondary" href="{{ url_for('annual_reports.view', report_id=report.id) }}">{{ _("Назад") }}</a>
   </div>
   <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
+    {% if doc %}<input type="hidden" name="doc" value="{{ doc }}">{% endif %}
     {% if report.summary_text %}{{ part_box("summary", _("что сделано")) }}{% endif %}
     {{ part_box("income", _("поступления")) }}
     {{ part_box("spending", _("траты")) }}
@@ -40,8 +41,10 @@
 {% set n = namespace(i=0) %}
 <div class="legal-print">
   {% include "legal_docs/_letterhead.html" %}
-  <p class="print-title mt-4">{{ _("Отчёт председателя за {year} год", year=year) }}</p>
+  <p class="print-title mt-4">{% if doc == "spending" %}{{ _("Отчёт о расходах за {year} год", year=year) }}{% elif doc == "accounting" %}{{ _("Финансовая отчётность за {year} год", year=year) }}{% else %}{{ _("Отчёт председателя за {year} год", year=year) }}{% endif %}</p>
+  {% if not doc %}
   <p class="print-subtitle">{{ _("и смета на {year} год", year=next_year) if frozen else _("и проект сметы на {year} год", year=next_year) }}</p>
+  {% endif %}
   <p class="print-meta">
     {%- if report.status == "draft" %}{{ _("черновик") }} · {% endif -%}
     {%- if frozen %}{{ _("утверждён общим собранием {date}", date=fmt_date(report.approved_on)) }} · {{ _("по состоянию на") }} {{ fmt_date(today) }}
@@ -104,7 +107,7 @@
   {% include "annual_reports/_fees_table.html" %}
   {% endif %}
 
-  {% if report.comment %}
+  {% if report.comment and not doc %}
   {% set n.i = n.i + 1 %}
   <h2 class="print-section">{{ n.i }}. {{ _("Комментарий председателя") }}</h2>
   <p class="print-note" style="white-space: pre-line">{{ report.comment }}</p>

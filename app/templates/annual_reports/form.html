@@ -14,10 +14,9 @@
     </div>
     <div class="col-md-4">
       <label class="form-label">{{ _("Смета на следующий год, ₽") }}</label>
-      <input class="form-control" inputmode="decimal" name="budget_total" value="{{ fmt2(report.budget_total) if report and report.budget_total is not none else '' }}" placeholder="{{ _('не указана') }}" {{ "readonly" if frozen }}>
+      <input class="form-control" inputmode="decimal" name="budget_total" value="{{ fmt2(report.budget_total) if report and report.budget_total is not none else '' }}" placeholder="{{ fmt2(next_budget_total) if next_budget_total else _('не указана') }}" {{ "readonly" if frozen }}>
       {% if next_budget_total and not frozen %}
-      <div class="form-text">{{ _("По проекту сметы: {amount} ₽", amount=fmt2(next_budget_total)) }}
-        <button type="button" class="btn btn-link btn-sm p-0 align-baseline js-fill" data-target="budget_total" data-value="{{ fmt2(next_budget_total) }}">{{ _("подставить") }}</button></div>
+      <div class="form-text">{{ _("Можно не заполнять: при утверждении подставится сумма сметы с сайта.") }}</div>
       {% endif %}
     </div>
     <div class="col-md-5">
@@ -33,21 +32,31 @@
   </div>
 
   <div class="row g-3 mb-3">
+    {# Файл нужен, только если учёт вёлся не на сайте: иначе оба документа
+       сайт формирует сам (annual_reports.PRINT_DOCS). #}
+    {% macro doc_field(field, label, doc, document, site_hint) %}
     <div class="col-md-6">
-      <label class="form-label">{{ _("Отчёт о расходах (файл)") }}</label>
-      {% if report and report.spending_report_document %}
-      <div class="form-text mb-1"><a href="{{ url_for('cooperative.download_document', doc_id=report.spending_report_document_id) }}">{{ report.spending_report_document.file_name or _("текущий файл") }}</a></div>
+      <label class="form-label" for="{{ field }}">{{ label }}</label>
+      {% if document %}
+      <div class="form-text mb-1"><a href="{{ url_for('cooperative.download_document', doc_id=document.id) }}">{{ document.file_name or _("текущий файл") }}</a></div>
+      <div class="form-check small mb-1"><input class="form-check-input" type="checkbox" name="remove_{{ field }}" value="1" id="remove_{{ field }}">
+        <label class="form-check-label" for="remove_{{ field }}">{{ _("Убрать файл — показывать документ с сайта") if site_books else _("Убрать файл") }}</label></div>
+      <input class="form-control" type="file" name="{{ field }}" id="{{ field }}">
+      <div class="form-text">{{ _("Новый файл заменит прежний.") }}</div>
+      {% elif site_books %}
+      <div>{% if report %}<a href="{{ url_for('annual_reports.print_report', report_id=report.id, doc=doc) }}" target="_blank">{{ _("Документ по данным сайта") }}</a>{% else %}{{ _("Сформирует сайт") }}{% endif %}</div>
+      <div class="form-text">{{ site_hint }}</div>
+      <details class="small mt-1"><summary class="text-muted">{{ _("приложить свой файл вместо него") }}</summary>
+        <input class="form-control form-control-sm mt-1" type="file" name="{{ field }}" id="{{ field }}"></details>
+      {% else %}
+      <input class="form-control" type="file" name="{{ field }}" id="{{ field }}">
       {% endif %}
-      <input class="form-control" type="file" name="spending_report_file">
     </div>
-    <div class="col-md-6">
-      <label class="form-label">{{ _("Финансовая отчётность (файл)") }}</label>
-      {% if report and report.accounting_report_document %}
-      <div class="form-text mb-1"><a href="{{ url_for('cooperative.download_document', doc_id=report.accounting_report_document_id) }}">{{ report.accounting_report_document.file_name or _("текущий файл") }}</a></div>
-      {% endif %}
-      <input class="form-control" type="file" name="accounting_report_file">
-    </div>
-    <div class="form-text">{{ _("Загрузка нового файла заменяет прежний. Если файл не выбран, ранее загруженный сохраняется.") }}</div>
+    {% endmacro %}
+    {{ doc_field("spending_report_file", _("Отчёт о расходах"), "spending", report.spending_report_document if report else none,
+                 _("Траты по статьям, смета и факт, расходы вне сметы.")) }}
+    {{ doc_field("accounting_report_file", _("Финансовая отчётность"), "accounting", report.accounting_report_document if report else none,
+                 _("Поступления, траты, электроэнергия, собираемость и долги. Отчётность для налоговой сюда не входит — её можно приложить файлом.")) }}
   </div>
 
   {% macro text_field(name, label, hint, value) %}

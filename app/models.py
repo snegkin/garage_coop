@@ -1061,6 +1061,10 @@ class AnnualReport(Base):
     budget_approved: Mapped[bool] = mapped_column(Boolean, default=False)
     budget_total: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     comment: Mapped[str | None] = mapped_column(Text)
+    # Остаток средств на 1 января года отчёта. Пусто — берётся остаток на
+    # конец из отчёта за прошлый год (app/cooperative_money.py); вписывают
+    # один раз, в первом отчёте на сайте.
+    opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     # Слово председателя: что сделано за год — и линия развития: что
     # предлагается правлению и собранию на следующий год (к проекту сметы).
     summary_text: Mapped[str | None] = mapped_column(Text)

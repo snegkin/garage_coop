@@ -490,3 +490,61 @@ def test_site_documents_instead_of_files(db, client):
     assert "own.pdf" in page and "doc=spending" not in page and "doc=accounting" in page
     client.post(f"{url}/edit", data={**form, "remove_spending_report_file": "1"})
     assert "doc=spending" in client.get(url).get_data(as_text=True)
+
+
+def test_money_section_and_carry_over(app, db, client):
+    """«Деньги кооператива»: собрано/потрачено по направлениям, остаток
+    складывается из банка, наличных, авансов и долгов; следующий отчёт
+    берёт остаток из прошлого — и из утверждённого снимка."""
+    import datetime as dt
+    from decimal import Decimal
+    from app.accounting import pay_counterparty
+    from app.annual_reports import report_data
+    from app.models import BankAccount, Counterparty, Expense, ExpenseKind
+    make_user(db, "chair1", "pass12345", role=RoleEnum.CHAIRMAN)
+    meeting = _make_meeting(db)
+    db.commit()
+    login(client, "chair1", "pass12345")
+    client.post(f"/annual-reports/new/{meeting.id}", data={"year": "2025"})
+    report = db.query(AnnualReport).one()
+    assert "Впишите остаток средств" in client.get(f"/annual-reports/{report.id}").get_data(as_text=True)
+
+    # Пустой комментарий — пустое поле, а не «None».
+    assert ">None<" not in client.get(f"/annual-reports/{report.id}/edit").get_data(as_text=True)
+
+    account = BankAccount(bank_name="Банк", checking_account="40703810000000000001", balance=Decimal("700"))
+    power, host, tax = Counterparty(name="ТНС"), Counterparty(name="Хостинг"), Counterparty(name="ФНС")
+    db.add_all([account, power, host, tax])
+    db.flush()
+    db.add_all([  # счёт за декабрь не оплачен, у хостинга аванс 200, налог — наличными
+        Expense(counterparty_id=power.id, date=dt.date(2025, 12, 31), amount=Decimal("400"), category="Электроэнергия",
+                kind=ExpenseKind.CHARGE),
+        Expense(counterparty_id=host.id, date=dt.date(2025, 5, 1), amount=Decimal("100"), category="Сайт и связь",
+                kind=ExpenseKind.CHARGE),
+        Expense(counterparty_id=tax.id, date=dt.date(2025, 5, 1), amount=Decimal("50"), category="Земельный налог",
+                kind=ExpenseKind.CHARGE)])
+    db.flush()
+    pay_counterparty(host, dt.date(2025, 5, 1), Decimal("300"), bank_account=account, adjust_balance=False)
+    pay_counterparty(tax, dt.date(2025, 5, 1), Decimal("50"))
+    db.commit()
+    client.post(f"/annual-reports/{report.id}/edit", data={"year": "2025", "meeting_id": str(meeting.id),
+                                                          "opening_balance": "1 000,00"})
+    db.expire_all()
+    with app.test_request_context():
+        money = report_data(report)["money"]
+    assert {r["key"]: r["spent"] for r in money["directions"]} == {
+        "needs": Decimal("100"), "land_tax": Decimal("50"), "electricity": Decimal("400")}
+    assert money["closing"] == Decimal("450")
+    assert (money["bank"], money["cash"], money["advances"], money["debts"]) == (700, -50, 200, 400)
+    assert money["other"] == 0
+    assert "Остаток на 31.12.2025" in client.get(f"/annual-reports/{report.id}/print").get_data(as_text=True)
+
+    for status in ("board", "approved"):
+        client.post(f"/annual-reports/{report.id}/status", data={"status": status})
+    db.query(Expense).filter_by(counterparty_id=power.id).one().amount = Decimal("999")
+    db.commit()
+    client.post("/annual-reports/new", data={"year": "2026"})
+    following = db.query(AnnualReport).filter_by(year=2026).one()
+    with app.test_request_context():
+        money = report_data(following)["money"]
+    assert following.opening_balance is None and money["opening"] == Decimal("450") and money["cash"] == -50

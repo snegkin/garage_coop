@@ -96,6 +96,7 @@ def report_data(report: AnnualReport) -> dict:
     сметы N+1. Импорты внутри — модули отчётов тяжёлые и сами тянут
     многое из приложения."""
     from .accounting import compute_land_tax
+    from .cooperative_money import money_data
     from .budget_plan import _accounts_count, retro_approval_list, year_sections
     from .finance import _collection_progress, account_stats_now, collection_rate_at_due
     from .models import Cooperative
@@ -142,9 +143,10 @@ def report_data(report: AnnualReport) -> dict:
                      "min": min(land_amounts.values()).quantize(Decimal("0.01")) if land_amounts else None,
                      "max": max(land_amounts.values()).quantize(Decimal("0.01")) if land_amounts else None},
     }
+    income, spending = _income(year), _spending(year)
     data = {
         "year": year, "next_year": next_year, "coop": coop,
-        "income": _income(year), "spending": _spending(year), "budget": budget, "plan_fact": plan_fact,
+        "income": income, "spending": spending, "money": money_data(report, income, spending), "budget": budget, "plan_fact": plan_fact,
         "electricity": _electricity_breakdown(year),
         "progress": progress, "rate_at_due": collection_rate_at_due(progress),
         "debts": account_stats_now(),
@@ -161,13 +163,15 @@ def report_data(report: AnnualReport) -> dict:
         # сметы — только чтобы заметить, что её с тех пор правили.
         frozen = thaw_snapshot(report.snapshot)
         data.update(next_budget=frozen["next_budget"], fees=frozen["fees"], frozen=True,
-                    retro=frozen.get("retro", data["retro"]),
+                    retro=frozen.get("retro", data["retro"]), money=frozen.get("money", data["money"]),
                     live_next_total=data["next_budget"]["total"])
     return data
 
 
 _SNAPSHOT_NUMBERS = {"amount", "prev_plan", "prev_fact", "total", "membership", "target", "land",
-                     "budget", "per_garage", "computed", "min", "max", "quantity", "price"}
+                     "budget", "per_garage", "computed", "min", "max", "quantity", "price",
+                     "opening", "carried", "received", "spent", "result", "closing", "diff", "bank", "cash",
+                     "advances", "debts", "other"}
 
 
 def freeze_snapshot(data: dict) -> str:
@@ -180,7 +184,7 @@ def freeze_snapshot(data: dict) -> str:
                   for i in sec["items"]],
     } for sec in nb["sections"]]
     payload = {"next_budget": {**{k: nb[k] for k in ("total", "membership", "target", "land")}, "sections": sections},
-               "fees": data["fees"], "retro": data["retro"]}
+               "fees": data["fees"], "retro": data["retro"], "money": data["money"]}
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
@@ -313,9 +317,9 @@ def view(report_id):
     return render_template("annual_reports/view.html", report=report, data=data, site_books=_has_site_books(data))
 
 
-PRINT_PARTS = ("summary", "income", "spending", "plan", "retro", "electricity", "collection",
+PRINT_PARTS = ("summary", "money", "income", "spending", "plan", "retro", "electricity", "collection",
                "development", "next_budget", "next_items", "fees")
-PRINT_PARTS_DEFAULT = {"summary", "income", "spending", "plan", "retro", "collection",
+PRINT_PARTS_DEFAULT = {"summary", "money", "income", "spending", "plan", "retro", "collection",
                        "development", "next_budget", "next_items", "fees"}
 
 
@@ -323,7 +327,7 @@ PRINT_PARTS_DEFAULT = {"summary", "income", "spending", "plan", "retro", "collec
 # та же печатная версия, но со своим заголовком и только нужными разделами.
 PRINT_DOCS = {
     "spending": {"spending", "plan", "retro"},
-    "accounting": {"income", "spending", "electricity", "collection"},
+    "accounting": {"money", "income", "spending", "electricity", "collection"},
 }
 
 
@@ -368,6 +372,7 @@ def _apply_form(report: AnnualReport, f) -> None:
     report.meeting = next((m for m in _free_meetings(report) if m.id == meeting_id), None)
     if report.status != AnnualReport.STATUS_APPROVED:
         report.budget_total = parse_optional_decimal(f.get("budget_total"))
+        report.opening_balance = parse_optional_decimal(f.get("opening_balance"))
         _apply_fee_rates(report, f)
     for field, doc_title in (("spending_report_file", _("Отчёт о расходах за {year} год", year=report.year)),
                              ("accounting_report_file", _("Финансовая отчётность за {year} год", year=report.year))):
@@ -386,7 +391,7 @@ def _render_form(report: AnnualReport | None, meeting: GeneralMeeting | None, ye
         "annual_reports/form.html", report=report, meeting=meeting, year=year,
         meetings=_free_meetings(report), fee_types=_rated_fee_types(),
         rates_by_fee_type={rate.fee_type_id: rate for rate in report.fee_rates} if report else {},
-        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"],
+        proposed=proposed_fee_amounts(data), next_budget_total=data["next_budget"]["total"], carried=data["money"].get("carried"),
         drafts=draft_texts(data), site_books=_has_site_books(data), frozen=bool(report and report.status == AnnualReport.STATUS_APPROVED),
     )
 

@@ -23,6 +23,7 @@
   <form method="get" class="w-100 d-flex flex-wrap align-items-center gap-3 small">
     {% if doc %}<input type="hidden" name="doc" value="{{ doc }}">{% endif %}
     {% if report.summary_text %}{{ part_box("summary", _("что сделано")) }}{% endif %}
+    {{ part_box("money", _("деньги кооператива")) }}
     {{ part_box("income", _("поступления")) }}
     {{ part_box("spending", _("траты")) }}
     {{ part_box("plan", _("смета и факт")) }}
@@ -55,6 +56,13 @@
   {% set n.i = n.i + 1 %}
   <h2 class="print-section">{{ n.i }}. {{ _("Что сделано за {year} год", year=year) }}</h2>
   <p class="print-text">{{ report.summary_text }}</p>
+  {% endif %}
+
+  {% if "money" in parts %}
+  {% set n.i = n.i + 1 %}
+  <h2 class="print-section">{{ n.i }}. {{ _("Деньги кооператива: собрано, потрачено, остаток") }}</h2>
+  {% set money_print = True %}
+  {% include "annual_reports/_money.html" %}
   {% endif %}
 
   {% include "year_report/_print_sections.html" %}

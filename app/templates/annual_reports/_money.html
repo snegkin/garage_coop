@@ -1,0 +1,35 @@
+{# «Деньги кооператива» (app/cooperative_money.py): страница отчёта и, с
+   money_print=True, печать. Ожидает money, year. Суммы — без людей и
+   контрагентов: отчёт видят все члены. #}
+{% set num = "num" if money_print else "text-end text-nowrap" %}
+{% set table = "print-table" if money_print else "table table-sm mb-3" %}
+{% set note = "print-note" if money_print else "small text-muted mb-0" %}
+{% set names = {"needs": _("Взносы на нужды кооператива"), "land_tax": _("Земельный налог"), "electricity": _("Электроэнергия")} %}
+<table class="{{ table }}">
+  <thead><tr><th>{{ _("Направление") }}</th><th class="{{ num }}">{{ _("Собрано, ₽") }}</th><th class="{{ num }}">{{ _("Потрачено, ₽") }}</th><th class="{{ num }}">{{ _("Разница, ₽") }}</th></tr></thead>
+  <tbody>
+    {% for r in money.directions %}
+    <tr class="{{ 'group' if money_print else 'fw-semibold' }}"><td>{{ names[r.key] }}</td><td class="{{ num }}">{{ fmt2(r.received) }}</td><td class="{{ num }}">{{ fmt2(r.spent) }}</td><td class="{{ num }}">{{ fmt2(r.diff) }}</td></tr>
+    {% for k in r.kinds %}
+    <tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ k.name }}</td><td class="{{ num }}">{{ fmt2(k.amount) }}</td><td></td><td></td></tr>
+    {% endfor %}
+    {% endfor %}
+  </tbody>
+  <tfoot><tr{% if not money_print %} class="fw-bold border-top"{% endif %}><td>{{ _("Итого") }}</td><td class="{{ num }}">{{ fmt2(money.received) }}</td><td class="{{ num }}">{{ fmt2(money.spent) }}</td><td class="{{ num }}">{{ fmt2(money.result) }}</td></tr></tfoot>
+</table>
+{% if money.closing is not none %}
+<table class="{{ table }}">
+  <tbody>
+    <tr><td>{{ _("Остаток на 1 января {year}", year=year) }}</td><td class="{{ num }}">{{ fmt2(money.opening) }}</td></tr>
+    <tr><td>{{ _("Собрано за год") }}</td><td class="{{ num }}">+{{ fmt2(money.received) }}</td></tr>
+    <tr><td>{{ _("Потрачено за год") }}</td><td class="{{ num }}">−{{ fmt2(money.spent) }}</td></tr>
+    <tr class="{{ 'group' if money_print else 'fw-bold' }}"><td>{{ _("Остаток на {date}", date=fmt_date(money.date)) }}</td><td class="{{ num }}">{{ fmt2(money.closing) }}</td></tr>
+    <tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ _("на счетах в банке") }}</td><td class="{{ num }}">{{ fmt2(money.bank) }}</td></tr>
+    <tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ _("наличными") }}</td><td class="{{ num }}">{{ fmt2(money.cash) }}</td></tr>
+    {% if money.advances %}<tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ _("авансы у поставщиков: оплачено вперёд") }}</td><td class="{{ num }}">{{ fmt2(money.advances) }}</td></tr>{% endif %}
+    {% if money.debts %}<tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ _("кооператив ещё должен: неоплаченные счета и возмещения людям") }}</td><td class="{{ num }}">−{{ fmt2(money.debts) }}</td></tr>{% endif %}
+    {% if money.other %}<tr class="{{ 'sub' if money_print else 'small text-muted' }}"><td{% if not money_print %} class="ps-4"{% endif %}>{{ _("расхождение: комиссии банка и операции, которых нет в выписке") }}</td><td class="{{ num }}">{{ fmt2(money.other) }}</td></tr>{% endif %}
+  </tbody>
+</table>
+<p class="{{ note }}">{{ _("Потрачено — расходы года, даже если счёт оплатили позже, поэтому остаток не равен деньгам на счёте: под остатком показано, из чего он складывается.") }}</p>
+{% endif %}

@@ -103,6 +103,19 @@
   </div>
 </div>
 
+{# --- Деньги кооператива: собрано, потрачено, остаток --- #}
+<div class="card bg-body mb-3" id="money">
+  <div class="card-body">
+    <h5 class="card-title">{{ _("Деньги кооператива: собрано, потрачено, остаток") }}</h5>
+    {% set money, year = d.money, d.year %}
+    <div class="table-responsive">{% include "annual_reports/_money.html" %}</div>
+    {% if money.closing is none and is_chairman() %}
+    <p class="small text-muted mb-0">{{ _("Впишите остаток средств на 1 января — тогда посчитается и остаток на конец года. Нужно один раз: дальше он перейдёт из отчёта в отчёт.") }}
+      <a href="{{ url_for('annual_reports.edit', report_id=report.id) }}">{{ _("Вписать") }}</a></p>
+    {% endif %}
+  </div>
+</div>
+
 {# --- Траты года N вне сметы — на одобрение собранием --- #}
 {% if d.retro.groups or is_chairman() %}
 <div class="card bg-body mb-3">

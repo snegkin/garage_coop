@@ -231,7 +231,7 @@
     <thead class="small text-muted"><tr><th>{{ _("Дата") }}</th><th>{{ _("Статья") }}</th><th>{{ _("Описание") }}</th><th class="text-end">{{ _("Сумма") }}</th></tr></thead>
     {% for row in owed %}
     <tbody>
-      <tr class="table-light">
+      <tr class="table-active">
         <th colspan="3">{% if row.person %}<a href="{{ url_for('persons.detail', person_id=row.person.id) }}">{{ row.person.full_name }}</a>{% else %}{{ row.counterparty.name }}{% endif %}
           <a class="small fw-normal ms-2" href="{{ url_for('counterparties.detail', counterparty_id=row.counterparty.id) }}">{{ _("расчёты с ним (выплата наличными — платёж там)") }}</a>
           {% if row.person and is_privileged() %}<a class="small fw-normal ms-2" href="{{ url_for('persons.detail', person_id=row.person.id) }}" title="{{ _('Если он должен кооперативу (взносы, электроэнергия, налог), долги можно погасить друг другом: на карточке «Зачесть долг кооператива»') }}">{{ _("зачесть в его долги") }}</a>{% endif %}</th>

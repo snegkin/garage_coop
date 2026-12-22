@@ -55,7 +55,7 @@
         </td>
       </tr>
       {% endfor %}
-      <tr class="table-light">
+      <tr class="table-active">
         <td><input class="form-control form-control-sm" type="number" name="position" value="{{ next_position }}" form="catNew" aria-label="{{ _('Порядок') }}"></td>
         <td>
           <form id="catNew" method="post" action="{{ url_for('year_report.create_category') }}" data-ajax></form>

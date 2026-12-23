@@ -1,5 +1,5 @@
 // Графики и журнал событий модуля автоматики (garage_modules/_history.html).
-// Требует Chart.js и адаптер дат.
+// Требует Chart.js, адаптер дат, hammer.js, плагин масштаба и chart_inertia.js.
 (function () {
   // Проверенный порядок цветов: соседние различимы и при дальтонизме.
   var SERIES = {
@@ -7,7 +7,12 @@
     dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
   };
   var FORMATS = {minute: "HH:mm", hour: "HH:mm", day: "dd.MM", week: "dd.MM"};
-  var KEY = "moduleHistoryHours";
+  var HOUR = 3600000, HOURS_KEY = "moduleHistoryHours", TYPE_KEY = "moduleHistoryType";
+
+  function remembered(key, value) {
+    try { return localStorage.getItem(key) || value; } catch (e) { return value; }   // память браузера закрыта
+  }
+  function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* не запомнится */ } }
 
   function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
@@ -69,28 +74,46 @@
   }
 
   function init(box) {
-    var hours = 24, charts = [], last = null, request = 0;
-    try { hours = parseInt(localStorage.getItem(KEY), 10) || 24; } catch (e) { /* память браузера закрыта */ }
+    var hours = remembered(HOURS_KEY, "24"), type = remembered(TYPE_KEY, "line");
+    var charts = [], last = null, request = 0, view = null, live = true, busy = false, timer = null;
     var place = box.querySelector("[data-history-charts]"), empty = box.querySelector("[data-history-empty]");
     var logBox = box.querySelector("[data-history-log]"), list = logBox.querySelector("ul");
-    var buttons = Array.from(box.querySelectorAll("[data-hours]"));
-    if (!buttons.some(function (b) { return +b.dataset.hours === hours; })) hours = 24;
+    var periods = Array.from(box.querySelectorAll("[data-hours]")), types = Array.from(box.querySelectorAll("[data-chart-type]"));
+    if (!periods.some(function (b) { return b.dataset.hours === hours; })) hours = "24";
+    if (type !== "bar") type = "line";
 
-    function mark() {
+    function mark(buttons, key, value) {
       buttons.forEach(function (b) {
-        var on = +b.dataset.hours === hours;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-pressed", on);
+        b.classList.toggle("active", b.dataset[key] === value);
+        b.setAttribute("aria-pressed", b.dataset[key] === value);
       });
     }
 
-    function options(unit, first, data) {
-      var muted = css("--bs-secondary-color"), near = (data.to - data.from) / 150;
+    function period() { var now = Date.now(); live = true; view = {min: now - hours * HOUR, max: now}; }
+
+    // Масштаб и сдвиг — общие для всех графиков модуля.
+    function moved(chart) {
+      view = {min: chart.scales.x.min, max: chart.scales.x.max};
+      live = last && view.max >= last.now - 120000;
+      charts.forEach(function (c) {
+        if (c === chart) return;
+        c.options.scales.x.min = view.min;
+        c.options.scales.x.max = view.max;
+        c.update("none");
+      });
+      showLog();
+      clearTimeout(timer);
+      timer = setTimeout(load, 300);   // для нового масштаба — свои точки, подробнее или реже
+    }
+
+    function options(unit, first, data, inertia) {
+      var muted = css("--bs-secondary-color");
       return {
         responsive: true, maintainAspectRatio: false, animation: false, normalized: true,
         interaction: {mode: "index", intersect: false},
         scales: {
-          x: {type: "time", min: data.from, max: data.to, time: {unit: data.to - data.from > 2 * 86400000 ? "day" : undefined, displayFormats: FORMATS, tooltipFormat: "dd.MM HH:mm"},
+          x: {type: "time", offset: false, min: view.min, max: view.max,
+              time: {unit: view.max - view.min > 48 * HOUR ? "day" : undefined, displayFormats: FORMATS, tooltipFormat: "dd.MM HH:mm"},
               ticks: {maxRotation: 0, autoSkipPadding: 16, color: muted}, grid: {display: false}},
           y: {title: {display: true, text: unit, color: muted}, ticks: {color: muted, maxTicksLimit: 6},
               grid: {color: css("--bs-border-color-translucent")}, beginAtZero: true,
@@ -98,58 +121,80 @@
               afterDataLimits: function (scale) { if (first && data.events.length) scale.max += (scale.max - scale.min) * .35; }}
         },
         plugins: {
-          legend: {display: true, position: "bottom", labels: {color: css("--bs-body-color"), usePointStyle: true, pointStyle: "line"}},
+          legend: {display: true, position: "bottom",
+                   labels: {color: css("--bs-body-color"), usePointStyle: true, pointStyle: type === "bar" ? "rect" : "line"}},
           tooltip: {usePointStyle: true, callbacks: {
-            labelPointStyle: function () { return {pointStyle: "line", rotation: 0}; },
+            label: function (item) {
+              return item.dataset.label + ": " + item.parsed.y.toLocaleString(document.documentElement.lang, {maximumFractionDigits: 2});
+            },
+            labelPointStyle: function () { return {pointStyle: type === "bar" ? "rect" : "line", rotation: 0}; },
             footer: function (items) {
               if (!items.length) return "";
-              var at = items[0].parsed.x;
-              return data.events.filter(function (e) { return Math.abs(e.at - at) <= Math.max(near, 30000); })
+              var at = items[0].parsed.x, near = Math.max((view.max - view.min) / 150, 30000);
+              return data.events.filter(function (e) { return Math.abs(e.at - at) <= near; })
                 .slice(0, 8).map(function (e) { return e.text; });
             }
           }},
+          zoom: {
+            zoom: {wheel: {enabled: true}, pinch: {enabled: true}, mode: "x",
+                   onZoom: function (e) { moved(e.chart); }},
+            pan: {enabled: true, mode: "x",
+                  onPanStart: function () { busy = true; inertia.stop(); },
+                  onPan: function (e) { moved(e.chart); },
+                  onPanComplete: function () { busy = false; inertia.start(); }},
+            limits: {x: {min: data.first, max: data.now, minRange: 10 * 60000}}
+          },
           moduleEvents: {events: data.events, labels: first, ink: css("--bs-body-color"), muted: muted,
                          danger: css("--bs-danger"), surface: css("--bs-body-bg")}
         }
       };
     }
 
-    function render() {
-      var data = last, dark = document.documentElement.dataset.bsTheme === "dark";
-      var some = data.times.length > 0;
-      empty.hidden = some || data.events.length > 0;
-      place.hidden = !some;
-      if (charts.length !== data.charts.length) {
-        charts.forEach(function (c) { c.destroy(); });
-        place.textContent = "";
-        charts = data.charts.map(function (_chart, i) {
-          var wrap = document.createElement("div"), canvas = document.createElement("canvas");
-          wrap.style.cssText = "position:relative;height:" + (i ? 180 : 320) + "px";
-          if (i) wrap.className = "mt-3";
-          canvas.setAttribute("role", "img");
-          wrap.appendChild(canvas);
-          place.appendChild(wrap);
-          return new Chart(canvas, {type: "line", data: {datasets: []}, options: {}, plugins: [eventLines]});
-        });
-      }
-      charts.forEach(function (chart, i) {
-        var info = data.charts[i], colors = SERIES[dark ? "dark" : "light"];
-        // Скрытое нажатием в легенде остаётся скрытым и после обновления.
-        var hidden = chart.data.datasets.filter(function (_d, k) { return !chart.isDatasetVisible(k); })
-          .map(function (d) { return d.label; });
-        chart.canvas.setAttribute("aria-label", info.lines.map(function (l) { return l.name; }).join(", ") + ", " + info.unit);
-        chart.options = options(info.unit, i === 0, data);
-        chart.data.datasets = info.lines.map(function (line) {
-          return {label: line.name, borderColor: colors[line.color - 1], backgroundColor: colors[line.color - 1],
-                  borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0, hidden: hidden.indexOf(line.name) >= 0,
-                  data: data.times.map(function (at, k) { return {x: at, y: line.values[k]}; })};
-        });
-        chart.update("none");
+    function build(data) {
+      charts.forEach(function (c) { c.inertia.stop(); c.destroy(); });
+      place.textContent = "";
+      charts = data.charts.map(function (info, i) {
+        var wrap = document.createElement("div"), canvas = document.createElement("canvas"), chart;
+        wrap.style.cssText = "position:relative;height:" + (i ? 180 : 320) + "px";
+        if (i) wrap.className = "mt-3";
+        canvas.setAttribute("role", "img");
+        wrap.appendChild(canvas);
+        place.appendChild(wrap);
+        var inertia = chartInertia(canvas, function () { return chart; });
+        // Плагин масштаба подключает жесты при создании — настройки нужны сразу.
+        chart = new Chart(canvas, {type: type, data: {datasets: []}, options: options(info.unit, i === 0, data, inertia), plugins: [eventLines]});
+        chart.inertia = inertia;
+        canvas.style.setProperty("touch-action", "pan-y", "important");   // страница под пальцем прокручивается
+        return chart;
       });
-      logBox.hidden = !data.events.length;
+    }
+
+    // Столбцы всех линий стоят рядом, поэтому их меньше, чем точек: соседние усредняются.
+    function points(line, lines) {
+      var all = last.times.map(function (at, k) { return {x: at, y: line.values[k]}; });
+      if (type === "line") return all;
+      var step = (view.max - view.min) / Math.max(8, Math.floor(place.clientWidth / (lines * 4 + 4))), groups = {};
+      all.forEach(function (p) {
+        if (p.y === null) return;
+        var at = Math.floor(p.x / step) * step + step / 2;
+        (groups[at] = groups[at] || []).push(p.y);
+      });
+      return Object.keys(groups).map(Number).sort(function (a, b) { return a - b; }).map(function (at) {
+        return {x: at, y: groups[at].reduce(function (a, b) { return a + b; }, 0) / groups[at].length};
+      });
+    }
+
+    function style(color) {
+      if (type === "line") return {borderColor: color, backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0};
+      return {borderColor: color, backgroundColor: color, borderWidth: 0, barThickness: 4};
+    }
+
+    function showLog() {
+      var events = last.events.filter(function (e) { return e.at >= view.min && e.at <= view.max; });
+      logBox.hidden = !last.events.length;
       var scroll = list.scrollTop;
       list.textContent = "";
-      data.events.slice().reverse().forEach(function (e) {
+      events.reverse().forEach(function (e) {
         var row = document.createElement("li"), time = document.createElement("span"), text = document.createElement("span");
         time.className = "text-muted me-2";
         time.textContent = when(e.at);
@@ -162,34 +207,79 @@
       list.scrollTop = scroll;
     }
 
+    function render() {
+      var data = last, colors = SERIES[document.documentElement.dataset.bsTheme === "dark" ? "dark" : "light"];
+      empty.hidden = !data.empty;
+      place.hidden = data.empty;
+      if (charts.length !== data.charts.length) build(data);
+      charts.forEach(function (chart, i) {
+        var info = data.charts[i];
+        // Скрытое нажатием в легенде остаётся скрытым и после обновления.
+        var hidden = chart.data.datasets.filter(function (_d, k) { return !chart.isDatasetVisible(k); })
+          .map(function (d) { return d.label; });
+        chart.canvas.setAttribute("aria-label", info.lines.map(function (l) { return l.name; }).join(", ") + ", " + info.unit);
+        chart.config.type = type;
+        chart.options = options(info.unit, i === 0, data, chart.inertia);
+        chart.data.datasets = info.lines.map(function (line) {
+          return Object.assign({label: line.name, hidden: hidden.indexOf(line.name) >= 0,
+            data: points(line, info.lines.length)}, style(colors[line.color - 1]));
+        });
+        chart.update("none");
+      });
+      showLog();
+    }
+
+    // С запасом в один экран по сторонам: при сдвиге есть что показать сразу.
     function load() {
-      var mine = ++request;
-      return fetch(box.dataset.url + "?hours=" + hours, {credentials: "same-origin", cache: "no-store"})
+      var mine = ++request, span = view.max - view.min;
+      return fetch(box.dataset.url + "?from=" + Math.floor(view.min - span) + "&to=" + Math.ceil(view.max + span),
+                   {credentials: "same-origin", cache: "no-store"})
         .then(function (resp) { if (!resp.ok) throw new Error(resp.status); return resp.json(); })
         .then(function (data) {
           if (mine !== request) return;   // уже выбран другой период
+          if (busy) { clearTimeout(timer); timer = setTimeout(load, 300); return; }   // график держат пальцем
           last = data;
           render();
         })
         .catch(function () {});           // нет связи — остаётся прежний график
     }
 
-    buttons.forEach(function (b) {
+    function reset() {
+      charts.forEach(function (c) { c.inertia.stop(); });
+      period();
+      load();
+    }
+
+    periods.forEach(function (b) {
       b.addEventListener("click", function () {
-        hours = +b.dataset.hours;
-        try { localStorage.setItem(KEY, hours); } catch (e) { /* не запомнится */ }
-        mark();
-        load();
+        hours = b.dataset.hours;
+        remember(HOURS_KEY, hours);
+        mark(periods, "hours", hours);
+        reset();
       });
     });
-    mark();
-    load();
-    var timer = setInterval(function () {
+    types.forEach(function (b) {
+      b.addEventListener("click", function () {
+        type = b.dataset.chartType;
+        remember(TYPE_KEY, type);
+        mark(types, "chartType", type);
+        if (last) render();
+      });
+    });
+    box.querySelector("[data-history-reset]").addEventListener("click", reset);
+    mark(periods, "hours", hours);
+    mark(types, "chartType", type);
+    reset();
+    var refresh = setInterval(function () {
       if (!document.body.contains(box)) {   // страницу подменили
-        clearInterval(timer);
+        clearInterval(refresh);
         theme.disconnect();
-        charts.forEach(function (c) { c.destroy(); });
-      } else if (!document.hidden) load();
+        charts.forEach(function (c) { c.inertia.stop(); c.destroy(); });
+      } else if (!document.hidden && !busy && live) {   // смотрят прошлое — не трогаем
+        var span = view.max - view.min;
+        view = {min: Date.now() - span, max: Date.now()};
+        load();
+      }
     }, 60000);
     var theme = new MutationObserver(function () { if (last) render(); });
     theme.observe(document.documentElement, {attributes: true, attributeFilter: ["data-bs-theme"]});

@@ -17,7 +17,7 @@ from flask import current_app
 
 KEEP = 7 * 24 * 3600        # с
 SAMPLE_STEP = 60            # с
-MAX_POINTS = 1500           # на график; длиннее период — точки усредняются
+MAX_POINTS = 3000           # на график; длиннее период — точки усредняются
 GAP = 180                   # с без показаний — разрыв линии
 MAX_EVENTS = 1000
 
@@ -97,14 +97,14 @@ def forget(module_id: int) -> None:
         log.exception("История модуля %s не удалена", module_id)
 
 
-def read(module_id: int, since: int) -> tuple[list[tuple], list[tuple]]:
+def read(module_id: int, since: int, until: int) -> tuple[list[tuple], list[tuple]]:
     """([(когда, показания)], [(когда, код, уточнение)]) — по времени."""
     try:
         with _open() as db:
             samples = [(at, json.loads(data)) for at, data in db.execute(
-                "SELECT at, data FROM sample WHERE module_id = ? AND at >= ? ORDER BY at", (module_id, since))]
-            events = db.execute("SELECT at, code, arg FROM event WHERE module_id = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT ?",
-                                (module_id, since, MAX_EVENTS)).fetchall()
+                "SELECT at, data FROM sample WHERE module_id = ? AND at BETWEEN ? AND ? ORDER BY at", (module_id, since, until))]
+            events = db.execute("SELECT at, code, arg FROM event WHERE module_id = ? AND at BETWEEN ? AND ? ORDER BY at DESC, id DESC LIMIT ?",
+                                (module_id, since, until, MAX_EVENTS)).fetchall()
     except (sqlite3.Error, OSError):
         log.exception("История модуля %s не прочитана", module_id)
         return [], []
@@ -129,3 +129,11 @@ def thin(samples: list[tuple], lines: list, seconds: int) -> tuple[list[int], li
             found = [v for v in map(get, group) if v is not None]
             line.append(round(sum(found) / len(found), 2) if found else None)
     return times, values
+
+
+def is_empty(module_id: int) -> bool:
+    try:
+        with _open() as db:
+            return db.execute("SELECT 1 FROM sample WHERE module_id = ? LIMIT 1", (module_id,)).fetchone() is None
+    except (sqlite3.Error, OSError):
+        return True

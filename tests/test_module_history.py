@@ -30,8 +30,8 @@ def clock(monkeypatch):
     return Clock
 
 
-def _history(client, db, hours=24):
-    return client.get(f"/garage-modules/{_module(db).id}/history?hours={hours}").get_json()
+def _history(client, db, **period):
+    return client.get(f"/garage-modules/{_module(db).id}/history", query_string=period).get_json()
 
 
 def _texts(data):
@@ -75,6 +75,18 @@ def test_lost_link_leaves_a_gap(client, db, token, clock):  # noqa: F811
     data = _history(client, db)
     assert _texts(data) == ["Связь пропала", "Связь появилась", "Прошивка 1.0.1"]
     assert data["charts"][0]["lines"][0]["values"] == [64.5, None, 64.5]
+
+
+def test_only_the_asked_period(client, db, token, clock):  # noqa: F811
+    for fan in (0, 1, 2, 3):
+        _sync(client, token, state=_state(fan=fan))
+        clock.now_ += dt.timedelta(minutes=1)
+    whole = _history(client, db)
+    assert len(whole["events"]) == 3 and not whole["empty"]
+    moment = whole["events"][1]["at"]
+    part = _history(client, db, **{"from": moment - 20000, "to": moment + 20000})
+    assert part["times"] == [moment] and _texts(part) == ["Калорифер: Норм"]
+    assert _history(client, db, **{"from": "x", "to": 5})["times"] == []
 
 
 def test_older_than_a_week_is_dropped(client, app, db, token, clock):  # noqa: F811

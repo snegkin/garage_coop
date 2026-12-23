@@ -1,12 +1,20 @@
 {# Графики и журнал одного модуля; данные — garage_modules.history #}
 <div class="mt-4" data-module-history data-url="{{ url_for('garage_modules.history', module_id=module.id) }}">
-  <div class="btn-group btn-group-sm mb-2" role="group" aria-label="{{ _('Период') }}">
+  <div class="d-flex flex-wrap gap-2 mb-2">
+  <div class="btn-group btn-group-sm" role="group" aria-label="{{ _('Период') }}">
     {% for hours, label in ((6, _("6 часов")), (24, _("Сутки")), (72, _("3 дня")), (168, _("Неделя"))) %}
     <button type="button" class="btn btn-outline-secondary" data-hours="{{ hours }}">{{ label }}</button>
     {% endfor %}
   </div>
+  <div class="btn-group btn-group-sm" role="group" aria-label="{{ _('Тип графика') }}">
+    <button type="button" class="btn btn-outline-secondary" data-chart-type="line">{{ _("Линии") }}</button>
+    <button type="button" class="btn btn-outline-secondary" data-chart-type="bar">{{ _("Столбцы") }}</button>
+  </div>
+  <button type="button" class="btn btn-sm btn-outline-secondary" data-history-reset>{{ _("Сбросить масштаб") }}</button>
+  </div>
+  <div class="text-muted small mb-2">{{ _("Прокрутка колеса мыши — масштаб, перетаскивание — сдвиг по времени.") }}</div>
   <div data-history-charts></div>
-  <p class="text-muted small mb-0" data-history-empty hidden>{{ _("За этот период показаний нет.") }}</p>
+  <p class="text-muted small mb-0" data-history-empty hidden>{{ _("Показаний пока нет.") }}</p>
   <div data-history-log hidden>
     <h6 class="mt-3">{{ _("События") }}</h6>
     <ul class="list-unstyled small mb-0 module-log" tabindex="0"></ul>

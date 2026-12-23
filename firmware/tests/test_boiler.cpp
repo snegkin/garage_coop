@@ -195,6 +195,11 @@ static void safety() {
   CHECK(hold(f, c, 7, 1, off).frost);
   CHECK(!hold(f, c, 8.5f, 1, off).frost);
 
+  c.frost = -20;  // тосол
+  sanitize(c);
+  Controller antifreeze;
+  CHECK(!hold(antifreeze, c, -10, 1, off).frost && hold(antifreeze, c, -21, 1, off).pump_on);
+
   Manual max{9, 1};                      // скорость больше, чем есть
   CHECK(hold(f, c, 20, 1, max).fan == 3);
 }
@@ -280,6 +285,8 @@ static void no_flow() {
   Manual off;
   off.pump = 0;
   CHECK(!with_inlet(k, c, 80, 30, 3000, off).no_flow);  // насос выключили сами
+  c.flow_check = false;
+  CHECK(!with_inlet(k, c, 80, 30, 3000).no_flow);
 }
 
 static void radiators_only() {

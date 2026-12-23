@@ -217,18 +217,22 @@ def status(module_id):
 @bp.route("/<int:module_id>/history")
 @login_required
 def history(module_id):
-    """Точки графиков и события за последние hours часов, время — мс от эпохи."""
+    """Точки графиков и события с from по to, время — мс от эпохи; по умолчанию — вся неделя.
+    Чем короче период, тем подробнее: график перезапрашивает его после смены масштаба."""
     module = _module(module_id)
     kind, config = KINDS[module.kind], config_of(module)
-    seconds = min(max(request.args.get("hours", 24, type=int), 1) * 3600, module_history.KEEP)
     now = module_history.epoch(dt.datetime.utcnow())
-    samples, events = module_history.read(module.id, now - seconds)
+    first = now - module_history.KEEP
+    since = min(max(request.args.get("from", 0, type=int) // 1000, first), now - 60)
+    until = max(min(request.args.get("to", now * 1000, type=int) // 1000, now), since + 60)
+    samples, events = module_history.read(module.id, since, until)
     charts = kind.history.charts(config, kind.places, kind.pressure_places, samples)
-    times, values = module_history.thin(samples, [get for chart in charts for _name, _color, get in chart["lines"]], seconds)
+    times, values = module_history.thin(samples, [get for chart in charts for _name, _color, get in chart["lines"]], until - since)
     values = iter(values)
     labels = [(at, *kind.history.label(code, arg, config, kind.alarms)) for at, code, arg in events]
     return jsonify({
-        "from": (now - seconds) * 1000, "to": now * 1000, "times": [at * 1000 for at in times],
+        "first": first * 1000, "now": now * 1000,
+        "empty": not samples and module_history.is_empty(module.id), "times": [at * 1000 for at in times],
         "charts": [{"unit": chart["unit"], "lines": [{"name": name, "color": color, "values": next(values)}
                                                       for name, color, _get in chart["lines"]]} for chart in charts],
         "events": [{"at": at * 1000, "text": text, "kind": look} for at, text, look in labels],

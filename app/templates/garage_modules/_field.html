@@ -1,34 +1,56 @@
+{# Поля настроек модуля — module_kinds.Field #}
 {% macro field(f, value, module, state) %}
 {% set id = f.key ~ "-" ~ module.id %}
 <div class="{{ f.col }}" {% if f.show_if %}data-show-if="{{ f.show_if }}"{% endif %}>
   {% if f.type == "bool" %}
-  <div class="form-check">
-    <input class="form-check-input" type="checkbox" name="{{ f.key }}" value="1" id="{{ id }}" {{ 'checked' if value }}>
+  <div class="form-check form-switch">
+    <input class="form-check-input" type="checkbox" role="switch" name="{{ f.key }}" value="1" id="{{ id }}" {{ 'checked' if value }}>
     <label class="form-check-label" for="{{ id }}">{{ _(f.label) }}</label>
-    {% if f.hint %}<div class="form-text mt-0">{{ _(f.hint) }}</div>{% endif %}
   </div>
   {% else %}
-  <label class="form-label small mb-1" for="{{ id }}">{{ _(f.label) }}{% if f.unit %}, {{ _(f.unit) }}{% endif %}</label>
+  <label class="form-label small mb-1" for="{{ id }}">{{ _(f.label) }}</label>
   {% if f.type == "choice" %}
-  <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}">
+  <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}" data-default="{{ f.default }}">
     {% for option, label in f.choices %}<option value="{{ option }}" {{ 'selected' if option == value }}>{{ _(label) }}</option>{% endfor %}
   </select>
   {% elif f.type == "sensor" %}
   {# Номер: 28 — тип, дальше самые разные цифры; концы у одной партии совпадают #}
   {% set found = (state.sensors if state else [])|map(attribute="id")|list %}
-  <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}">
+  <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}" data-default="">
     <option value="">{{ _("не выбран") }}</option>
     {% for s in (state.sensors if state else []) %}
-    <option value="{{ s.id }}" {{ 'selected' if s.id == value }}>{{ s.id[2:8] }}{% if s.t is not none %} — {{ "%.1f"|format(s.t) }} °C{% endif %}</option>
+    <option value="{{ s.id }}" {{ 'selected' if s.id == value }}>{{ s.id[2:8] }}{% if s.t is not none %} — {{ "%.1f"|format(s.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% endif %}</option>
     {% endfor %}
     {% if value and value not in found %}<option value="{{ value }}" selected>{{ value[2:8] }} — {{ _("не отвечает") }}</option>{% endif %}
   </select>
   {% elif f.type == "text" %}
-  <input class="form-control form-control-sm" name="{{ f.key }}" id="{{ id }}" value="{{ value }}" maxlength="20">
+  <input type="text" class="form-control form-control-sm" name="{{ f.key }}" id="{{ id }}" value="{{ value }}" maxlength="20" autocomplete="off" data-default="{{ f.default }}">
   {% else %}
-  <input class="form-control form-control-sm" name="{{ f.key }}" id="{{ id }}" inputmode="decimal" value="{{ ('%g' % value)|replace('.', ',' if current_locale == 'ru' else '.') }}">
+  {# Не type=number: он принимает запятую или точку по языку браузера, а нужны обе
+     (context.md). Клавиатура iPhone с inputmode=decimal не имеет минуса. #}
+  {% macro num(v) %}{{ ('%g' % v)|replace('.', ',' if current_locale == 'ru' else '.') }}{% endmacro %}
+  <div class="input-group input-group-sm">
+    <input type="text" class="form-control" name="{{ f.key }}" id="{{ id }}" value="{{ num(value) }}" autocomplete="off" data-default="{{ num(f.default) }}"
+           data-number="{{ 'int' if f.type == 'int' else 'float' }}" data-min="{{ '%g' % f.min }}" data-max="{{ '%g' % f.max }}" {% if f.min >= 0 %}inputmode="{{ 'numeric' if f.type == 'int' else 'decimal' }}"{% endif %}>
+    {% if f.unit %}<span class="input-group-text">{{ _(f.unit) }}</span>{% endif %}
+  </div>
   {% endif %}
-  {% if f.hint %}<div class="form-text mt-0">{{ _(f.hint) }}</div>{% endif %}
   {% endif %}
+  {% if f.hint %}<div class="form-text mt-1">{{ _(f.hint) }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{# Список, который растёт и убывает кнопками: count — поле с числом строк #}
+{% macro rows(count, kind, config, module, state) %}
+<div class="col-12" {% if count.show_if %}data-show-if="{{ count.show_if }}"{% endif %} data-rows data-min="{{ count.min }}" data-max="{{ count.max }}" {{ 'data-shift' if count.shift }}>
+  <input type="hidden" name="{{ count.key }}" value="{{ config[count.key] }}">
+  {% if count.hint %}<div class="form-text mt-0 mb-2">{{ _(count.hint) }}</div>{% endif %}
+  {% for row in kind.rows(count) %}
+  <div class="module-row d-flex gap-2 align-items-start" data-row {{ 'hidden' if loop.index > config[count.key] }}>
+    <div class="row g-2 flex-grow-1">{% for f in row %}{{ field(f, config[f.key], module, state) }}{% endfor %}</div>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-row-remove title="{{ _('Убрать') }}" aria-label="{{ _('Убрать') }}"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
+  </div>
+  {% endfor %}
+  <button type="button" class="btn btn-sm btn-outline-primary" data-row-add><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ _(count.add) }}</button>
 </div>
 {% endmacro %}

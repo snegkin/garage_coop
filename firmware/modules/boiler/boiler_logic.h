@@ -44,6 +44,7 @@ struct Config {
 
   // Датчик на входе калорифера, без него — на подаче батарей (если есть)
   float heater_min = 40;   // °C: холоднее — вентилятор ждёт; 0 — не ждать
+  bool flow_check = true;  // следить, доходит ли тепло до входа
   float flow_from = 75;    // °C котла, с которой тепло уже должно доходить
   float flow_gap = 20;     // °C: вход холоднее котла больше чем на столько — протока нет
   float flow_hold = 600;   // с, прежде чем тревожить
@@ -98,7 +99,7 @@ inline void sanitize(Config& c) {
   if (c.extra > MAX_EXTRA) c.extra = MAX_EXTRA;
   for (float& on : c.extra_on) on = clampf(on, 20, 90);
   c.overheat = clampf(c.overheat, 70, 115);
-  c.frost = clampf(c.frost, 0, 15);
+  c.frost = clampf(c.frost, -40, 15);  // минус — для тосола
   c.safety_hyst = clampf(c.safety_hyst, 0.5f, 15);
   c.runaway_rate = clampf(c.runaway_rate, 0.05f, 10);
   c.runaway_hold = clampf(c.runaway_hold, 0, 3600);
@@ -267,7 +268,7 @@ class Controller {
 
     // Разница температур что-то значит, только пока насос включён.
     const float ease = no_flow_ ? 3 : 0;
-    const bool gap = valid && !std::isnan(inlet) && pumped && t >= c.flow_from - ease &&
+    const bool gap = c.flow_check && valid && !std::isnan(inlet) && pumped && t >= c.flow_from - ease &&
                      t - inlet > c.flow_gap - ease;
     gap_s_ = gap ? gap_s_ + dt : 0;
     no_flow_ = gap && (no_flow_ || gap_s_ >= c.flow_hold);

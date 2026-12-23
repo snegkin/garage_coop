@@ -18,13 +18,16 @@ class Field:
     key: str
     label: str
     default: object
-    type: str = "float"          # float | int | bool | choice | text | sensor
+    type: str = "float"          # float | int | count | bool | choice | text | sensor
     min: float = 0
     max: float = 0
     unit: str = ""
     hint: str = ""
     choices: tuple = ()          # ((значение, подпись), …)
     show_if: str = ""            # "ключ:знач,знач" или "ключ>=N", через & — все сразу; когда поле видно
+    row: tuple = ()              # (ключ count, номер): строка списка, который растёт кнопкой «+»
+    add: str = ""                # count: подпись кнопки «+»
+    shift: bool = False          # count: убрать можно любую строку; иначе — последнюю, номера заняты выводами платы
     device: bool = True          # False — нужна только сайту, прошивка её не читает
     col: str = "col-12 col-sm-6 col-lg-4"  # ширина в форме
 
@@ -40,10 +43,16 @@ class Kind:
     clean_manual: Callable[[dict, dict], dict]      # форма ручного режима -> команда
     is_idle: Callable[[dict], bool]                 # простой: перезагрузка для обновления ничему не помешает
     alarms: dict = field(default_factory=dict)      # код -> текст
+    rare_alarms: frozenset = frozenset()            # не срочные: уведомление не чаще раза в 12 часов
     places: dict = field(default_factory=dict)      # место датчика -> подпись
     pressure_places: dict = field(default_factory=dict)
     history: object = None                          # что писать в графики и журнал (app/boiler_history.py)
     has_guide: bool = False                         # есть _build_<вид>.html — «Схема и сборка»
+
+    def rows(self, count: Field) -> list[list[Field]]:
+        """Строки списка count, все до предела."""
+        numbers = sorted({f.row[1] for f in self.fields if f.row and f.row[0] == count.key})
+        return [[f for f in self.fields if f.row == (count.key, n)] for n in numbers]
 
     @property
     def fields(self) -> list[Field]:
@@ -76,7 +85,7 @@ class Kind:
                 if not f.min <= number <= f.max:
                     return current, _("«{field}»: от {low} до {high}.", field=_(f.label),
                                       low=f"{f.min:g}", high=f"{f.max:g}")
-                values[f.key] = int(number) if f.type == "int" else number
+                values[f.key] = int(number) if f.type in ("int", "count") else number
         return values, self.check(values)
 
 
@@ -140,48 +149,48 @@ _BOILER_PLACES = {
 
 
 def _sensor_fields():
-    yield Field("sensors", "Сколько датчиков", 1, "int", min=1, max=BOILER_MAX_SENSORS, col="col-12",
+    yield Field("sensors", "Сколько датчиков", 1, "count", min=1, max=BOILER_MAX_SENSORS, add="Добавить датчик", shift=True,
                 hint="Котлом управляет «Теплоноситель». Таких датчиков может быть несколько — берётся самый горячий. "
                      "Не выбран ни один — самый горячий из тех, кому место не назначено.")
     places = list(_BOILER_PLACES)
     for i in range(BOILER_MAX_SENSORS):
-        show = f"sensors>={i + 1}"
-        yield Field(f"sensor{i + 1}_id", f"Датчик {i + 1}", "", "sensor", show_if=show, col="col-12 col-sm-4")
+        show, row = f"sensors>={i + 1}", ("sensors", i + 1)
+        yield Field(f"sensor{i + 1}_id", f"Датчик {i + 1}", "", "sensor", show_if=show, row=row, col="col-12 col-sm-4")
         yield Field(f"sensor{i + 1}_place", "Где стоит", places[min(i, len(places) - 1)], "choice",
-                    choices=tuple(_BOILER_PLACES.items()), show_if=show, col="col-6 col-sm-4")
-        yield Field(f"sensor{i + 1}_name", "Своё название", "", "text", show_if=show, col="col-6 col-sm-4")
+                    choices=tuple(_BOILER_PLACES.items()), show_if=show, row=row, col="col-6 col-sm-4")
+        yield Field(f"sensor{i + 1}_name", "Своё название", "", "text", show_if=show, row=row, col="col-6 col-sm-4")
 
 
 def _pressure_fields():
     places = list(_PRESSURE_PLACES)
     for i in range(BOILER_MAX_PRESSURE):
-        n, show = i + 1, f"pressure_sensors>={i + 1}"
+        n, show, row = i + 1, f"pressure_sensors>={i + 1}", ("pressure_sensors", i + 1)
         yield Field(f"press{n}_place", f"Датчик давления {n}: где стоит", places[i], "choice",
-                    choices=tuple(_PRESSURE_PLACES.items()), show_if=show, col="col-12 col-sm-4")
-        yield Field(f"press{n}_max", "Предел датчика", 5.0, min=1, max=25, unit="бар", show_if=show, col="col-6 col-sm-4",
+                    choices=tuple(_PRESSURE_PLACES.items()), show_if=show, row=row, col="col-12 col-sm-4")
+        yield Field(f"press{n}_max", "Предел датчика", 5.0, min=1, max=25, unit="бар", show_if=show, row=row, col="col-6 col-sm-4",
                     hint="0,5 МПа — это 5 бар." if n == 1 else "")
-        yield Field(f"press{n}_zero", "Поправка давления", 0.0, min=-2, max=2, unit="бар", show_if=show, col="col-6 col-sm-4",
+        yield Field(f"press{n}_zero", "Поправка давления", 0.0, min=-2, max=2, unit="бар", show_if=show, row=row, col="col-6 col-sm-4",
                     hint="Прибавляется к показаниям: сверить с манометром." if n == 1 else "")
 
 
 def _pump_fields():
     for n in range(2, BOILER_MAX_EXTRA_PUMPS + 2):
-        show = f"pumps>={n - 1}"
-        yield Field(f"pump{n}_name", f"Насос {n}: название", f"Насос {n}", "text", show_if=show, col="col-12 col-sm-4")
+        show, row = f"pumps>={n - 1}", ("pumps", n - 1)
+        yield Field(f"pump{n}_name", f"Насос {n}: название", f"Насос {n}", "text", show_if=show, row=row, col="col-12 col-sm-4")
         yield Field(f"pump{n}_place", "Что качает", "rad", "choice",
                     choices=(("rad", "Батареи"), ("heater", "Калорифер"), ("other", "Другое")),
-                    show_if=show, col="col-6 col-sm-4")
-        yield Field(f"pump{n}_on", f"Насос {n}: включать от", 55.0, min=20, max=90, unit="°C", show_if=show,
+                    show_if=show, row=row, col="col-6 col-sm-4")
+        yield Field(f"pump{n}_on", f"Насос {n}: включать от", 55.0, min=20, max=90, unit="°C", show_if=show, row=row,
                     col="col-6 col-sm-4")
 
 
 def _speed_fields():
     for i in range(BOILER_MAX_SPEEDS):
-        show = f"{_WITH_FAN}&speeds>={i + 1}"
-        yield Field(f"stage{i + 1}_name", f"Скорость {i + 1}: название", _SPEED_NAMES[i], "text", show_if=show,
-                    col="col-6 col-lg-4")
+        show, row = f"{_WITH_FAN}&speeds>={i + 1}", ("speeds", i + 1)
+        yield Field(f"stage{i + 1}_name", f"Скорость {i + 1}: название", _SPEED_NAMES[i], "text", show_if=show, row=row,
+                    col="col-6")
         yield Field(f"stage{i + 1}_on", f"Скорость {i + 1}: включать от", _SPEED_ON[i], min=30, max=110,
-                    unit="°C", show_if=show, col="col-6 col-lg-4")
+                    unit="°C", show_if=show, row=row, col="col-6")
 
 
 def _check_boiler(v: dict) -> str | None:
@@ -247,18 +256,23 @@ def _clean_boiler_manual(form, config: dict) -> dict:
 
 
 BOILER = Kind(
-    code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS,
+    code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS, rare_alarms=frozenset({"no_flow", "filter"}),
     check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual, is_idle=_boiler_idle,
     places=_BOILER_PLACES, pressure_places=_PRESSURE_PLACES, history=boiler_history, has_guide=True,
     groups=(
         ("Отопление", (
             Field("heating", "Что греет котёл", "heater", "choice",
                   choices=(("heater", "Калорифер"), ("radiators", "Батареи"), ("both", "Калорифер и батареи"))),
-            Field("pumps", "Дополнительных насосов", 0, "int", min=0, max=BOILER_MAX_EXTRA_PUMPS,
-                  hint="Кроме основного, у котла. Нужна прошивка 1.2.0 или новее."),
         )),
+        ("Подключение реле", (
+            Field("relay_active_low", "Реле включаются низким уровнем", True, "bool",
+                  hint="Так устроено большинство релейных плат."),
+            Field("pump_nc", "Насосы через нормально замкнутый контакт", False, "bool",
+                  hint="Насосы работают и тогда, когда модуль обесточен."),
+        )),
+        ("Датчики температуры", tuple(_sensor_fields())),
         ("Калорифер", (
-            Field("speeds", "Число скоростей, без «выкл»", 3, "int", min=1, max=BOILER_MAX_SPEEDS, show_if=_WITH_FAN),
+            Field("speeds", "Число скоростей, без «выкл»", 3, "count", min=1, max=BOILER_MAX_SPEEDS, add="Добавить скорость", show_if=_WITH_FAN),
             *_speed_fields(),
             Field("fan_hyst", "Гистерезис", 3.0, min=0.5, max=20, unit="°C", show_if=_WITH_FAN,
                   hint="Скорость снижается, когда температура опустилась ниже её порога на столько градусов."),
@@ -284,19 +298,26 @@ BOILER = Kind(
             Field("pump_target", "Включать от", 55.0, min=20, max=90, unit="°C",
                   hint="Основной насос. При работающем калорифере включён всегда, как и дополнительный насос калорифера."),
             Field("pump_hyst", "Гистерезис насоса", 3.0, min=0.5, max=20, unit="°C"),
+            Field("pumps", "Дополнительных насосов", 0, "count", min=0, max=BOILER_MAX_EXTRA_PUMPS,
+                  add="Добавить насос",
+                  hint="Дополнительные, кроме основного, у котла. Нужна прошивка 1.2.0 или новее."),
             *_pump_fields(),
         )),
         ("Датчик на входе калорифера или батарей", (
             Field("heater_min", "Не дуть, пока вход холоднее", 40.0, min=0, max=70, unit="°C", show_if=_WITH_FAN,
                   hint="Насос при этом работает. С рабочей температуры котла вентилятор включится всё равно. "
                        "0 — не ждать."),
-            Field("flow_from", "Проверять проток, когда котёл горячее", 75.0, min=40, max=110, unit="°C"),
-            Field("flow_gap", "Протока нет, если вход холоднее котла на", 20.0, min=5, max=60, unit="°C",
+            Field("flow_check", "Следить, доходит ли тепло", True, "bool",
+                  hint="Тревога, если котёл горячий, а вход холодный. Выключается с прошивки 1.4.1."),
+            Field("flow_from", "Проверять проток, когда котёл горячее", 75.0, min=40, max=110, unit="°C",
+                  show_if="flow_check:1",
+                  hint="Градусов на 15 выше открытия термоклапана: пока он закрыт, вода идёт мимо и вход холодный."),
+            Field("flow_gap", "Протока нет, если вход холоднее котла на", 20.0, min=5, max=60, unit="°C", show_if="flow_check:1",
                   hint="Вход — «Вход калорифера», а если калорифера нет — «Подача радиаторов»."),
-            Field("flow_hold", "Сообщить через", 600, "int", min=60, max=3600, unit="сек"),
+            Field("flow_hold", "Сообщить через", 600, "int", min=60, max=3600, unit="сек", show_if="flow_check:1"),
         )),
         ("Давление и проток", (
-            Field("pressure_sensors", "Датчиков давления", 0, "int", min=0, max=BOILER_MAX_PRESSURE, col="col-12",
+            Field("pressure_sensors", "Датчиков давления", 0, "count", min=0, max=BOILER_MAX_PRESSURE, add="Добавить датчик давления",
                   hint="Выход 0,5–4,5 В, выводы 3, 5 и 7, через делители. С датчиками до и после фильтра модуль "
                        "следит за засором сетки. Нужна прошивка 1.4.0 или новее."),
             *_pressure_fields(),
@@ -338,12 +359,14 @@ BOILER = Kind(
         ("Защита", (
             Field("overheat", "Перегрев", 100.0, min=70, max=115, unit="°C",
                   hint="Все насосы и калорифер — на полную, даже в ручном режиме."),
-            Field("frost", "Замерзание", 5.0, min=0, max=15, unit="°C",
-                  hint="Ниже этой температуры насосы работают постоянно."),
+            Field("frost", "Замерзание", 5.0, min=-40, max=15, unit="°C",
+                  hint="Ниже этой температуры насосы работают постоянно. Для воды — 5, для тосола — градусов на 5–10 "
+                       "выше его замерзания. Ниже нуля — с прошивки 1.4.1."),
             Field("safety_hyst", "Гистерезис защиты", 3.0, min=0.5, max=15, unit="°C",
                   hint="На сколько градусов должно отпустить, чтобы снять перегрев или защиту от замерзания."),
             Field("sensor_timeout", "Датчик отказал, если молчит", 10, "int", min=5, max=120, unit="сек"),
-            Field("alarm_repeat", "Об одной аварии не чаще", 30, "int", min=5, max=1440, unit="мин", device=False),
+            Field("alarm_repeat", "Об одной аварии не чаще", 30, "int", min=5, max=1440, unit="мин", device=False,
+                  hint="О засоре фильтра и о том, что тепло не доходит, — не чаще раза в 12 часов."),
             Field("fail_stage", "Калорифер при отказе датчика: не ниже скорости", 3, "int", min=0, max=BOILER_MAX_SPEEDS,
                   show_if=_WITH_FAN,
                   hint="0 — выкл. Скорость, которая была до отказа, не снижается, насосы работают постоянно."),
@@ -361,13 +384,6 @@ BOILER = Kind(
             Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
                   hint="Только при простое: котёл холоднее 40 °C и не греется, калорифер выключен, нет ручного режима "
                        "и тревог, кроме давления и фильтра. Не вышло — повтор только кнопкой или со следующей версией."),
-        )),
-        ("Датчики", tuple(_sensor_fields())),
-        ("Подключение", (
-            Field("relay_active_low", "Реле включаются низким уровнем", True, "bool",
-                  hint="Так устроено большинство релейных плат."),
-            Field("pump_nc", "Насосы через нормально замкнутый контакт", False, "bool",
-                  hint="Насосы работают и тогда, когда модуль обесточен."),
         )),
     ),
 )

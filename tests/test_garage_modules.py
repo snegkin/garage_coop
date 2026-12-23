@@ -265,6 +265,31 @@ def test_pressure_and_flow_sensors(client, db, token):
     assert "Проток —" in client.get(f"{url}/status").get_json()["html"]
 
 
+def test_settings_form(client, db, token):
+    """Числа — числовыми полями, списки — строками с «+» и «−»; под тосол порог ниже нуля."""
+    module = _module(db)
+    url = f"/garage-modules/{module.id}"
+    kind = KINDS["boiler"]
+    for count in (f for f in kind.fields if f.type == "count"):
+        assert count.add and len(kind.rows(count)) == count.max and all(kind.rows(count)), count.key
+    assert client.post(f"{url}/settings", data=_form(frost="-25", sensors="2")).status_code == 200
+    assert client.post(f"{url}/settings", data=_form(frost="-41")).status_code == 400
+    db.expire_all()
+    assert json.loads(_module(db).config)["frost"] == -25
+    for raw in ("2,5", "2.5"):
+        client.post(f"{url}/settings", data=_form(frost="-25", sensors="2", fan_hyst=raw))
+        db.expire_all()
+        assert json.loads(_module(db).config)["fan_hyst"] == 2.5
+    page = client.get(f"/garages/{module.garage_id}?tab=modules").get_data(as_text=True)
+    frost = re.search(r'<input[^>]*name="frost"[^>]*>', page).group(0)
+    assert 'type="number"' not in page.split('/settings"')[1].split("</form>")[0]   # нужны и запятая, и точка
+    assert 'value="-25"' in frost and "inputmode" not in frost              # у этой клавиатуры iPhone нет минуса
+    shown = [m for m in re.findall(r'data-row (hidden)?', page.split('name="sensors"')[1].split("data-row-add")[0])]
+    assert shown == ["", ""] + ["hidden"] * 6
+    names = re.findall(r'name="(\w+)"', page.split('/settings"')[1].split("</form>")[0])
+    assert sorted(names) == sorted([*kind.defaults(), "module_name"])        # каждое поле ровно один раз
+
+
 def test_filter_clogging(client, db, token):
     module = _module(db)
     url = f"/garage-modules/{module.id}"
@@ -305,7 +330,7 @@ def test_unplaced_sensors_are_shown_by_number(client, db, token):
     for text in ("Датчик 044b57", "24,1", "Датчик 67cc57", "31,5"):
         assert text in page
     page = client.get(f"/garages/{module.garage_id}?tab=modules").get_data(as_text=True)
-    assert "044b57 — 24.1 °C" in page and "67cc57 — 31.5 °C" in page
+    assert "044b57 — 24,1 °C" in page and "67cc57 — 31,5 °C" in page
     client.post(f"/garage-modules/{module.id}/settings", data=_form(sensors="1", sensor1_id=first, sensor1_place="heater_out"))
     page = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
     assert "Выход калорифера" in page and "Датчик 044b57" not in page and "Датчик 67cc57" in page

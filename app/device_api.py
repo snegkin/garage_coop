@@ -23,6 +23,7 @@ from .rate_limit import limiter
 bp = Blueprint("device_api", __name__, url_prefix="/device-api")
 
 MAX_BODY = 8 * 1024
+RARE_REPEAT = dt.timedelta(hours=12)
 
 
 def _payload() -> dict:
@@ -72,8 +73,9 @@ def _notify_alarms(module: GarageModule, state: dict, now: dt.datetime) -> None:
     before = json.loads(module.state).get("alarms", []) if module.state else []
     repeat = dt.timedelta(minutes=config_of(module).get("alarm_repeat", 30))
     sent = json.loads(module.alarms_sent or "{}")
-    fresh = [code for code in state["alarms"] if code not in before
-             and (code not in sent or now - dt.datetime.fromisoformat(sent[code]) > repeat)]
+    rare = KINDS[module.kind].rare_alarms
+    fresh = [code for code in state["alarms"] if code not in before and (
+             code not in sent or now - dt.datetime.fromisoformat(sent[code]) > (max(repeat, RARE_REPEAT) if code in rare else repeat))]
     if not fresh:
         return
     module.alarms_sent = json.dumps({**sent, **{code: now.isoformat() for code in fresh}})

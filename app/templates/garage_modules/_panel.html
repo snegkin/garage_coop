@@ -25,6 +25,11 @@
   .boiler-scheme .flow, .boiler-scheme .fan { animation-delay: var(--phase, 0s) !important; }
   @keyframes boiler-flow { to { stroke-dashoffset: -20; } }
   @keyframes boiler-fan { to { transform: rotate(360deg); } }
+  .module-group { border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); margin-top: .5rem; }
+  .module-group > summary { padding: .6rem 1rem; font-weight: 600; cursor: pointer; }
+  .module-row { border-left: 3px solid var(--bs-border-color); padding: 0 0 .25rem .75rem; margin-bottom: .75rem; }
+  .module-row > .btn { margin-top: 1.6rem; }
+  .module-row[hidden] { display: none !important; }
   .module-log { max-height: 16rem; overflow-y: auto; }
   @media (prefers-reduced-motion: reduce) { .boiler-scheme .flow, .boiler-scheme .fan { animation: none !important; } }
 </style>
@@ -53,6 +58,9 @@
 {% if panel.cards|selectattr("module.token_hash")|list %}
 <script src="{{ vendor_url('chart.js', 'chart.umd.js') }}"></script>
 <script src="{{ vendor_url('chartjs-adapter-date-fns', 'chartjs-adapter-date-fns.bundle.min.js') }}"></script>
+<script src="{{ vendor_url('hammerjs', 'hammer.min.js') }}"></script>
+<script src="{{ vendor_url('chartjs-plugin-zoom', 'chartjs-plugin-zoom.min.js') }}"></script>
+<script src="{{ url_for('static', filename='chart_inertia.js') }}"></script>
 <script src="{{ url_for('static', filename='module_history.js') }}"></script>
 {% endif %}
 <script>
@@ -65,7 +73,7 @@
     form.querySelectorAll("[data-show-if]").forEach(function (box) {
       box.hidden = !box.dataset.showIf.split("&").every(function (text) {
         var rule = text.match(/^(\w+)(>=|:)(.+)$/);
-        var value = form.elements[rule[1]].value;
+        var input = form.elements[rule[1]], value = input.type === "checkbox" ? (input.checked ? "1" : "") : input.value;
         return rule[2] === ">=" ? parseInt(value, 10) >= parseInt(rule[3], 10)
                                 : rule[3].split(",").indexOf(value) >= 0;
       });
@@ -73,6 +81,71 @@
     form.querySelectorAll("details").forEach(function (group) {
       group.hidden = !group.querySelector(".row > div:not([hidden])");
     });
+    form.querySelectorAll("[data-rows]").forEach(function (list) {
+      var count = +list.querySelector("input[type=hidden]").value;
+      list.querySelectorAll("[data-row]").forEach(function (row, i) {
+        row.hidden = i >= count;
+        row.querySelector("[data-row-remove]").hidden = count <= +list.dataset.min || (!("shift" in list.dataset) && i !== count - 1);
+      });
+      list.querySelector("[data-row-add]").hidden = count >= +list.dataset.max;
+    });
+  }
+
+  // «+» показывает следующую строку с начальными значениями, «−» сдвигает
+  // остальные вверх: на сервере строки — всегда первые N.
+  function changeRows(button) {
+    var list = button.closest("[data-rows]"), count = list.querySelector("input[type=hidden]");
+    var inputs = Array.from(list.querySelectorAll("[data-row]")).map(function (row) {
+      return Array.from(row.querySelectorAll("[data-default]"));
+    });
+    function clear(i) { inputs[i].forEach(function (input) { input.value = input.dataset.default; }); }
+    var n = +count.value;
+    if (button.hasAttribute("data-row-add")) {
+      clear(n);
+      count.value = n + 1;
+    } else {
+      var from = Array.from(list.querySelectorAll("[data-row]")).indexOf(button.closest("[data-row]"));
+      for (var i = from; i < n - 1; i++)
+        inputs[i].forEach(function (input, k) { input.value = inputs[i + 1][k].value; });
+      clear(n - 1);
+      count.value = n - 1;
+    }
+    syncFields(button.form);
+    if (button.hasAttribute("data-row-add")) inputs[n][0].focus();
+  }
+
+  // Дробная часть — через запятую или точку. Неверное поле может быть в
+  // свёрнутой группе — раскрыть её; в скрытом поле показывать нечего —
+  // вернуть начальное значение.
+  function valid(form) {
+    var wrong = Array.from(form.querySelectorAll("[data-number]")).filter(function (input) {
+      var value = parseDecimalInput(input.value), min = +input.dataset.min, max = +input.dataset.max;
+      var ok = /^[\s\d.,-]+$/.test(input.value) && value >= min && value <= max
+        && (input.dataset.number !== "int" || Number.isInteger(value));
+      input.classList.toggle("is-invalid", !ok && !input.closest("[hidden]"));
+      if (ok || !input.closest("[hidden]")) return !ok;
+      input.value = input.dataset.default;
+      return false;
+    })[0];
+    if (!wrong) return true;
+    var comma = {{ (current_locale == "ru")|tojson }}, limits = [wrong.dataset.min, wrong.dataset.max].map(function (n) {
+      return comma ? n.replace(".", ",") : n;
+    });
+    wrong.closest("details").open = true;
+    wrong.setCustomValidity((wrong.dataset.number === "int" ? {{ _("Целое число от {low} до {high}")|tojson }} : {{ _("Число от {low} до {high}")|tojson }})
+      .replace("{low}", limits[0]).replace("{high}", limits[1]));
+    wrong.reportValidity();
+    wrong.setCustomValidity("");
+    return false;
+  }
+
+  // В числовые поля не попадает ничего, кроме числа.
+  function onlyNumber(e) {
+    var input = e.target;
+    if (!input.dataset || !input.dataset.number) return;
+    var clean = input.value.replace(/−/g, "-").replace(input.dataset.min < 0 ? /[^\d.,-]/g : /[^\d.,]/g, "");
+    if (clean !== input.value) input.value = clean;
+    input.classList.remove("is-invalid");
   }
 
   function showStatus(card, html) {
@@ -94,10 +167,15 @@
   root.querySelectorAll("[data-module]").forEach(function (card) {
     card.querySelectorAll("[data-module-form]").forEach(function (form) {
       syncFields(form);
-      form.addEventListener("input", function () { syncFields(form); });
+      form.addEventListener("input", function (e) { onlyNumber(e); syncFields(form); });
+      form.addEventListener("click", function (e) {
+        var button = e.target.closest("[data-row-add], [data-row-remove]");
+        if (button) changeRows(button);
+      });
       form.addEventListener("submit", function (e) {
         e.preventDefault();
-        var button = form.querySelector("button"), message = form.querySelector("[data-module-message]");
+        if (!valid(form)) return;
+        var button = form.querySelector("button:not([type=button])"), message = form.querySelector("[data-module-message]");
         button.disabled = true;
         post(form.action, new FormData(form)).then(function (data) {
           message.className = "small text-success";

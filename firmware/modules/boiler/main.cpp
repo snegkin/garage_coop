@@ -7,7 +7,7 @@
 
 #include "boiler_logic.h"
 
-GARAGE_MODULE("boiler", "1.4.0")
+GARAGE_MODULE("boiler", "1.4.1")
 
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20
@@ -293,6 +293,7 @@ void applyConfig(JsonDocument& doc) {
   c.draw_drop = doc["draw_drop"] | c.draw_drop;
   c.draw_hold = doc["draw_hold"] | c.draw_hold;
   c.heater_min = doc["heater_min"] | c.heater_min;
+  c.flow_check = doc["flow_check"] | c.flow_check;
   c.flow_from = doc["flow_from"] | c.flow_from;
   c.flow_gap = doc["flow_gap"] | c.flow_gap;
   c.flow_hold = doc["flow_hold"] | c.flow_hold;

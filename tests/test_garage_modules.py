@@ -396,3 +396,27 @@ def test_firmware_reads_every_setting():
             if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on|sensor\d_(id|place)", f.key):
                 continue
             assert f'doc["{f.key}"]' in source, f.key
+
+
+def test_build_guide_for_every_member(client, db, garage):
+    login(client, "stranger", "pass12345")
+    page = client.get("/garage-modules/build/boiler").get_data(as_text=True)
+    assert "Схема" in page and "не загрузил администратор" in page
+    for name in re.findall(r'src="(/static/garage_modules/[^"?]+)', page):
+        assert client.get(name).status_code == 200, name
+    assert client.get("/garage-modules/build/boiler/firmware.bin").status_code == 404
+    assert client.get("/garage-modules/build/gate").status_code == 404
+    db.add(ModuleFirmware(kind="boiler", version="1.1.0", size=1, image=_image(), sha256="0" * 64))
+    db.commit()
+    assert "1.1.0-full.bin" in client.get("/garage-modules/build/boiler").get_data(as_text=True)
+    data = client.get("/garage-modules/build/boiler/firmware.bin").data
+    # загрузчик ESP32-S2 — с 0x1000, таблица разделов — с 0x8000, приложение — с 0x10000
+    assert data[0x1000] == 0xE9 and data[0x8000:0x8002] == b"\xaa\x50" and data[0x10000:] == _image()
+    client.post("/auth/logout")
+    client.get("/auth/logout")
+    assert client.get("/garage-modules/build/boiler").status_code == 302
+
+
+def test_guide_link_on_garage_page(client, garage):
+    login(client, "owner", "pass12345")
+    assert "/garage-modules/build/boiler" in client.get(f"/garages/{garage.id}?tab=modules").get_data(as_text=True)

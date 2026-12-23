@@ -39,6 +39,7 @@ class Kind:
     clean_manual: Callable[[dict, dict], dict]      # форма ручного режима -> команда
     alarms: dict = field(default_factory=dict)      # код -> текст
     places: dict = field(default_factory=dict)      # место датчика -> подпись
+    has_guide: bool = False                         # есть _build_<вид>.html — «Схема и сборка»
 
     @property
     def fields(self) -> list[Field]:
@@ -182,7 +183,7 @@ def _clean_boiler_manual(form, config: dict) -> dict:
 BOILER = Kind(
     code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS,
     check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual,
-    places=_BOILER_PLACES,
+    places=_BOILER_PLACES, has_guide=True,
     groups=(
         ("Калорифер", (
             Field("speeds", "Число скоростей, без «выкл»", 3, "int", min=1, max=BOILER_MAX_SPEEDS),

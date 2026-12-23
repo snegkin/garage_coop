@@ -20,10 +20,11 @@ app/module_kinds.py.
 import datetime as dt
 import hashlib
 import json
+import pathlib
 import re
 import secrets
 
-from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from . import audit, database, features
 from .auth import admin_required, login_required
@@ -45,6 +46,9 @@ MAX_PER_GARAGE = 10
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # без похожих 0/O, 1/I/L
 IMAGE_MARK = re.compile(rb"GARAGE-MODULE\|([a-z0-9_]{1,20})\|([0-9][0-9.]{0,18})\|")
 ESP32_S2_CHIP_ID = 2
+# Загрузчик, таблица разделов и выбор раздела — всё, что в памяти чистой платы
+# лежит перед приложением (0x10000). Одинаково для всех модулей на ESP32-S2.
+IMAGE_BASE = pathlib.Path(__file__).parent / "firmware_base" / "esp32s2.bin"
 
 
 def digest(secret: str) -> str:
@@ -253,6 +257,36 @@ def request_update(module_id):
         module.update_error = None
         database.db_session.commit()
     return jsonify(message="", html=_status_html(module))
+
+
+# ---------------------------------------------------------------------------
+# «Схема и сборка»: повторить модуль может любой, у кого есть вход на сайт
+# ---------------------------------------------------------------------------
+
+def _guide_kind(code: str):
+    kind = KINDS.get(code)
+    if kind is None or not kind.has_guide:
+        abort(404)
+    return kind
+
+
+@bp.route("/build/<code>")
+@login_required
+def build_guide(code):
+    kind = _guide_kind(code)
+    return render_template("garage_modules/build.html", kind=kind, firmware=_latest_firmware(kind.code))
+
+
+@bp.route("/build/<code>/firmware.bin")
+@login_required
+def build_image(code):
+    """Полный образ для чистой платы, записывается с адреса 0."""
+    firmware = _latest_firmware(_guide_kind(code).code)
+    if firmware is None:
+        abort(404)
+    name = f"{firmware.kind}-{firmware.version}-full.bin"
+    return Response(IMAGE_BASE.read_bytes() + firmware.image, mimetype="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---------------------------------------------------------------------------

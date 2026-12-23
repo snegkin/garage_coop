@@ -13,6 +13,9 @@
     </select>
   </div>
   <div class="col-auto"><button class="btn {{ 'btn-outline-primary' if panel.cards else 'btn-primary' }}">{{ _("Добавить") }}</button></div>
+  {% for k in panel.kinds if k.has_guide %}
+  <div class="col-auto"><a class="btn btn-link" href="{{ url_for('garage_modules.build_guide', code=k.code) }}"><i class="bi bi-tools" aria-hidden="true"></i> {{ _("Схема и сборка") }}{% if panel.kinds|length > 1 %}: {{ _(k.label) }}{% endif %}</a></div>
+  {% endfor %}
 </form>
 </div>
 <script>

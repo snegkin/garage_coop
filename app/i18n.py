@@ -155,6 +155,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         **{f"Датчик {n}": f"Sensor {n}" for n in range(1, 9)},
         "Датчик {n}": "Sensor {n}",
         "Датчики": "Sensors",
+        "Схема и сборка": "Wiring and assembly",
         "Другое": "Other",
         "Сколько датчиков": "Number of sensors",
         "Где стоит": "Location",

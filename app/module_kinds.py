@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
+from . import boiler_history
 from .i18n import parse_decimal, translate as _
 
 
@@ -40,6 +41,8 @@ class Kind:
     is_idle: Callable[[dict], bool]                 # простой: перезагрузка для обновления ничему не помешает
     alarms: dict = field(default_factory=dict)      # код -> текст
     places: dict = field(default_factory=dict)      # место датчика -> подпись
+    pressure_places: dict = field(default_factory=dict)
+    history: object = None                          # что писать в графики и журнал (app/boiler_history.py)
     has_guide: bool = False                         # есть _build_<вид>.html — «Схема и сборка»
 
     @property
@@ -246,7 +249,7 @@ def _clean_boiler_manual(form, config: dict) -> dict:
 BOILER = Kind(
     code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS,
     check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual, is_idle=_boiler_idle,
-    places=_BOILER_PLACES, has_guide=True,
+    places=_BOILER_PLACES, pressure_places=_PRESSURE_PLACES, history=boiler_history, has_guide=True,
     groups=(
         ("Отопление", (
             Field("heating", "Что греет котёл", "heater", "choice",
@@ -349,6 +352,8 @@ BOILER = Kind(
             Field("rate_normal", "Обычный рост от", 0.5, min=0.05, max=20, unit="°C/мин", device=False,
                   hint="Медленнее — умеренно."),
             Field("rate_fast", "Быстрый рост от", 0.9, min=0.05, max=20, unit="°C/мин", device=False),
+            Field("mode_temp", "Выход на режим от", 80.0, min=45, max=110, unit="°C", device=False,
+                  hint="Отметка на графике и в событиях."),
             Field("volume", "Воды в котле и системе", 0, "int", min=0, max=10000, unit="л", device=False,
                   hint="Покажем, сколько лишнего тепла не снимает отопление. 0 — не показывать."),
         )),

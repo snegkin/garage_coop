@@ -14,8 +14,8 @@ import secrets
 
 from flask import Blueprint, Response, abort, jsonify, request
 
-from . import database, notifications
-from .garage_modules import FAST_POLL, IDLE_POLL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, version_key
+from . import database, module_history, notifications
+from .garage_modules import FAST_POLL, IDLE_POLL, ONLINE_TTL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, version_key
 from .models import GarageModule, User
 from .module_kinds import KINDS
 from .rate_limit import limiter
@@ -128,9 +128,16 @@ def sync():
     if isinstance(raw_state, dict) and raw_state:  # пустое — модуль ещё не сделал первое измерение
         state = KINDS[module.kind].clean_state(raw_state)
         _notify_alarms(module, state, now)
+        before = json.loads(module.state) if module.state else None
         module.state = json.dumps(state)
+    link = []
+    if module.seen_at is not None and now - module.seen_at > ONLINE_TTL:
+        link += [(module.seen_at, "offline", ""), (now, "online", "")]
+    version = _text(data, "version", 20) or module.version
+    if version != module.version:
+        link.append((now, "version", version))
     module.seen_at = now
-    module.version = _text(data, "version", 20) or module.version
+    module.version = version
     rssi, rev = data.get("rssi"), data.get("config_rev")
     module.rssi = rssi if isinstance(rssi, int) and -127 <= rssi <= 0 else None
     module.device_rev = rev if isinstance(rev, int) and 0 <= rev <= module.config_rev else 0
@@ -149,6 +156,8 @@ def sync():
     if offer:
         answer["update"] = offer
     database.db_session.commit()
+    if state is not None and KINDS[module.kind].history:
+        module_history.record(module.id, KINDS[module.kind].history, before, state, config_of(module), now, link)
     return jsonify(answer)
 
 

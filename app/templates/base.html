@@ -3585,6 +3585,7 @@ function runContentScripts(root) {
       newScript.setAttribute(attr.name, attr.value);
     });
     newScript.textContent = oldScript.textContent;
+    newScript.async = false;  // внешние — по порядку: библиотека раньше того, кому она нужна
     oldScript.replaceWith(newScript);
   });
 }

@@ -174,6 +174,10 @@ class Config:
     # thumbnail). Пересоздаются по оригиналу, поэтому не в бэкапах.
     THUMB_FOLDER = os.environ.get("THUMB_FOLDER") or os.path.join(INSTANCE_DIR, "thumbs")
 
+    # Графики и журнал модулей автоматики за неделю (app/module_history.py) —
+    # отдельный файл SQLite: в основную БД и в бэкапы не нужны.
+    MODULE_HISTORY_FOLDER = os.environ.get("MODULE_HISTORY_FOLDER") or os.path.join(INSTANCE_DIR, "module_history")
+
     # Ограничение размера входящего запроса (загрузка файлов и т.д.) —
     # без этого анонимный/залогиненный пользователь может положить сервер
     # запросами с гигантскими телами. 25 МБ с запасом покрывает фото/сканы/протоколы.

@@ -6,12 +6,13 @@
 
 #include "boiler_logic.h"
 
-GARAGE_MODULE("boiler", "1.1.1")
+GARAGE_MODULE("boiler", "1.2.0")
 
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20
 constexpr int PIN_PUMP = 18;      // реле насоса
 constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 39, 40};  // реле скоростей
+constexpr int PIN_EXTRA[boiler::MAX_EXTRA] = {7, 9, 11};  // реле насосов 2–4
 constexpr uint32_t STEP_MS = 1000;
 constexpr int MAX_SENSORS = 8;
 
@@ -33,7 +34,7 @@ struct Sensor {
 };
 Sensor sensors[MAX_SENSORS];
 int sensor_count = 0;
-// Места датчиков с сайта: номер датчика и "supply", "heater_in" или прочее (только показ).
+// Места датчиков с сайта: номер датчика и "supply", "heater_in", "rad_in" или прочее (только показ).
 struct Place {
   String name, place;
 } places[MAX_SENSORS];
@@ -56,6 +57,12 @@ void setFan(int speed) {
   if (applied) relay(PIN_FAN[applied - 1], true);
 }
 
+// pump_nc — насос через нормально замкнутый контакт: без питания модуля он крутится.
+void setPumps(const boiler::Output& o) {
+  relay(PIN_PUMP, o.pump_on != pump_nc);
+  for (int i = 0; i < boiler::MAX_EXTRA; i++) relay(PIN_EXTRA[i], i < config.extra && o.extra_on[i] != pump_nc);
+}
+
 void enableOutputs() {
   outputs_ready = true;
   for (int pin : PIN_FAN) {
@@ -63,16 +70,16 @@ void enableOutputs() {
     pinMode(pin, OUTPUT);
     relay(pin, false);
   }
-  relay(PIN_PUMP, pump_nc);
+  setPumps({});
   pinMode(PIN_PUMP, OUTPUT);
-  relay(PIN_PUMP, pump_nc);
+  for (int pin : PIN_EXTRA) pinMode(pin, OUTPUT);
+  setPumps({});
 }
 
 void applyOutputs() {
   if (!outputs_ready) return;
   setFan(output.fan);
-  // pump_nc — насос через нормально замкнутый контакт: без питания модуля он крутится.
-  relay(PIN_PUMP, output.pump_on != pump_nc);
+  setPumps(output);
 }
 
 void scanBus() {
@@ -146,10 +153,17 @@ bool coolant(float& t) {
   return found;
 }
 
-float heaterIn() {
-  for (int i = 0; i < place_count; i++)
-    if (places[i].place == "heater_in") return valueOf(places[i].name);
-  return NAN;
+// Вход калорифера, без калорифера — самая горячая подача батарей: контуров
+// может быть несколько, и часть насосов стоит.
+float inlet() {
+  const char* place = config.has_heater ? "heater_in" : "rad_in";
+  float hottest = NAN;
+  for (int i = 0; i < place_count; i++) {
+    if (places[i].place != place) continue;
+    const float value = valueOf(places[i].name);
+    if (isnan(hottest) || value > hottest) hottest = value;
+  }
+  return hottest;
 }
 
 void applyConfig(JsonDocument& doc) {
@@ -172,6 +186,14 @@ void applyConfig(JsonDocument& doc) {
   c.sensor_timeout = doc["sensor_timeout"] | c.sensor_timeout;
   c.pump_target = doc["pump_target"] | c.pump_target;
   c.pump_hyst = doc["pump_hyst"] | c.pump_hyst;
+  c.has_heater = strcmp(doc["heating"] | "heater", "radiators") != 0;
+  c.extra = doc["pumps"] | c.extra;
+  for (int i = 0; i < boiler::MAX_EXTRA; i++) {
+    const String key = "pump" + String(i + 2);
+    const String at = doc[key + "_place"] | "";
+    c.extra_on[i] = doc[key + "_on"] | c.extra_on[i];
+    c.extra_at[i] = at == "heater" ? boiler::Circuit::heater : at == "other" ? boiler::Circuit::other : boiler::Circuit::radiators;
+  }
   c.overheat = doc["overheat"] | c.overheat;
   c.frost = doc["frost"] | c.frost;
   c.fail_stage = doc["fail_stage"] | c.fail_stage;
@@ -201,6 +223,8 @@ void publish(bool valid, float t) {
   doc["fan"] = output.fan;
   if (valid) doc["rate"] = roundf(output.rate * 100) / 100;
   doc["pump_on"] = output.pump_on;
+  JsonArray pumps = doc["pumps"].to<JsonArray>();
+  for (int i = 0; i < config.extra; i++) pumps.add(output.extra_on[i]);
   if (output.draw) doc["draw"] = true;
   if (output.fan_wait) doc["fan_wait"] = true;
   if (manual_active) {
@@ -242,6 +266,10 @@ void loop() {
     manual.fan = doc["fan"] | -1;
     manual.pump = doc["pump"] | -1;
     manual_active = left > 0 && (manual.fan >= 0 || manual.pump >= 0);
+    for (int i = 0; i < boiler::MAX_EXTRA; i++) {
+      manual.extra[i] = doc["pump" + String(i + 2)] | -1;
+      manual_active |= left > 0 && manual.extra[i] >= 0;
+    }
     manual_until = millis() + left * 1000;
   }
   if (manual_active && static_cast<int32_t>(millis() - manual_until) >= 0) manual_active = false;
@@ -256,7 +284,7 @@ void loop() {
     const bool valid = coolant(t);
     // Первое измерение готово через секунду — не щёлкать реле «отказом датчика».
     if (!valid && millis() < 5000) return;
-    output = controller.step(config, manual, valid, t, dt, heaterIn());
+    output = controller.step(config, manual, valid, t, dt, inlet());
     publish(valid, t);
   }
   applyOutputs();

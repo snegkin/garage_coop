@@ -1,5 +1,6 @@
-// Логика твердотопливного котла: циркуляционный насос и ступени
+// Логика твердотопливного котла: циркуляционные насосы и ступени
 // тепловентилятора по температуре теплоносителя. Без Arduino.
+// Греет калорифер, батареи или то и другое.
 //
 // Порядок старшинства: авария → ручной режим → автоматика.
 #pragma once
@@ -10,8 +11,12 @@
 namespace boiler {
 
 constexpr int MAX_SPEEDS = 5;
+constexpr int MAX_EXTRA = 3;  // насосов, кроме основного
+
+enum class Circuit { other, heater, radiators };
 
 struct Config {
+  bool has_heater = true;  // есть калорифер; нет — вентилятор всегда выключен
   int speeds = 3;  // рабочих скоростей, без «выкл»
   float stage_on[MAX_SPEEDS] = {60, 75, 100, 105, 110};
   float fan_hyst = 3;
@@ -21,6 +26,9 @@ struct Config {
 
   float pump_target = 55;
   float pump_hyst = 3;
+  int extra = 0;  // дополнительных насосов
+  float extra_on[MAX_EXTRA] = {55, 55, 55};
+  Circuit extra_at[MAX_EXTRA] = {Circuit::radiators, Circuit::radiators, Circuit::radiators};
 
   float overheat = 100;
   float frost = 5;
@@ -34,7 +42,7 @@ struct Config {
   float draw_hold = 1200;     // с
   int fail_stage = 3;  // не ниже этой скорости при отказе датчика
 
-  // Датчик на входе калорифера (если есть)
+  // Датчик на входе калорифера, без него — на подаче батарей (если есть)
   float heater_min = 40;   // °C: холоднее — вентилятор ждёт; 0 — не ждать
   float flow_from = 75;    // °C котла, с которой тепло уже должно доходить
   float flow_gap = 20;     // °C: вход холоднее котла больше чем на столько — протока нет
@@ -44,14 +52,16 @@ struct Config {
 struct Manual {
   int fan = -1;   // -1 — авто, иначе скорость
   int pump = -1;  // -1 — авто, 0/1
+  int extra[MAX_EXTRA] = {-1, -1, -1};
 };
 
 struct Output {
   int fan = 0;          // скорость 0..speeds
   bool pump_on = false;
+  bool extra_on[MAX_EXTRA] = {};
   float rate = 0;       // °C/мин
   bool overheat = false, runaway = false, sensor_fault = false, frost = false;
-  bool no_flow = false;   // котёл горячий, а до калорифера тепло не доходит
+  bool no_flow = false;   // котёл горячий, а тепло от него не доходит
   bool fan_wait = false;  // вентилятор ждёт горячей воды на входе калорифера
   bool draw = false;    // идёт разбор горячей воды, температура удерживается
 };
@@ -76,6 +86,9 @@ inline void sanitize(Config& c) {
   }
   c.pump_target = clampf(c.pump_target, 20, 90);
   c.pump_hyst = clampf(c.pump_hyst, 0.5f, 20);
+  if (c.extra < 0) c.extra = 0;
+  if (c.extra > MAX_EXTRA) c.extra = MAX_EXTRA;
+  for (float& on : c.extra_on) on = clampf(on, 20, 90);
   c.overheat = clampf(c.overheat, 70, 115);
   c.frost = clampf(c.frost, 0, 15);
   c.safety_hyst = clampf(c.safety_hyst, 0.5f, 15);
@@ -94,8 +107,9 @@ inline void sanitize(Config& c) {
 
 class Controller {
  public:
-  // heater_in — вход калорифера, NAN — датчика нет или он молчит.
-  Output step(const Config& c, const Manual& m, bool valid, float t, float dt, float heater_in = NAN) {
+  // inlet — вход калорифера, а без калорифера — подача батарей; NAN — датчика
+  // нет или он молчит.
+  Output step(const Config& c, const Manual& m, bool valid, float t, float dt, float inlet = NAN) {
     Output o;
     o.sensor_fault = !valid;
     if (valid) {
@@ -111,13 +125,18 @@ class Controller {
       o.fan = stages_.update(t < c.stage_on[0] ? t : ahead, t, c.stage_on, c.speeds, c.fan_hyst, c.fan_down_delay, dt);
       o.rate = pid_.rate_per_min();
       // Уже на полной, а температура идёт за перегрев — вентилятор не справляется.
-      full_s_ = o.fan == c.speeds && t >= c.stage_on[0] ? full_s_ + dt : 0;
+      // Без калорифера «на полной» — это включённый насос.
+      const bool hot = pump_.update(t, c.pump_target, c.pump_hyst);
+      full_s_ = (c.has_heater ? o.fan == c.speeds && t >= c.stage_on[0] : hot) ? full_s_ + dt : 0;
       runaway_ = full_s_ > 0 && full_s_ >= c.runaway_hold && o.rate > c.runaway_rate &&
                  t + o.rate * c.pid.lead_s / 60 > c.overheat;
-      o.pump_on = pump_.update(t, c.pump_target, c.pump_hyst) || o.fan > 0;
+      if (!c.has_heater) o.fan = 0;
+      o.pump_on = hot || o.fan > 0;
+      // Котёл разгоняется — тепло снимают все контуры.
+      for (int i = 0; i < MAX_EXTRA; i++) o.extra_on[i] = extra_[i].update(t, c.extra_on[i], c.pump_hyst) || runaway_;
       // С рабочей температуры котла дуем в любом случае: датчик мог отойти от трубы.
-      if (std::isnan(heater_in) || heater_in >= c.heater_min) cold_ = false;
-      else if (heater_in < c.heater_min - 3) cold_ = true;
+      if (std::isnan(inlet) || inlet >= c.heater_min) cold_ = false;
+      else if (inlet < c.heater_min - 3) cold_ = true;
       o.fan_wait = o.fan > 0 && cold_ && t < c.pid.target;
       if (o.fan_wait) o.fan = 0;
     } else {
@@ -126,28 +145,36 @@ class Controller {
       pid_.reset();
       frost_ = runaway_ = cold_ = false;
       stages_.raise(c.fail_stage);
-      o.fan = stages_.stage() > c.speeds ? c.speeds : stages_.stage();
+      o.fan = !c.has_heater ? 0 : stages_.stage() > c.speeds ? c.speeds : stages_.stage();
       o.pump_on = true;
+      for (bool& on : o.extra_on) on = true;
     }
     o.overheat = overheat_.state();
     o.frost = frost_;
     o.runaway = runaway_;
 
-    if (m.fan >= 0) o.fan = m.fan > c.speeds ? c.speeds : m.fan;
+    if (m.fan >= 0 && c.has_heater) o.fan = m.fan > c.speeds ? c.speeds : m.fan;
     if (o.fan > 0) o.pump_on = true;  // без циркуляции калорифер остывает
     if (m.pump >= 0) o.pump_on = m.pump;
+    if (o.overheat) o.fan = c.has_heater ? c.speeds : 0;
+    if (o.overheat || o.frost) o.pump_on = true;
 
-    if (o.overheat) {
-      o.fan = c.speeds;
-      o.pump_on = true;
+    // Насосы контура, где стоит датчик входа: стоит хоть один — о протоке судить нельзя.
+    bool pumped = o.pump_on;
+    for (int i = 0; i < MAX_EXTRA; i++) {
+      bool& on = o.extra_on[i];
+      if (o.fan > 0 && c.extra_at[i] == Circuit::heater) on = true;
+      if (m.extra[i] >= 0) on = m.extra[i];
+      if (o.overheat || o.frost) on = true;
+      if (i >= c.extra) on = false;
+      else if (c.extra_at[i] == (c.has_heater ? Circuit::heater : Circuit::radiators)) pumped &= on;
     }
-    if (o.frost) o.pump_on = true;
     if (o.fan > 0 || m.fan >= 0) o.fan_wait = false;
 
     // Разница температур что-то значит, только пока насос включён.
     const float ease = no_flow_ ? 3 : 0;
-    const bool gap = valid && !std::isnan(heater_in) && o.pump_on && t >= c.flow_from - ease &&
-                     t - heater_in > c.flow_gap - ease;
+    const bool gap = valid && !std::isnan(inlet) && pumped && t >= c.flow_from - ease &&
+                     t - inlet > c.flow_gap - ease;
     gap_s_ = gap ? gap_s_ + dt : 0;
     no_flow_ = gap && (no_flow_ || gap_s_ >= c.flow_hold);
     o.no_flow = no_flow_;
@@ -155,7 +182,7 @@ class Controller {
   }
 
  private:
-  control::Hysteresis overheat_, pump_;
+  control::Hysteresis overheat_, pump_, extra_[MAX_EXTRA];
   control::Stages stages_;
   control::StagePid pid_;
   control::DrawGuard draw_;

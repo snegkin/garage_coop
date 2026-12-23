@@ -206,8 +206,38 @@ def test_heater_and_radiator_sensors(client, db, token):
     assert page.count("31,5") == 1 and "is-flowing" not in page  # на схеме, без повтора в списке; тепло не идёт
     # настройки целиком лежат в одной строке NVS, а она не длиннее 4000 байт
     full = {**config, **{f"sensor{i}_name": "Ж" * 20 for i in range(1, 9)}, **{f"sensor{i}_id": SENSOR for i in range(1, 9)},
-            **{f"stage{i}_name": "Ж" * 20 for i in range(1, 6)}}
+            **{f"stage{i}_name": "Ж" * 20 for i in range(1, 6)}, **{f"pump{i}_name": "Ж" * 20 for i in range(2, 5)}}
     assert len(json.dumps(full, ensure_ascii=False).encode()) < 3800
+
+
+def test_radiators_and_extra_pumps(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}"
+    supply = "28ff641e8216c3a2"
+    # пороги скоростей без калорифера не важны
+    saved = client.post(f"{url}/settings", data=_form(heating="radiators", pumps="2", pump2_name="Второй этаж", stage2_on="61",
+                                                      pump3_place="other", pump3_on="70", sensors="2", sensor1_id=SENSOR,
+                                                      sensor2_id=supply, sensor2_place="rad_in"))
+    assert saved.status_code == 200
+    manual = saved.get_json()["manual_html"]
+    assert "Второй этаж" in manual and 'name="pump3"' in manual and 'name="pump4"' not in manual and 'name="fan"' not in manual
+    config = _sync(client, token).get_json()["config"]
+    assert (config["heating"], config["pumps"], config["pump3_on"], config["pump3_place"]) == ("radiators", 2, 70, "other")
+    sensors = [{"id": SENSOR, "t": 64.5}, {"id": supply, "t": 58.3}]
+    _sync(client, token, state=_state(fan=0, pumps=[True, False, True, "x"], sensors=sensors))
+    assert json.loads(_module(db).state)["pumps"] == [True, False, True]
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "Батареи" in page and page.count("58,3") == 1 and "Калорифер" not in page and "is-flowing" in page
+    client.post(f"{url}/manual", data={"hours": "1", "fan": "2", "pump2": "0", "pump4": "1"})
+    assert _sync(client, token).get_json()["manual"].items() >= {"fan": -1, "pump": -1, "pump2": 0, "pump3": -1}.items()
+    # смешанная схема, прошивка ещё старая — о насосах не знает
+    assert client.post(f"{url}/settings", data=_form(heating="both", pumps="3", stage2_on="61")).status_code == 400
+    assert client.post(f"{url}/settings", data=_form(heating="both", pumps="3")).status_code == 200
+    _sync(client, token, state=_state())
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "Батареи" in page and "Калорифер" in page and "Насос 4" in page
+    for bad in ({"pumps": "4"}, {"heating": "stove"}, {"pumps": "1", "pump2_place": "roof"}):
+        assert client.post(f"{url}/settings", data=_form(**bad)).status_code == 400
 
 
 def test_unplaced_sensors_are_shown_by_number(client, db, token):
@@ -410,7 +440,7 @@ def test_firmware_reads_every_setting():
         source = (root / kind.code / "main.cpp").read_text(encoding="utf-8")
         assert f'GARAGE_MODULE("{kind.code}"' in source
         for f in kind.fields:
-            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on|sensor\d_(id|place)", f.key):
+            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on|sensor\d_(id|place)|pump\d_(on|place)", f.key):
                 continue
             assert f'doc["{f.key}"]' in source, f.key
 

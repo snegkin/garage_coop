@@ -23,7 +23,7 @@ class Field:
     unit: str = ""
     hint: str = ""
     choices: tuple = ()          # ((значение, подпись), …)
-    show_if: str = ""            # "ключ:знач,знач" или "ключ>=N" — когда поле видно
+    show_if: str = ""            # "ключ:знач,знач" или "ключ>=N", через & — все сразу; когда поле видно
     device: bool = True          # False — нужна только сайту, прошивка её не читает
     col: str = "col-12 col-sm-6 col-lg-4"  # ширина в форме
 
@@ -96,18 +96,20 @@ def _sensors(raw) -> list[dict]:
 
 BOILER_MAX_SPEEDS = 5
 BOILER_MAX_SENSORS = 8
+BOILER_MAX_EXTRA_PUMPS = 3
+_WITH_FAN = "heating:heater,both"
 _SPEED_NAMES = ("Мин", "Норм", "Макс", "Скорость 4", "Скорость 5")
 _SPEED_ON = (60.0, 75.0, 100.0, 105.0, 110.0)
 _BOILER_ALARMS = {
     "overheat": "Перегрев теплоносителя",
-    "runaway": "Котёл разгоняется, полной скорости калорифера не хватает — прикройте подачу воздуха",
-    "no_flow": "Котёл горячий, а тепло до калорифера не доходит — проверьте насос, фильтр, воздух и клапан",
+    "runaway": "Котёл разгоняется, отопление не успевает забирать тепло — прикройте подачу воздуха",
+    "no_flow": "Котёл горячий, а тепло от него не доходит — проверьте насос, фильтр, воздух и клапан",
     "sensor": "Нет показаний датчика температуры",
     "frost": "Теплоноситель может замёрзнуть",
 }
 
 
-# Прошивка различает supply и heater_in, остальные места — только показ.
+# Прошивка различает supply, heater_in и, без калорифера, rad_in; остальное — только показ.
 _BOILER_PLACES = {
     "supply": "Теплоноситель",
     "heater_in": "Вход калорифера",
@@ -132,9 +134,20 @@ def _sensor_fields():
         yield Field(f"sensor{i + 1}_name", "Своё название", "", "text", show_if=show, col="col-6 col-sm-4")
 
 
+def _pump_fields():
+    for n in range(2, BOILER_MAX_EXTRA_PUMPS + 2):
+        show = f"pumps>={n - 1}"
+        yield Field(f"pump{n}_name", f"Насос {n}: название", f"Насос {n}", "text", show_if=show, col="col-12 col-sm-4")
+        yield Field(f"pump{n}_place", "Что качает", "rad", "choice",
+                    choices=(("rad", "Батареи"), ("heater", "Калорифер"), ("other", "Другое")),
+                    show_if=show, col="col-6 col-sm-4")
+        yield Field(f"pump{n}_on", f"Насос {n}: включать от", 55.0, min=20, max=90, unit="°C", show_if=show,
+                    col="col-6 col-sm-4")
+
+
 def _speed_fields():
     for i in range(BOILER_MAX_SPEEDS):
-        show = f"speeds>={i + 1}"
+        show = f"{_WITH_FAN}&speeds>={i + 1}"
         yield Field(f"stage{i + 1}_name", f"Скорость {i + 1}: название", _SPEED_NAMES[i], "text", show_if=show,
                     col="col-6 col-lg-4")
         yield Field(f"stage{i + 1}_on", f"Скорость {i + 1}: включать от", _SPEED_ON[i], min=30, max=110,
@@ -143,7 +156,7 @@ def _speed_fields():
 
 def _check_boiler(v: dict) -> str | None:
     on = [v[f"stage{i + 1}_on"] for i in range(v["speeds"])]
-    if any(b - a <= v["fan_hyst"] for a, b in zip(on, on[1:])):
+    if v["heating"] != "radiators" and any(b - a <= v["fan_hyst"] for a, b in zip(on, on[1:])):
         return _("Пороги скоростей должны возрастать, а разница между ними — быть больше гистерезиса.")
     chosen = [(v[f"sensor{i + 1}_id"], v[f"sensor{i + 1}_place"]) for i in range(v["sensors"])
               if v[f"sensor{i + 1}_id"]]
@@ -159,12 +172,14 @@ def _check_boiler(v: dict) -> str | None:
 
 
 def _clean_boiler_state(raw: dict) -> dict:
-    alarms = raw.get("alarms")
+    alarms, pumps = raw.get("alarms"), raw.get("pumps")
     return {
         "t": _number(raw.get("t"), -55, 125),
         "fan": int(_number(raw.get("fan"), 0, BOILER_MAX_SPEEDS) or 0),
         "rate": _number(raw.get("rate"), -500, 500),
         "pump_on": raw.get("pump_on") is True,
+        # насосы 2–4; прошивка до 1.2.0 их не присылает
+        "pumps": [on is True for on in pumps[:BOILER_MAX_EXTRA_PUMPS]] if isinstance(pumps, list) else [],
         "draw": raw.get("draw") is True,
         "fan_wait": raw.get("fan_wait") is True,
         "is_manual": isinstance(raw.get("manual"), dict),
@@ -177,7 +192,8 @@ def _clean_boiler_manual(form, config: dict) -> dict:
     def pick(key, high):
         raw = form.get(key, "")
         return int(raw) if raw.isascii() and raw.isdigit() and int(raw) <= high else -1
-    return {"fan": pick("fan", config["speeds"]), "pump": pick("pump", 1)}
+    extra = {f"pump{n}": pick(f"pump{n}", 1) for n in range(2, config["pumps"] + 2)}
+    return {"fan": pick("fan", config["speeds"] if config["heating"] != "radiators" else -1), "pump": pick("pump", 1), **extra}
 
 
 BOILER = Kind(
@@ -185,40 +201,48 @@ BOILER = Kind(
     check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual,
     places=_BOILER_PLACES, has_guide=True,
     groups=(
+        ("Отопление", (
+            Field("heating", "Что греет котёл", "heater", "choice",
+                  choices=(("heater", "Калорифер"), ("radiators", "Батареи"), ("both", "Калорифер и батареи"))),
+            Field("pumps", "Дополнительных насосов", 0, "int", min=0, max=BOILER_MAX_EXTRA_PUMPS,
+                  hint="Кроме основного, у котла. Нужна прошивка 1.2.0 или новее."),
+        )),
         ("Калорифер", (
-            Field("speeds", "Число скоростей, без «выкл»", 3, "int", min=1, max=BOILER_MAX_SPEEDS),
+            Field("speeds", "Число скоростей, без «выкл»", 3, "int", min=1, max=BOILER_MAX_SPEEDS, show_if=_WITH_FAN),
             *_speed_fields(),
-            Field("fan_hyst", "Гистерезис", 3.0, min=0.5, max=20, unit="°C",
+            Field("fan_hyst", "Гистерезис", 3.0, min=0.5, max=20, unit="°C", show_if=_WITH_FAN,
                   hint="Скорость снижается, когда температура опустилась ниже её порога на столько градусов."),
-            Field("fan_down_delay", "Задержка снижения скорости", 180, "int", min=0, max=900, unit="сек"),
-            Field("fan_pause", "Пауза между скоростями", 0.5, min=0.3, max=10, unit="сек",
+            Field("fan_down_delay", "Задержка снижения скорости", 180, "int", min=0, max=900, unit="сек", show_if=_WITH_FAN),
+            Field("fan_pause", "Пауза между скоростями", 0.5, min=0.3, max=10, unit="сек", show_if=_WITH_FAN,
                   hint="Все реле отключены, чтобы две скорости не включились вместе."),
         )),
-        ("ПИД калорифера", (
+        ("ПИД и разгон котла", (
             Field("lead", "Опережение", 600, "int", min=0, max=3600, unit="сек",
                   hint="Скорость выбирается по температуре, которая будет через это время, если котёл продолжит "
-                       "греться так же. 0 — без опережения."),
+                       "греться так же. По ней же — тревога о разгоне. 0 — без опережения."),
             Field("lead_max", "Опережение: не больше", 15.0, min=0, max=40, unit="°C",
                   hint="Чтобы скачок температуры от включения насоса не приняли за разгон."),
             Field("rate_tau", "Сглаживание роста", 120, "int", min=10, max=600, unit="сек",
                   hint="Меньше — быстрее заметит рост, больше — меньше ложных переключений."),
-            Field("work_temp", "Рабочая температура", 90.0, min=40, max=110, unit="°C",
+            Field("work_temp", "Рабочая температура", 90.0, min=40, max=110, unit="°C", show_if=_WITH_FAN,
                   hint="Если держится выше, скорость со временем прибавится."),
-            Field("ki", "Скорость прибавки", 0.1, min=0, max=5, unit="°C/мин на °C",
+            Field("ki", "Скорость прибавки", 0.1, min=0, max=5, unit="°C/мин на °C", show_if=_WITH_FAN,
                   hint="0 — не прибавлять."),
-            Field("integral_max", "Прибавка: не больше", 20.0, min=0, max=40, unit="°C"),
+            Field("integral_max", "Прибавка: не больше", 20.0, min=0, max=40, unit="°C", show_if=_WITH_FAN),
         )),
-        ("Циркуляционный насос", (
+        ("Циркуляционные насосы", (
             Field("pump_target", "Включать от", 55.0, min=20, max=90, unit="°C",
-                  hint="При работающем калорифере насос включён всегда."),
+                  hint="Основной насос. При работающем калорифере включён всегда, как и дополнительный насос калорифера."),
             Field("pump_hyst", "Гистерезис насоса", 3.0, min=0.5, max=20, unit="°C"),
+            *_pump_fields(),
         )),
-        ("Датчик на входе калорифера", (
-            Field("heater_min", "Не дуть, пока вход холоднее", 40.0, min=0, max=70, unit="°C",
+        ("Датчик на входе калорифера или батарей", (
+            Field("heater_min", "Не дуть, пока вход холоднее", 40.0, min=0, max=70, unit="°C", show_if=_WITH_FAN,
                   hint="Насос при этом работает. С рабочей температуры котла вентилятор включится всё равно. "
                        "0 — не ждать."),
             Field("flow_from", "Проверять проток, когда котёл горячее", 75.0, min=40, max=110, unit="°C"),
-            Field("flow_gap", "Протока нет, если вход холоднее котла на", 20.0, min=5, max=60, unit="°C"),
+            Field("flow_gap", "Протока нет, если вход холоднее котла на", 20.0, min=5, max=60, unit="°C",
+                  hint="Вход — «Вход калорифера», а если калорифера нет — «Подача радиаторов»."),
             Field("flow_hold", "Сообщить через", 600, "int", min=60, max=3600, unit="сек"),
         )),
         ("Датчик в змеевике ГВС", (
@@ -230,35 +254,37 @@ BOILER = Kind(
                   hint="Отсчёт — с последнего падения. Прогрелся датчик раньше — удержание снимется само."),
         )),
         ("Тревога о разгоне", (
-            Field("runaway_hold", "Ждать на полной скорости", 300, "int", min=0, max=3600, unit="сек"),
+            Field("runaway_hold", "Ждать на полной скорости", 300, "int", min=0, max=3600, unit="сек",
+                  hint="Без калорифера — при включённом насосе."),
             Field("runaway_rate", "Если растёт быстрее", 0.2, min=0.05, max=10, unit="°C/мин",
                   hint="Уведомление придёт, если при таком росте температура за время опережения дойдёт до перегрева."),
         )),
         ("Защита", (
             Field("overheat", "Перегрев", 100.0, min=70, max=115, unit="°C",
-                  hint="Насос и калорифер — на полную, даже в ручном режиме."),
+                  hint="Все насосы и калорифер — на полную, даже в ручном режиме."),
             Field("frost", "Замерзание", 5.0, min=0, max=15, unit="°C",
-                  hint="Ниже этой температуры насос работает постоянно."),
+                  hint="Ниже этой температуры насосы работают постоянно."),
             Field("safety_hyst", "Гистерезис защиты", 3.0, min=0.5, max=15, unit="°C",
                   hint="На сколько градусов должно отпустить, чтобы снять перегрев или защиту от замерзания."),
             Field("sensor_timeout", "Датчик отказал, если молчит", 10, "int", min=5, max=120, unit="сек"),
             Field("alarm_repeat", "Об одной аварии не чаще", 30, "int", min=5, max=1440, unit="мин", device=False),
             Field("fail_stage", "Калорифер при отказе датчика: не ниже скорости", 3, "int", min=0, max=BOILER_MAX_SPEEDS,
-                  hint="0 — выкл. Скорость, которая была до отказа, не снижается, насос работает постоянно."),
+                  show_if=_WITH_FAN,
+                  hint="0 — выкл. Скорость, которая была до отказа, не снижается, насосы работают постоянно."),
         )),
         ("Показ на странице", (
             Field("rate_normal", "Обычный рост от", 0.5, min=0.05, max=20, unit="°C/мин", device=False,
                   hint="Медленнее — умеренно."),
             Field("rate_fast", "Быстрый рост от", 0.9, min=0.05, max=20, unit="°C/мин", device=False),
             Field("volume", "Воды в котле и системе", 0, "int", min=0, max=10000, unit="л", device=False,
-                  hint="Покажем, сколько лишнего тепла не снимает калорифер. 0 — не показывать."),
+                  hint="Покажем, сколько лишнего тепла не снимает отопление. 0 — не показывать."),
         )),
         ("Датчики", tuple(_sensor_fields())),
         ("Подключение", (
             Field("relay_active_low", "Реле включаются низким уровнем", True, "bool",
                   hint="Так устроено большинство релейных плат."),
-            Field("pump_nc", "Насос через нормально замкнутый контакт", False, "bool",
-                  hint="Насос работает и тогда, когда модуль обесточен."),
+            Field("pump_nc", "Насосы через нормально замкнутый контакт", False, "bool",
+                  hint="Насосы работают и тогда, когда модуль обесточен."),
         )),
     ),
 )

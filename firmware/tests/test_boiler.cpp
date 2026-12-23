@@ -282,6 +282,62 @@ static void no_flow() {
   CHECK(!with_inlet(k, c, 80, 30, 3000, off).no_flow);  // насос выключили сами
 }
 
+static void radiators_only() {
+  Config c = plain();
+  c.has_heater = false;
+  c.extra = 2;
+  c.extra_on[1] = 70;
+  Controller k;
+  Output o = hold(k, c, 54, 1);
+  CHECK(!o.pump_on && !o.extra_on[0]);
+  o = hold(k, c, 65, 1);
+  CHECK(o.fan == 0 && o.pump_on && o.extra_on[0] && !o.extra_on[1]);
+  CHECK(hold(k, c, 70, 1).extra_on[1]);
+  CHECK(hold(k, c, 67.5f, 1).extra_on[1] && !hold(k, c, 66.9f, 1).extra_on[1]);
+  CHECK(!hold(k, c, 90, 1).extra_on[2]);              // третьего нет
+  Manual m{2, -1, {0, 0, 1}};
+  o = hold(k, c, 90, 1, m);
+  CHECK(o.fan == 0 && o.pump_on && !o.extra_on[0] && !o.extra_on[1] && !o.extra_on[2]);
+  o = hold(k, c, 101, 1, m);                          // перегрев — все насосы
+  CHECK(o.overheat && o.fan == 0 && o.extra_on[0] && o.extra_on[1]);
+  Controller f;
+  CHECK(hold(f, c, 4, 1, m).extra_on[1]);             // замерзание
+  Controller lost;
+  o = hold(lost, c, 0, 600, {}, false);
+  CHECK(o.sensor_fault && o.fan == 0 && o.pump_on && o.extra_on[0] && o.extra_on[1] && !o.extra_on[2]);
+
+  Controller r;                                       // разгон виден и без вентилятора
+  c.pid.lead_s = 600;
+  c.extra_on[1] = 90;
+  bool alarm = false;
+  for (float t = 50; t < 89; t += 1.4f / 60) {
+    o = r.step(c, {}, true, t, 1);
+    if (o.runaway) { alarm = true; CHECK(o.extra_on[1]); }
+  }
+  CHECK(alarm);
+  CHECK(!hold(r, c, 88, 900).runaway);
+}
+
+static void extra_flow() {
+  Config c = plain();
+  c.has_heater = false;
+  c.extra = 1;
+  Controller k;
+  Output o = with_inlet(k, c, 80, 30, 600);           // датчик на подаче батарей
+  CHECK(o.no_flow && !o.fan_wait);
+  Controller off;
+  CHECK(!with_inlet(off, c, 80, 30, 3000, Manual{-1, -1, {0, -1, -1}}).no_flow);  // свой насос стоит
+  c.has_heater = true;                                // насос калорифера — вместе с вентилятором
+  c.extra_at[0] = Circuit::heater;
+  c.extra_on[0] = 90;
+  Controller h;
+  o = with_inlet(h, c, 62, 50, 1);
+  CHECK(o.fan == 1 && o.extra_on[0]);
+  c.extra_at[0] = Circuit::radiators;                 // а насос батарей — сам по себе
+  CHECK(!with_inlet(h, c, 62, 50, 1).extra_on[0]);
+  CHECK(with_inlet(h, c, 80, 30, 600).no_flow);       // и о протоке калорифера не говорит
+}
+
 static void bad_config() {
   Config c;
   c.speeds = 40;
@@ -290,9 +346,12 @@ static void bad_config() {
   c.pid.lead_s = -5;
   c.overheat = 500;
   c.fan_hyst = -4;
+  c.extra = 7;
+  c.extra_on[2] = 900;
   sanitize(c);
   CHECK(c.speeds == 5 && c.stage_on[1] >= c.stage_on[0] && c.fail_stage == 5);
   CHECK(c.pid.lead_s == 0 && c.overheat == 115 && c.fan_hyst > 0);
+  CHECK(c.extra == MAX_EXTRA && c.extra_on[2] == 90);
 }
 
 int main() {
@@ -309,6 +368,8 @@ int main() {
   sensor_filter();
   heater_inlet();
   no_flow();
+  radiators_only();
+  extra_flow();
   bad_config();
   printf(failed ? "FAILED: %d\n" : "OK\n", failed);
   return failed != 0;

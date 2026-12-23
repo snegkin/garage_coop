@@ -12,22 +12,34 @@
     {% if config.volume and state.rate > 0 %}<div class="small text-muted">{{ _("лишнее тепло ≈ {kw} кВт", kw=("%.1f"|format(state.rate * config.volume * 4.19 / 60))|replace(".", "," if current_locale == "ru" else ".")) }}</div>{% endif %}
     {% endif %}
   </div>
+  {% if config.heating != "radiators" %}
   <div>
     <div class="text-muted small">{{ _("Калорифер") }}</div>
     <div class="fs-5"><i class="bi bi-fan" aria-hidden="true"></i> {{ fan_names[state.fan] }}</div>
     {% if state.fan_wait %}<div class="small text-muted">{{ _("ждёт горячей воды") }}</div>{% endif %}
   </div>
+  {% endif %}
   <div>
     <div class="text-muted small">{{ _("Насос") }}</div>
     <div class="fs-5"><i class="bi bi-droplet{{ '-fill' if state.pump_on }}" aria-hidden="true"></i>
       {{ _("вкл") if state.pump_on else _("выкл") }}</div>
   </div>
+  {% set extra = state.get("pumps", []) %}
+  {% for n in range(2, config.pumps + 2) %}
+  <div>
+    <div class="text-muted small">{{ config["pump%d_name"|format(n)] }}</div>
+    <div class="fs-5">{% if n - 2 < extra|length %}<i class="bi bi-droplet{{ '-fill' if extra[n - 2] }}" aria-hidden="true"></i>
+      {{ _("вкл") if extra[n - 2] else _("выкл") }}{% else %}—{% endif %}</div>
+  </div>
+  {% endfor %}
   {% set ns = namespace(placed=[], at={}) %}
+  {% set on_scheme = {"heater": ["heater_in", "heater_out"], "radiators": ["rad_in", "rad_out"],
+                      "both": ["heater_in", "heater_out", "rad_in", "rad_out"]}[config.heating] %}
   {% for n in range(1, config.sensors + 1) %}
   {% set id, place, name = config["sensor%d_id"|format(n)], config["sensor%d_place"|format(n)], config["sensor%d_name"|format(n)] %}
   {% set ns.placed = ns.placed + [id] %}
-  {# Котёл и калорифер показаны на схеме; отдельно — со своим названием или второй на том же месте #}
-  {% set drawn = place == "supply" or (place in ("heater_in", "heater_out") and place not in ns.at) %}
+  {# Места контура показаны на схеме; отдельно — со своим названием или второй на том же месте #}
+  {% set drawn = place == "supply" or (place in on_scheme and place not in ns.at) %}
   {% if id and drawn %}{% set ns.at = dict(ns.at, **{place: temps.get(id)}) %}{% endif %}
   {% if id and (name or not drawn) %}
   <div>

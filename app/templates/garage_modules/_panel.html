@@ -10,12 +10,13 @@
   .boiler-scheme .line { stroke: var(--bs-secondary-color); stroke-width: 1.5; }
   .boiler-scheme .flame:not(.muted) { fill: var(--bs-orange); }
   .boiler-scheme .probe { fill: var(--bs-body-bg); stroke: var(--bs-body-color); stroke-width: 2; }
-  .boiler-scheme .pipes path { fill: none; stroke-width: 7; stroke-linejoin: round; opacity: .4; }
+  .boiler-scheme .pipe path { fill: none; stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; opacity: .4; }
+  .boiler-scheme .fin { fill: var(--bs-tertiary-bg); stroke: var(--bs-secondary-color); }
   .boiler-scheme .hot { stroke: var(--bs-danger); }
   .boiler-scheme .cold { stroke: var(--bs-primary); }
-  .boiler-scheme .pipes .flow { display: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 8 12; opacity: .9; }
-  .boiler-scheme.is-flowing .pipes path { opacity: 1; }
-  .boiler-scheme.is-flowing .pipes .flow { display: inline; animation: boiler-flow 1s linear infinite; }
+  .boiler-scheme .pipe .flow { display: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 8 12; stroke-linecap: butt; opacity: .9; }
+  .boiler-scheme .pipe.is-flowing path { opacity: 1; }
+  .boiler-scheme .pipe.is-flowing .flow { display: inline; animation: boiler-flow 1s linear infinite; }
   .boiler-scheme .pump path, .boiler-scheme .fan { fill: var(--bs-secondary-color); }
   .boiler-scheme .pump.is-on path, .boiler-scheme .fan:not(.fan-0) { fill: var(--bs-success); }
   .boiler-scheme .fan:not(.fan-0) { animation: boiler-fan 3s linear infinite; }
@@ -53,10 +54,15 @@
   // Поля, которые при выбранных настройках ни на что не влияют, скрыты.
   function syncFields(form) {
     form.querySelectorAll("[data-show-if]").forEach(function (box) {
-      var rule = box.dataset.showIf.match(/^(\w+)(>=|:)(.+)$/);
-      var value = form.elements[rule[1]].value;
-      box.hidden = rule[2] === ">=" ? !(parseInt(value, 10) >= parseInt(rule[3], 10))
-                                    : rule[3].split(",").indexOf(value) < 0;
+      box.hidden = !box.dataset.showIf.split("&").every(function (text) {
+        var rule = text.match(/^(\w+)(>=|:)(.+)$/);
+        var value = form.elements[rule[1]].value;
+        return rule[2] === ">=" ? parseInt(value, 10) >= parseInt(rule[3], 10)
+                                : rule[3].split(",").indexOf(value) >= 0;
+      });
+    });
+    form.querySelectorAll("details").forEach(function (group) {
+      group.hidden = !group.querySelector(".row > div:not([hidden])");
     });
   }
 

@@ -89,20 +89,41 @@ box(1400,735,185,95,"#fff"); t(1575,790,"Насос","end",16,1)
 for y,n in((755,"L"),(785,"N"),(815,"PE")): t(1410,y+5,n)
 wiring='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1050" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
 
+# --- Насосы 2–4, по желанию: ещё один такой же модуль реле ---
+o=[]
+o.append('<rect x="8" y="8" width="462" height="444" rx="10" fill="#eef6ee"/><rect x="470" y="8" width="722" height="444" rx="10" fill="#fdf1ec"/>')
+box(300,85,310,345,"#fff",1); t(310,418,"Второй модуль реле, High",z=13,b=1)
+box(30,85,140,345,"#fff"); t(100,395,"WeMos S2 Mini","middle",15,1)
+for y,p,c in((120,"VBUS",V5),(150,"GND",G)): t(160,y+5,p,"end",15,1); w(c,(170,y),(300,y)); t(310,y+5,"DC+" if c==V5 else "DC−",b=1)
+t(480,34,"Фаза после QF1, мимо SA1",b=1,c=L); w(L,(480,50),(500,50),(500,370))
+t(30,34,"Низкое напряжение",b=1,c="#2b6b36")
+w(N,(760,50),(1000,50),(1000,405)); t(750,55,"N","end",b=1,c=N); w(PE,(760,75),(1025,75),(1025,370)); t(750,80,"PE","end",b=1,c=PE)
+for k,(y,p) in enumerate(((210,"7"),(290,"9"),(370,"11"))):
+    t(160,y+5,p,"end",15,1); w(S,(170,y),(300,y)); t(310,y+5,f"IN{k+1}",b=1)
+    box(360,y-17,48,34,"#e8eefc"); t(384,y+5,f"K{k+5}","middle",15,1); o.append(f'<path d="M408 {y}H545" stroke="#777" stroke-width="1.2" stroke-dasharray="3 3"/>')
+    w(L,(500,y),(515,y)); k<2 and dot(L,500,y); w("#111",(520,y),(562,y+13)); pin(520,y); pin(565,y-15); pin(565,y+15)
+    t(522,y-10,"COM","middle",12); t(574,y-18,"NO",z=12); t(574,y+31,"NC",z=12)
+    w(L,(570,y+15),(1050,y+15)); pin(700,y+15); t(700,y+4,f"X{k+5}","middle",14,1)
+    dot(L,740,y+15); w(L,(740,y+15),(740,y+35),(760,y+35)); res(760,y+29); w("#111",(790,y+35),(803,y+35)); o.append(f'<path d="M803 {y+25}v20M810 {y+25}v20" stroke="#111" stroke-width="2.4"/>'); w(N,(810,y+35),(1050,y+35)); dot(N,1000,y+35); t(752,y+56,f"R{k+6} C{k+6}",z=13)
+    box(1050,y-8,130,62,"#fff"); t(1170,y+12,f"Насос {k+2}","end",15,1); t(1058,y+20,"L",z=13); t(1058,y+40,"N",z=13)
+    w(PE,(1025,y),(1050,y)); k<2 and dot(PE,1025,y); t(1058,y+4,"PE",z=11)
+pumps='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
+
 # --- Монтажная плата 24x18 отверстий ---
-COL={"V3":"#c2188f","D":"#d98200","G":"#222","V5":"#d01f1f","I1":"#1769c2","I2":"#7a3fc0","I3":"#0c8f8f","I4":"#2e9e3f"}
+COL={"V3":"#c2188f","D":"#d98200","G":"#222","V5":"#d01f1f","I1":"#1769c2","I2":"#7a3fc0","I3":"#0c8f8f","I4":"#2e9e3f","P2":"#8a5a2b","P3":"#5b6b7a","P4":"#a0467a"}
 R=["39","37","35","33","18","16","GND","VBUS"]; Lf=["EN","3","5","7","9","11","12","3V3"]
 # внутренние ряды: не паяются, на чертеже — серым
 IR=["40","38","36","34","21","17","GND","15"]; IL=["1","2","4","6","8","10","13","14"]
-use={"37":"I3","35":"I2","33":"I1","18":"I4","16":"D","GND":"G","VBUS":"V5","3V3":"V3"}
+use={"37":"I3","35":"I2","33":"I1","18":"I4","16":"D","GND":"G","VBUS":"V5","3V3":"V3","7":"P2","9":"P3","11":"P4"}
 pads={}   # отверстие -> (цепь, подпись)
 for i,n in enumerate(R): pads[17,7+i]=(use.get(n),n)
 for i,n in enumerate(Lf): pads[8,7+i]=(use.get(n),n)
 for k in range(3):
     for j,(n,s) in enumerate((("V3","3V3"),("D","данные"),("G","GND"))): pads[3,1+6*k+2*j]=(n,s)
 for y,n,s in((3,"I3","IN3"),(5,"I2","IN2"),(7,"I1","IN1"),(9,"I4","IN4"),(11,"G","DC−"),(13,"V5","DC+"),(15,"V5","+5 В"),(17,"G","−")): pads[22,y]=(n,s)
+for k in range(3): pads[7,10+k]=(f"P{k+2}",f"насос {k+2}")  # по желанию
 pads[7,2]=("V3","R5"); pads[7,5]=("D","R5"); pads[19,15]=("V5","C5+"); pads[19,17]=("G","C5−")
-W=[("I3",(17,8),(18,8),(18,3),(22,3)),("I2",(17,9),(19,9),(19,5),(22,5)),("I1",(17,10),(20,10),(20,7),(22,7)),("I4",(17,11),(21,11),(21,9),(22,9)),
+W=[*((f"P{k+2}",(8,10+k),(7,10+k)) for k in range(3)),("I3",(17,8),(18,8),(18,3),(22,3)),("I2",(17,9),(19,9),(19,5),(22,5)),("I1",(17,10),(20,10),(20,7),(22,7)),("I4",(17,11),(21,11),(21,9),(22,9)),
 ("V5",(17,14),(22,14)),("V5",(22,13),(22,15)),("V5",(19,14),(19,15)),
 ("G",(17,13),(20,13),(20,12),(22,12),(22,11)),("G",(17,13),(15,13),(15,17),(22,17)),("G",(15,17),(3,17)),("G",(4,17),(4,5)),("G",(3,5),(4,5)),("G",(3,11),(4,11)),
 ("V3",(8,14),(6,14),(6,1),(3,1)),("V3",(6,7),(3,7)),("V3",(6,13),(3,13)),("V3",(6,2),(7,2)),
@@ -175,6 +196,8 @@ def draw(back):
         elif c==22:
             if not back: T(1180,Y(r)+5,s,"start",15,1,COL[n])
             else: T(X(22.6),Y(r)+5,s,"end",14,1,COL[n])
+        elif c==7 and r>=10:
+            if not back: o.append(f'<text x="{X(c)-14}" y="{Y(r)+4}" text-anchor="end" font-size="12" font-weight="700" fill="{COL[n]}" paint-order="stroke" stroke="#e9f0e4" stroke-width="5">{s}</text>')
         elif s=="C5+": T(X(c)+16,Y(r)+6,"+",z=20,b=1)
         elif s=="C5−": T(X(c)+16,Y(r)+6,"−",z=20,b=1)
     if not back:
@@ -187,5 +210,5 @@ def draw(back):
 SNUBBER = '''<svg viewBox="0 0 560 120" xmlns="http://www.w3.org/2000/svg" font-family="Arial"><path d="M20 60H130M230 60H290" stroke="#8a4b1f" stroke-width="4"/><path d="M400 60H540" stroke="#1769c2" stroke-width="4"/><rect x="130" y="42" width="100" height="36" rx="8" fill="#e8d3a0" stroke="#111" stroke-width="2"/><rect x="290" y="25" width="110" height="70" rx="5" fill="#f2d24b" stroke="#111" stroke-width="2"/><text x="180" y="66" text-anchor="middle" font-size="15">100 Ом 2 Вт</text><text x="345" y="57" text-anchor="middle" font-size="15">0,1 мкФ</text><text x="345" y="77" text-anchor="middle" font-size="15">X2</text><text x="20" y="45" font-size="15">к X1…X4</text><text x="540" y="45" text-anchor="end" font-size="15">к N</text><rect x="100" y="12" width="330" height="96" rx="16" fill="none" stroke="#555" stroke-width="2" stroke-dasharray="7 5"/></svg>'''
 
 OUT.mkdir(parents=True, exist_ok=True)
-for name, text in (("wiring", wiring), ("board-top", draw(False)), ("board-back", draw(True)), ("snubber", SNUBBER)):
+for name, text in (("wiring", wiring), ("pumps", pumps), ("board-top", draw(False)), ("board-back", draw(True)), ("snubber", SNUBBER)):
     (OUT / f"{name}.svg").write_text(text + "\n", encoding="utf-8")

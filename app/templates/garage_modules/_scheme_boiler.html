@@ -1,14 +1,38 @@
-{# Контур котла с живыми показаниями: в калорифер вода входит снизу, выходит сверху; at — {место: температура}. Стили и фаза анимации — _panel.html #}
+{# Контур котла с живыми показаниями: в калорифер вода входит снизу, в батареи — сверху;
+   at — {место: температура}, extra — насосы 2–4. Стили и фаза анимации — _panel.html #}
 {% macro deg(t) %}{% if t is not none %}{{ "%.1f"|format(t)|replace(".", "," if current_locale == "ru" else ".") }}°{% else %}—{% endif %}{% endmacro %}
-{% set flowing = state.pump_on and "no_flow" not in state.alarms %}
-<svg class="boiler-scheme {{ 'is-flowing' if flowing }}" viewBox="0 0 420 268" role="img" aria-label="{{ _('Схема контура') }}">
-  <g class="pipes">
-    <path class="hot" d="M65 60V30H215V192H300V165"/>
-    <path class="cold" d="M300 75V30H408V225H120"/>
-    <path class="flow" d="M65 60V30H215V192H300V165"/>
-    <path class="flow" d="M300 75V30H408V225H120"/>
-  </g>
-  <rect class="body {{ 'is-alarm' if 'overheat' in state.alarms or 'runaway' in state.alarms }}" x="10" y="60" width="110" height="185" rx="10"/>
+{% macro pipe(color, d, on) %}<g class="pipe {{ 'is-flowing' if on }}"><path class="{{ color }}" d="{{ d }}"/><path class="flow" d="{{ d }}"/></g>{% endmacro %}
+{% macro probe(x, y, label, title, t, bad=False) %}<g><title>{{ title }}</title><circle class="probe" cx="{{ x }}" cy="{{ y }}" r="5"/>
+    <text x="{{ x + 10 }}" y="{{ y + 5 }}">{{ label }} <tspan class="value {{ 'is-bad' if bad }}">{{ deg(t) }}</tspan></text></g>{% endmacro %}
+{# Насосы одного контура — один значок: крутится хоть один — зелёный #}
+{% macro pump(x, y, turn, on, title, r=12) %}<g class="pump {{ 'is-on' if on }}" transform="translate({{ x }} {{ y }}) rotate({{ turn }})">
+    {% if title %}<title>{{ title }}</title>{% endif %}<circle class="body" r="{{ r }}"/><path transform="scale({{ r / 16 }})" d="M11 0l-17-9v18z"/></g>{% endmacro %}
+{% set has_fan, has_rad, both = config.heating != "radiators", config.heating != "heater", config.heating == "both" %}
+{% set own = namespace(heater=[], rad=[], heater_names=[], rad_names=[]) %}
+{% for n in range(2, config.pumps + 2) %}
+  {% set on, name, place = extra[n - 2] if n - 2 < extra|length else false, config["pump%d_name"|format(n)], config["pump%d_place"|format(n)] %}
+  {% if place == "heater" %}{% set own.heater = own.heater + [on] %}{% set own.heater_names = own.heater_names + [name] %}
+  {% elif place == "rad" %}{% set own.rad = own.rad + [on] %}{% set own.rad_names = own.rad_names + [name] %}{% endif %}
+{% endfor %}
+{% set blocked = "no_flow" in state.alarms %}
+{% set fan_flow = state.pump_on and not blocked and (not own.heater or true in own.heater) %}
+{% set rad_flow = state.pump_on and not (blocked and not both) and (not own.rad or true in own.rad) %}
+{% set bottom = 400 if both else 225 %}
+<svg class="boiler-scheme" viewBox="0 0 420 {{ bottom + 43 }}" role="img" aria-label="{{ _('Схема контура') }}">
+  {% if has_fan %}
+  {{ pipe("hot", "M215 192H300V165", fan_flow) }}
+  {{ pipe("cold", "M300 75V30H408V%dH300"|format(bottom), fan_flow) }}
+  {{ pipe("hot", "M65 60V30H215V192", fan_flow or (both and rad_flow)) }}
+  {% endif %}
+  {% if both %}
+  {{ pipe("hot", "M215 192V235H300V275", rad_flow) }}
+  {{ pipe("cold", "M300 355V400", rad_flow) }}
+  {% elif has_rad %}
+  {{ pipe("hot", "M65 60V30H300V75", rad_flow) }}
+  {{ pipe("cold", "M300 155V225", rad_flow) }}
+  {% endif %}
+  {{ pipe("cold", "M300 %dH120"|format(bottom), (has_fan and fan_flow) or (has_rad and rad_flow)) }}
+  <rect class="body {{ 'is-alarm' if 'overheat' in state.alarms or 'runaway' in state.alarms }}" x="10" y="60" width="110" height="{{ bottom - 40 }}" rx="10"/>
   <text x="65" y="84" text-anchor="middle">{{ _("Котёл") }}</text>
   <text class="big {{ 'is-bad' if state.alarms }}" x="65" y="126" text-anchor="middle">{{ deg(state.t) }}</text>
   <path class="flame {{ 'muted' if state.t is none or state.t < 40 }}" d="M65 160c4 12 17 18 17 33a17 17 0 0 1-34 0c0-8 5-12 8-18 2 4 4 6 6 7 1-8-1-14 3-22z"/>
@@ -18,16 +42,26 @@
     <path class="line" d="M167 30l-6-7"/>
     <text class="muted" x="167" y="61" text-anchor="middle">{{ _("Давление") }} —</text>
   </g>
+  {% if has_fan %}
   <rect class="body" x="240" y="75" width="120" height="90" rx="10"/>
   <text x="300" y="92" text-anchor="middle">{{ _("Калорифер") }}</text>
   <g transform="translate(300 119)"><g class="fan fan-{{ state.fan }}">
     {% for a in (0, 120, 240) %}<path transform="rotate({{ a }})" d="M0 0C-13-7-10-24 2-24 11-24 9-9 0 0z"/>{% endfor %}
   </g></g>
   <text class="{{ 'muted' if not state.fan }}" x="300" y="158" text-anchor="middle">{{ fan_names[state.fan] }}</text>
-  <g><title>{{ _("Вход калорифера") }}</title><circle class="probe" cx="300" cy="180" r="5"/>
-    <text x="310" y="185">{{ _("Вход") }} <tspan class="value {{ 'is-bad' if 'no_flow' in state.alarms }}">{{ deg(at.get("heater_in")) }}</tspan></text></g>
-  <g><title>{{ _("Выход калорифера") }}</title><circle class="probe" cx="300" cy="54" r="5"/>
-    <text x="310" y="59">{{ _("Выход") }} <tspan class="value">{{ deg(at.get("heater_out")) }}</tspan></text></g>
-  <g class="pump {{ 'is-on' if state.pump_on }}"><circle class="body" cx="180" cy="225" r="16"/><path d="M169 225l17-9v18z"/></g>
-  <text x="180" y="259" text-anchor="middle">{{ _("Насос") }}: {{ _("вкл") if state.pump_on else _("выкл") }}</text>
+  {{ probe(300, 180, _("Вход"), _("Вход калорифера"), at.get("heater_in"), blocked) }}
+  {{ probe(300, 54, _("Выход"), _("Выход калорифера"), at.get("heater_out")) }}
+  {% if own.heater %}{{ pump(252, 192, 0, true in own.heater, own.heater_names|join(", ")) }}{% endif %}
+  {% endif %}
+  {% if has_rad %}
+  {% set top = 275 if both else 75 %}
+  <rect class="body" x="240" y="{{ top }}" width="120" height="80" rx="10"/>
+  <text x="300" y="{{ top + 18 }}" text-anchor="middle">{{ _("Батареи") }}</text>
+  {% for i in range(8) %}<rect class="fin" x="{{ 254 + i * 12 }}" y="{{ top + 27 }}" width="8" height="42" rx="4"/>{% endfor %}
+  {{ probe(300, top - 21, _("Подача"), _("Подача радиаторов"), at.get("rad_in"), blocked and not both) }}
+  {{ probe(300, top + 102, _("Обратка"), _("Обратка радиаторов"), at.get("rad_out")) }}
+  {% if own.rad %}{{ pump(255 if both else 240, 235 if both else 30, 0, true in own.rad, own.rad_names|join(", ")) }}{% endif %}
+  {% endif %}
+  {{ pump(180, bottom, 180, state.pump_on, "", 16) }}
+  <text x="180" y="{{ bottom + 34 }}" text-anchor="middle">{{ _("Насос") }}: {{ _("вкл") if state.pump_on else _("выкл") }}</text>
 </svg>

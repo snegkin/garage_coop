@@ -209,6 +209,22 @@ def test_heater_and_radiator_sensors(client, db, token):
     assert len(json.dumps(full, ensure_ascii=False).encode()) < 3800
 
 
+def test_unplaced_sensors_are_shown_by_number(client, db, token):
+    """Датчики одной партии отличаются началом номера, а не концом."""
+    module = _module(db)
+    first, second = "28044b5704e13c37", "2867cc5704e13c37"
+    sensors = [{"id": first, "t": 24.1}, {"id": second, "t": 31.5}]
+    _sync(client, token, state=_state(31.5, sensors=sensors))
+    page = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    for text in ("Датчик 044b57", "24,1", "Датчик 67cc57", "31,5"):
+        assert text in page
+    page = client.get(f"/garages/{module.garage_id}?tab=modules").get_data(as_text=True)
+    assert "044b57 — 24.1 °C" in page and "67cc57 — 31.5 °C" in page
+    client.post(f"/garage-modules/{module.id}/settings", data=_form(sensors="1", sensor1_id=first, sensor1_place="heater_out"))
+    page = client.get(f"/garage-modules/{module.id}/status").get_json()["html"]
+    assert "Выход калорифера" in page and "Датчик 044b57" not in page and "Датчик 67cc57" in page
+
+
 def test_open_page_makes_device_poll_faster(client, db, token):
     client.get(f"/garage-modules/{_module(db).id}/status")
     assert _sync(client, token).get_json()["poll"] == 3

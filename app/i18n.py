@@ -97,7 +97,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Прошивки модулей": "Module firmware",
         "Библиотека прошивок для автоматики гаражей": "Firmware library for garage automation",
         "Файл firmware.bin": "firmware.bin file",
-        "Вид модуля и версия берутся из самого файла. Хозяева увидят у своего модуля «обновить», сама прошивка не ставится.": "The module type and version are read from the file. Owners will see “update” on their module; nothing is installed automatically.",
+        "Вид модуля и версия берутся из самого файла. Хозяева увидят у своего модуля «обновить»; сама прошивка ставится только там, где включено автообновление.": "The module type and version are read from the file. Owners will see “update” on their module; it installs by itself only where automatic updates are on.",
         "Что изменилось": "What changed",
         "Модуль": "Module",
         "Версия": "Version",

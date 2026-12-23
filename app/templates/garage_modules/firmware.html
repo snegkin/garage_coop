@@ -6,11 +6,11 @@
   <div class="mb-3">
     <label class="form-label" for="fwFile">{{ _("Файл firmware.bin") }}</label>
     <input class="form-control" type="file" name="file" id="fwFile" accept=".bin" required>
-    <div class="form-text">{{ _("Вид модуля и версия берутся из самого файла. Хозяева увидят у своего модуля «обновить», сама прошивка не ставится.") }}</div>
+    <div class="form-text">{{ _("Вид модуля и версия берутся из самого файла. Хозяева увидят у своего модуля «обновить»; сама прошивка ставится только там, где включено автообновление.") }}</div>
   </div>
   <div class="mb-3">
     <label class="form-label" for="fwNotes">{{ _("Что изменилось") }}</label>
-    <input class="form-control" name="notes" id="fwNotes" maxlength="500">
+    <textarea class="form-control" name="notes" id="fwNotes" rows="5" maxlength="2000"></textarea>
   </div>
   <button class="btn btn-primary">{{ _("Загрузить") }}</button>
 </form>
@@ -24,7 +24,7 @@
       <td>{{ _(kinds[fw.kind].label) if fw.kind in kinds else fw.kind }}</td>
       <td>{{ fw.version }}</td>
       <td>{{ fmt_date(fw.uploaded_at) }}</td>
-      <td>{{ fw.notes or "" }}</td>
+      <td style="white-space:pre-line">{{ fw.notes or "" }}</td>
       <td class="text-end">
         <form method="post" action="{{ url_for('garage_modules.firmware_delete', firmware_id=fw.id) }}" onsubmit="return confirm('{{ _('Удалить прошивку из библиотеки?') }}')">
           <button class="btn btn-sm btn-outline-danger btn-icon-square" title="{{ _('Удалить') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>

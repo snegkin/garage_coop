@@ -334,6 +334,11 @@ def test_firmware_upload_checks_image(client, db, garage):
     assert "уже загружена" in _upload(client, _image())
     row = db.query(ModuleFirmware).one()
     assert (row.kind, row.version) == ("boiler", "1.1.0")
+    client.post("/garage-modules/firmware/", data={"file": (io.BytesIO(_image(version="1.1.1")), "firmware.bin"),
+                                                   "notes": "Батареи\r\nНасосы"})
+    second = db.query(ModuleFirmware).filter_by(version="1.1.1").one()
+    assert second.notes.splitlines() == ["Батареи", "Насосы"]
+    client.post(f"/garage-modules/firmware/{second.id}/delete")
     client.post(f"/garage-modules/firmware/{row.id}/delete")
     assert db.query(ModuleFirmware).count() == 0
 

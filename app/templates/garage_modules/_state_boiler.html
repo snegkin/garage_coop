@@ -1,9 +1,11 @@
 {# Состояние котла: config, state, temps — garage_modules.card_context #}
 {% set fan_names = [_("выкл")] + [config.stage1_name, config.stage2_name, config.stage3_name, config.stage4_name, config.stage5_name] %}
+{# Давление и проток к температуре не относятся #}
+{% set hot_alarm = state.alarms|reject("in", ["stalled", "pressure_low", "pressure_high", "pressure_sensor"])|list %}
 <div class="d-flex flex-wrap align-items-end gap-4">
   <div>
     <div class="text-muted small">{{ _("Теплоноситель") }}</div>
-    <div class="fs-2 lh-1 {{ 'text-danger' if state.alarms }}">{% if state.t is not none %}{{ "%.1f"|format(state.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
+    <div class="fs-2 lh-1 {{ 'text-danger' if hot_alarm }}">{% if state.t is not none %}{{ "%.1f"|format(state.t)|replace(".", "," if current_locale == "ru" else ".") }} °C{% else %}—{% endif %}</div>
     {% if state.draw %}
     <div class="small text-muted">{{ _("разбор горячей воды, скорость удерживается") }}</div>
     {% elif state.rate is not none and state.rate|abs >= 0.1 %}

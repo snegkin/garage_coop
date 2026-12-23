@@ -109,12 +109,34 @@ for k,(y,p) in enumerate(((210,"7"),(290,"9"),(370,"11"))):
     w(PE,(1025,y),(1050,y)); k<2 and dot(PE,1025,y); t(1058,y+4,"PE",z=11)
 pumps='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
 
+# --- Давление и проток, по желанию ---
+o=[]
+o.append('<rect x="8" y="8" width="1064" height="454" rx="10" fill="#eef6ee"/>')
+t(200,34,"Только низкое напряжение",b=1,c="#2b6b36")
+box(30,50,140,390,"#fff"); t(100,425,"WeMos S2 Mini","middle",15,1)
+for y,p in((85,"VBUS"),(160,"3"),(235,"GND"),(290,"3V3"),(350,"5")): t(160,y+5,p,"end",15,1)
+box(740,55,300,205,"#fff"); t(1025,90,"Датчик давления","end",16,1); t(1025,112,"0,5–4,5 В, питание 5 В","end",13)
+for y,n in((85,"+5 В"),(160,"выход"),(235,"минус")): t(752,y+5,n)
+box(740,285,300,155,"#fff",1); t(1025,315,"Датчик протока","end",16,1); t(1025,337,"счётчик импульсов","end",13)
+for y,n in((305,"+5 В"),(350,"выход"),(400,"минус")): t(752,y+5,n)
+w(V5,(170,85),(740,85)); w(G,(170,235),(740,235))
+# делитель
+w(S,(170,160),(520,160)); w(S,(570,160),(740,160)); res(520,153,50,14); t(545,143,"R9 10 кОм","middle",13)
+dot(S,430,160); w(S,(430,160),(430,175)); res(423,175,14,40); w(G,(430,215),(430,235)); dot(G,430,235); t(445,200,"R10 10 кОм",z=13)
+dot(S,300,160); w(S,(300,160),(300,190)); o.append('<path d="M286 190h28M286 198h28" stroke="#111" stroke-width="2.4"/>'); w(G,(300,198),(300,235)); dot(G,300,235); t(322,200,"C9 0,1 мкФ",z=13)
+# проток
+w(S,(170,350),(520,350)); w(S,(548,350),(740,350)); o.append('<path d="M520 337v26L546 350z" fill="#fff" stroke="#111" stroke-width="2"/><path d="M548 336v28" stroke="#111" stroke-width="2.4"/>'); t(534,384,"VD1 1N5819","middle",13); t(534,400,"полоской к датчику","middle",12)
+w(V5,(170,290),(430,290),(430,298)); res(423,298,14,38); w(S,(430,336),(430,350)); dot(S,430,350); t(445,322,"R11 4,7 кОм",z=13)
+dot(V5,690,85); w(V5,(690,85),(690,305),(740,305)); dot(G,650,235); w(G,(650,235),(650,400),(740,400))
+t(200,408,"Реле протока (контакт):",z=14,b=1); t(200,428,"между выводом 5 и GND, с R11, без VD1 и +5 В",z=14)
+loop='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 470" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
+
 # --- Монтажная плата 24x18 отверстий ---
-COL={"V3":"#c2188f","D":"#d98200","G":"#222","V5":"#d01f1f","I1":"#1769c2","I2":"#7a3fc0","I3":"#0c8f8f","I4":"#2e9e3f","P2":"#8a5a2b","P3":"#5b6b7a","P4":"#a0467a"}
+COL={"V3":"#c2188f","D":"#d98200","G":"#222","V5":"#d01f1f","I1":"#1769c2","I2":"#7a3fc0","I3":"#0c8f8f","I4":"#2e9e3f","P2":"#8a5a2b","P3":"#5b6b7a","P4":"#a0467a","A":"#3b7a57","F":"#4a5fb0"}
 R=["39","37","35","33","18","16","GND","VBUS"]; Lf=["EN","3","5","7","9","11","12","3V3"]
 # внутренние ряды: не паяются, на чертеже — серым
 IR=["40","38","36","34","21","17","GND","15"]; IL=["1","2","4","6","8","10","13","14"]
-use={"37":"I3","35":"I2","33":"I1","18":"I4","16":"D","GND":"G","VBUS":"V5","3V3":"V3","7":"P2","9":"P3","11":"P4"}
+use={"37":"I3","35":"I2","33":"I1","18":"I4","16":"D","GND":"G","VBUS":"V5","3V3":"V3","7":"P2","9":"P3","11":"P4","3":"A","5":"F"}
 pads={}   # отверстие -> (цепь, подпись)
 for i,n in enumerate(R): pads[17,7+i]=(use.get(n),n)
 for i,n in enumerate(Lf): pads[8,7+i]=(use.get(n),n)
@@ -122,8 +144,9 @@ for k in range(3):
     for j,(n,s) in enumerate((("V3","3V3"),("D","данные"),("G","GND"))): pads[3,1+6*k+2*j]=(n,s)
 for y,n,s in((3,"I3","IN3"),(5,"I2","IN2"),(7,"I1","IN1"),(9,"I4","IN4"),(11,"G","DC−"),(13,"V5","DC+"),(15,"V5","+5 В"),(17,"G","−")): pads[22,y]=(n,s)
 for k in range(3): pads[7,10+k]=(f"P{k+2}",f"насос {k+2}")  # по желанию
+pads[7,8]=("A","давление"); pads[7,9]=("F","проток")
 pads[7,2]=("V3","R5"); pads[7,5]=("D","R5"); pads[19,15]=("V5","C5+"); pads[19,17]=("G","C5−")
-W=[*((f"P{k+2}",(8,10+k),(7,10+k)) for k in range(3)),("I3",(17,8),(18,8),(18,3),(22,3)),("I2",(17,9),(19,9),(19,5),(22,5)),("I1",(17,10),(20,10),(20,7),(22,7)),("I4",(17,11),(21,11),(21,9),(22,9)),
+W=[*((f"P{k+2}",(8,10+k),(7,10+k)) for k in range(3)),("A",(8,8),(7,8)),("F",(8,9),(7,9)),("I3",(17,8),(18,8),(18,3),(22,3)),("I2",(17,9),(19,9),(19,5),(22,5)),("I1",(17,10),(20,10),(20,7),(22,7)),("I4",(17,11),(21,11),(21,9),(22,9)),
 ("V5",(17,14),(22,14)),("V5",(22,13),(22,15)),("V5",(19,14),(19,15)),
 ("G",(17,13),(20,13),(20,12),(22,12),(22,11)),("G",(17,13),(15,13),(15,17),(22,17)),("G",(15,17),(3,17)),("G",(4,17),(4,5)),("G",(3,5),(4,5)),("G",(3,11),(4,11)),
 ("V3",(8,14),(6,14),(6,1),(3,1)),("V3",(6,7),(3,7)),("V3",(6,13),(3,13)),("V3",(6,2),(7,2)),
@@ -196,7 +219,7 @@ def draw(back):
         elif c==22:
             if not back: T(1180,Y(r)+5,s,"start",15,1,COL[n])
             else: T(X(22.6),Y(r)+5,s,"end",14,1,COL[n])
-        elif c==7 and r>=10:
+        elif c==7 and r>=8:
             if not back: o.append(f'<text x="{X(c)-14}" y="{Y(r)+4}" text-anchor="end" font-size="12" font-weight="700" fill="{COL[n]}" paint-order="stroke" stroke="#e9f0e4" stroke-width="5">{s}</text>')
         elif s=="C5+": T(X(c)+16,Y(r)+6,"+",z=20,b=1)
         elif s=="C5−": T(X(c)+16,Y(r)+6,"−",z=20,b=1)
@@ -210,5 +233,5 @@ def draw(back):
 SNUBBER = '''<svg viewBox="0 0 560 120" xmlns="http://www.w3.org/2000/svg" font-family="Arial"><path d="M20 60H130M230 60H290" stroke="#8a4b1f" stroke-width="4"/><path d="M400 60H540" stroke="#1769c2" stroke-width="4"/><rect x="130" y="42" width="100" height="36" rx="8" fill="#e8d3a0" stroke="#111" stroke-width="2"/><rect x="290" y="25" width="110" height="70" rx="5" fill="#f2d24b" stroke="#111" stroke-width="2"/><text x="180" y="66" text-anchor="middle" font-size="15">100 Ом 2 Вт</text><text x="345" y="57" text-anchor="middle" font-size="15">0,1 мкФ</text><text x="345" y="77" text-anchor="middle" font-size="15">X2</text><text x="20" y="45" font-size="15">к X1…X4</text><text x="540" y="45" text-anchor="end" font-size="15">к N</text><rect x="100" y="12" width="330" height="96" rx="16" fill="none" stroke="#555" stroke-width="2" stroke-dasharray="7 5"/></svg>'''
 
 OUT.mkdir(parents=True, exist_ok=True)
-for name, text in (("wiring", wiring), ("pumps", pumps), ("board-top", draw(False)), ("board-back", draw(True)), ("snubber", SNUBBER)):
+for name, text in (("wiring", wiring), ("pumps", pumps), ("loop", loop), ("board-top", draw(False)), ("board-back", draw(True)), ("snubber", SNUBBER)):
     (OUT / f"{name}.svg").write_text(text + "\n", encoding="utf-8")

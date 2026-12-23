@@ -338,6 +338,31 @@ static void extra_flow() {
   CHECK(with_inlet(h, c, 80, 30, 600).no_flow);       // и о протоке калорифера не говорит
 }
 
+static void loop_guard() {
+  Config c;
+  CHECK(std::abs(pressureOf(0.5f, c)) < 0.001f && std::abs(pressureOf(2.5f, c) - 2.5f) < 0.001f);
+  CHECK(pressureOf(0.45f, c) == 0);                   // чуть ниже нуля — ноль
+  CHECK(std::isnan(pressureOf(0, c)) && std::isnan(pressureOf(5, c)) && std::isnan(pressureOf(NAN, c)));
+  c.pressure_zero = 0.1f;
+  CHECK(std::abs(pressureOf(1.3f, c) - 1.1f) < 0.001f);
+
+  LoopGuard g;
+  auto press = [&](float bar, int s) { while (s--) g.pressure(c, bar, 1); return g.alarms(); };
+  CHECK(!press(0.2f, 29).low && press(0.2f, 1).low);
+  CHECK(press(0.32f, 1).low && !press(0.36f, 1).low);  // отпускает с запасом
+  CHECK(!press(1.4f, 29).high && press(1.4f, 1).high && press(1.27f, 1).high && !press(1.2f, 1).high);
+  LoopGuard::Alarms a = press(NAN, 30);
+  CHECK(a.sensor && !a.low && !a.high);
+  CHECK(!press(1, 1).sensor);
+  c.pressure_low = c.pressure_high = 0;
+  a = press(0, 100);
+  CHECK(!a.low && !press(5, 100).high);
+
+  auto flow = [&](bool flowing, bool pump, int s) { while (s--) g.flow(c, flowing, pump, 1); return g.alarms().stalled; };
+  CHECK(!flow(false, false, 500) && !flow(false, true, 59) && flow(false, true, 1));
+  CHECK(!flow(true, true, 1) && !flow(false, true, 59) && !flow(false, false, 1));
+}
+
 static void bad_config() {
   Config c;
   c.speeds = 40;
@@ -370,6 +395,7 @@ int main() {
   no_flow();
   radiators_only();
   extra_flow();
+  loop_guard();
   bad_config();
   printf(failed ? "FAILED: %d\n" : "OK\n", failed);
   return failed != 0;

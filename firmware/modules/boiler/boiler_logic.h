@@ -47,6 +47,14 @@ struct Config {
   float flow_from = 75;    // °C котла, с которой тепло уже должно доходить
   float flow_gap = 20;     // °C: вход холоднее котла больше чем на столько — протока нет
   float flow_hold = 600;   // с, прежде чем тревожить
+
+  // Датчики давления и протока (по желанию)
+  float pressure_max = 5;       // бар при 4,5 В
+  float pressure_zero = 0;      // бар, поправка
+  float pressure_low = 0.3f;    // бар: ниже — тревога; 0 — не следить
+  float pressure_high = 1.3f;   // бар: выше — тревога; 0 — не следить
+  float stall_min = 3;          // л/мин: меньше — протока нет
+  float stall_hold = 60;        // с при включённом насосе, прежде чем тревожить
 };
 
 struct Manual {
@@ -100,10 +108,52 @@ inline void sanitize(Config& c) {
   c.flow_from = clampf(c.flow_from, 40, 110);
   c.flow_gap = clampf(c.flow_gap, 5, 60);
   c.flow_hold = clampf(c.flow_hold, 60, 3600);
+  c.pressure_max = clampf(c.pressure_max, 1, 25);
+  c.pressure_zero = clampf(c.pressure_zero, -2, 2);
+  c.pressure_low = clampf(c.pressure_low, 0, 25);
+  c.pressure_high = clampf(c.pressure_high, 0, 25);
+  c.stall_min = clampf(c.stall_min, 0.1f, 100);
+  c.stall_hold = clampf(c.stall_hold, 10, 900);
   c.sensor_timeout = clampf(c.sensor_timeout, 5, 120);
   if (c.fail_stage < 0) c.fail_stage = 0;
   if (c.fail_stage > c.speeds) c.fail_stage = c.speeds;
 }
+
+// Датчик 0,5–4,5 В: напряжение -> бар. NAN — обрыв или замыкание.
+inline float pressureOf(float volts, const Config& c) {
+  if (!(volts > 0.3f && volts < 4.7f)) return NAN;
+  const float bar = (volts - 0.5f) / 4 * c.pressure_max + c.pressure_zero;
+  return bar > 0 ? bar : 0;
+}
+
+// Давление и проток: только тревоги, насосами и вентилятором не управляют.
+class LoopGuard {
+ public:
+  struct Alarms {
+    bool low = false, high = false, sensor = false, stalled = false;
+  };
+
+  void pressure(const Config& c, float bar, float dt) {
+    const bool lost = std::isnan(bar);
+    a_.sensor = held(sensor_s_, lost, dt, HOLD);
+    a_.low = held(low_s_, !lost && c.pressure_low > 0 && bar < c.pressure_low + (a_.low ? BAND : 0), dt, HOLD);
+    a_.high = held(high_s_, !lost && c.pressure_high > 0 && bar > c.pressure_high - (a_.high ? BAND : 0), dt, HOLD);
+  }
+  void flow(const Config& c, bool flowing, bool pump_on, float dt) {
+    a_.stalled = held(stall_s_, pump_on && !flowing, dt, c.stall_hold);
+  }
+  const Alarms& alarms() const { return a_; }
+  void reset() { *this = {}; }
+
+ private:
+  static constexpr float HOLD = 30, BAND = 0.05f;  // с; бар
+  static bool held(float& s, bool bad, float dt, float hold) {
+    s = bad ? s + dt : 0;
+    return s >= hold;
+  }
+  Alarms a_;
+  float sensor_s_ = 0, low_s_ = 0, high_s_ = 0, stall_s_ = 0;
+};
 
 class Controller {
  public:

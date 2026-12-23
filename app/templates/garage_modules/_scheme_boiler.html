@@ -14,11 +14,11 @@
   {% if place == "heater" %}{% set own.heater = own.heater + [on] %}{% set own.heater_names = own.heater_names + [name] %}
   {% elif place == "rad" %}{% set own.rad = own.rad + [on] %}{% set own.rad_names = own.rad_names + [name] %}{% endif %}
 {% endfor %}
-{% set blocked = "no_flow" in state.alarms %}
-{% set fan_flow = state.pump_on and not blocked and (not own.heater or true in own.heater) %}
-{% set rad_flow = state.pump_on and not (blocked and not both) and (not own.rad or true in own.rad) %}
+{% set blocked, pumping = "no_flow" in state.alarms, state.pump_on and "stalled" not in state.alarms %}
+{% set fan_flow = pumping and not blocked and (not own.heater or true in own.heater) %}
+{% set rad_flow = pumping and not (blocked and not both) and (not own.rad or true in own.rad) %}
 {% set bottom = 400 if both else 225 %}
-<svg class="boiler-scheme" viewBox="0 0 420 {{ bottom + 43 }}" role="img" aria-label="{{ _('Схема контура') }}">
+<svg class="boiler-scheme" viewBox="0 0 420 {{ bottom + (43 if config.flow_sensor == "none" else 60) }}" role="img" aria-label="{{ _('Схема контура') }}">
   {% if has_fan %}
   {{ pipe("hot", "M215 192H300V165", fan_flow) }}
   {{ pipe("cold", "M300 75V30H408V%dH300"|format(bottom), fan_flow) }}
@@ -34,14 +34,8 @@
   {{ pipe("cold", "M300 %dH120"|format(bottom), (has_fan and fan_flow) or (has_rad and rad_flow)) }}
   <rect class="body {{ 'is-alarm' if 'overheat' in state.alarms or 'runaway' in state.alarms }}" x="10" y="60" width="110" height="{{ bottom - 40 }}" rx="10"/>
   <text x="65" y="84" text-anchor="middle">{{ _("Котёл") }}</text>
-  <text class="big {{ 'is-bad' if state.alarms }}" x="65" y="126" text-anchor="middle">{{ deg(state.t) }}</text>
+  <text class="big {{ 'is-bad' if hot_alarm }}" x="65" y="126" text-anchor="middle">{{ deg(state.t) }}</text>
   <path class="flame {{ 'muted' if state.t is none or state.t < 40 }}" d="M65 160c4 12 17 18 17 33a17 17 0 0 1-34 0c0-8 5-12 8-18 2 4 4 6 6 7 1-8-1-14 3-22z"/>
-  <g>
-    <title>{{ _("Датчик давления не подключён") }}</title>
-    <circle class="body" cx="167" cy="30" r="13"/>
-    <path class="line" d="M167 30l-6-7"/>
-    <text class="muted" x="167" y="61" text-anchor="middle">{{ _("Давление") }} —</text>
-  </g>
   {% if has_fan %}
   <rect class="body" x="240" y="75" width="120" height="90" rx="10"/>
   <text x="300" y="92" text-anchor="middle">{{ _("Калорифер") }}</text>
@@ -64,4 +58,15 @@
   {% endif %}
   {{ pump(180, bottom, 180, state.pump_on, "", 16) }}
   <text x="180" y="{{ bottom + 34 }}" text-anchor="middle">{{ _("Насос") }}: {{ _("вкл") if state.pump_on else _("выкл") }}</text>
+  {% if config.flow_sensor != "none" %}
+  {% set flow, on = state.get("flow"), state.get("flowing") %}
+  <text class="{{ 'is-bad' if 'stalled' in state.alarms else 'muted' }}" x="180" y="{{ bottom + 51 }}" text-anchor="middle">{% if flow is not none and config.flow_sensor == "pulse" %}{{ "%.1f"|format(flow)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("л/мин") }}{% elif on is none %}{{ _("Проток") }} —{% else %}{{ _("проток есть") if on else _("протока нет") }}{% endif %}</text>
+  {% endif %}
+  {% if config.pressure_sensor != "none" %}
+  {% set p, bad = state.get("p"), "pressure_low" in state.alarms or "pressure_high" in state.alarms or "pressure_sensor" in state.alarms %}
+  <g><title>{{ _("Давление") }}</title>
+    <circle class="body {{ 'is-alarm' if bad }}" cx="256" cy="{{ bottom }}" r="13"/>
+    <path class="line" transform="rotate({{ -120 + 240 * [(p or 0) / config.pressure_max, 1]|min }} 256 {{ bottom }})" d="M256 {{ bottom }}v-9"/>
+    <text class="value {{ 'is-bad' if bad }}" x="256" y="{{ bottom + 34 }}" text-anchor="middle">{% if p is not none %}{{ "%.2f"|format(p)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("бар") }}{% else %}—{% endif %}</text></g>
+  {% endif %}
 </svg>

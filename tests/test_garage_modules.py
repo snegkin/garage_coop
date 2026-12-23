@@ -240,6 +240,30 @@ def test_radiators_and_extra_pumps(client, db, token):
         assert client.post(f"{url}/settings", data=_form(**bad)).status_code == 400
 
 
+def test_pressure_and_flow_sensors(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}"
+    page = client.get(f"{url}/status").get_json()["html"]
+    on = {"pressure_sensor": "volt", "flow_sensor": "pulse"}
+    for bad in ({"pressure_low": "1,5"}, {"pressure_high": "6"}, {"pressure_max": "0"}, {"flow_sensor": "laser"}):
+        assert client.post(f"{url}/settings", data=_form(**on, **bad) if "flow_sensor" not in bad else _form(**bad)).status_code == 400
+    _sync(client, token, state=_state())
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "Давление" not in page and "проток" not in page.lower()          # датчиков нет — и на схеме их нет
+    assert client.post(f"{url}/settings", data=_form(**on)).status_code == 200
+    _sync(client, token, state=_state(p=0.84, flow=12.34, flowing=True))
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "0,84 бар" in page and "12,3 л/мин" in page and "is-flowing" in page
+    client.post(f"{url}/settings", data=_form(**{**on, "flow_sensor": "contact"}))
+    _sync(client, token, state=_state(p=1e9, flow="много", flowing=False, alarms=["stalled", "pressure_low"]))
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "протока нет" in page and "возможна утечка" in page and "is-flowing" not in page and "бар" not in page
+    assert "text-danger\">64,5" not in page
+    # прошивка до 1.3.0 датчиков не знает
+    _sync(client, token, state=_state())
+    assert "Проток —" in client.get(f"{url}/status").get_json()["html"]
+
+
 def test_unplaced_sensors_are_shown_by_number(client, db, token):
     """Датчики одной партии отличаются началом номера, а не концом."""
     module = _module(db)
@@ -450,6 +474,7 @@ def test_auto_update_waits_for_idle(client, db, token):
     for busy in ({"t": 64.5}, {"t": None}, {"fan": 1}, {"rate": 0.4}, {"rate": None}, {"alarms": ["frost"]},
                  {"manual": {"fan": 0, "pump": -1}}):
         assert not offered({**cold, **busy}), busy
+    assert _module(db).update_firmware_id is None
     assert not offered({})                                      # показаний ещё нет
     client.post(f"{url}/manual", data={"hours": "1", "pump": "1"})
     assert not offered()                                        # команда ещё не дошла до модуля

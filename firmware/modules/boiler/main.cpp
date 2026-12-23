@@ -6,13 +6,15 @@
 
 #include "boiler_logic.h"
 
-GARAGE_MODULE("boiler", "1.2.0")
+GARAGE_MODULE("boiler", "1.3.0")
 
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20
 constexpr int PIN_PUMP = 18;      // реле насоса
 constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 39, 40};  // реле скоростей
 constexpr int PIN_EXTRA[boiler::MAX_EXTRA] = {7, 9, 11};  // реле насосов 2–4
+constexpr int PIN_PRESSURE = 3;   // датчик 0,5–4,5 В через делитель 1:2
+constexpr int PIN_FLOW = 5;       // реле или счётчик протока, замыкает на GND
 constexpr uint32_t STEP_MS = 1000;
 constexpr int MAX_SENSORS = 8;
 
@@ -34,6 +36,22 @@ struct Sensor {
 };
 Sensor sensors[MAX_SENSORS];
 int sensor_count = 0;
+boiler::LoopGuard guard;
+bool has_pressure = false;
+enum class Flow { none, contact, pulse } flow_kind = Flow::none;
+float pulses_per_liter = 396;
+float bar = NAN, liters = 0;  // л/мин
+bool flowing = false;
+volatile uint32_t pulses = 0;
+
+void IRAM_ATTR onPulse() {
+  static uint32_t last = 0;
+  const uint32_t now = micros();
+  if (now - last < 1000) return;  // помеха
+  last = now;
+  pulses = pulses + 1;
+}
+
 // Места датчиков с сайта: номер датчика и "supply", "heater_in", "rad_in" или прочее (только показ).
 struct Place {
   String name, place;
@@ -166,6 +184,23 @@ float inlet() {
   return hottest;
 }
 
+void readLoop(float dt) {
+  if (has_pressure) {
+    uint32_t mv = 0;
+    for (int i = 0; i < 32; i++) mv += analogReadMilliVolts(PIN_PRESSURE);
+    const float now = boiler::pressureOf(mv / 32 * 2 / 1000.0f, config);
+    bar = isnan(now) || isnan(bar) ? now : bar + (now - bar) * min(dt / 3, 1.0f);
+    guard.pressure(config, bar, dt);
+  }
+  if (flow_kind == Flow::none) return;
+  static uint32_t seen = 0;
+  const uint32_t count = pulses;
+  liters += ((count - seen) * 60 / pulses_per_liter / dt - liters) * min(dt / 5, 1.0f);
+  seen = count;
+  flowing = flow_kind == Flow::pulse ? liters >= config.stall_min : digitalRead(PIN_FLOW) == LOW;
+  guard.flow(config, flowing, output.pump_on, dt);
+}
+
 void applyConfig(JsonDocument& doc) {
   boiler::Config c;
   c.speeds = doc["speeds"] | c.speeds;
@@ -204,6 +239,18 @@ void applyConfig(JsonDocument& doc) {
   c.flow_from = doc["flow_from"] | c.flow_from;
   c.flow_gap = doc["flow_gap"] | c.flow_gap;
   c.flow_hold = doc["flow_hold"] | c.flow_hold;
+  c.pressure_max = doc["pressure_max"] | c.pressure_max;
+  c.pressure_zero = doc["pressure_zero"] | c.pressure_zero;
+  c.pressure_low = doc["pressure_low"] | c.pressure_low;
+  c.pressure_high = doc["pressure_high"] | c.pressure_high;
+  c.stall_min = doc["stall_min"] | c.stall_min;
+  c.stall_hold = doc["stall_hold"] | c.stall_hold;
+  has_pressure = strcmp(doc["pressure_sensor"] | "none", "none") != 0;
+  const String flow = doc["flow_sensor"] | "none";
+  flow_kind = flow == "contact" ? Flow::contact : flow == "pulse" ? Flow::pulse : Flow::none;
+  pulses_per_liter = constrain(doc["flow_pulses"] | 396.0f, 1.0f, 10000.0f);
+  guard.reset();
+  bar = NAN;
   boiler::sanitize(c);
   config = c;
   place_count = 0;
@@ -237,6 +284,14 @@ void publish(bool valid, float t) {
   if (output.no_flow) alarms.add("no_flow");
   if (output.sensor_fault) alarms.add("sensor");
   if (output.frost) alarms.add("frost");
+  const auto& loop = guard.alarms();
+  if (loop.stalled) alarms.add("stalled");
+  if (loop.low) alarms.add("pressure_low");
+  if (loop.high) alarms.add("pressure_high");
+  if (loop.sensor) alarms.add("pressure_sensor");
+  if (has_pressure && !isnan(bar)) doc["p"] = roundf(bar * 100) / 100;
+  if (flow_kind != Flow::none) doc["flowing"] = flowing;
+  if (flow_kind == Flow::pulse) doc["flow"] = roundf(liters * 10) / 10;
   JsonArray list = doc["sensors"].to<JsonArray>();
   for (int i = 0; i < sensor_count; i++) {
     JsonObject item = list.add<JsonObject>();
@@ -251,6 +306,8 @@ void setup() {
   Serial.begin(115200);
   node.begin(GARAGE_MODULE_MARK);
   scanBus();
+  pinMode(PIN_FLOW, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(PIN_FLOW), onPulse, FALLING);
   esp_task_wdt_init(20, true);  // управление зависло — перезагрузка
   esp_task_wdt_add(nullptr);
 }
@@ -285,6 +342,7 @@ void loop() {
     // Первое измерение готово через секунду — не щёлкать реле «отказом датчика».
     if (!valid && millis() < 5000) return;
     output = controller.step(config, manual, valid, t, dt, inlet());
+    readLoop(dt);
     publish(valid, t);
   }
   applyOutputs();

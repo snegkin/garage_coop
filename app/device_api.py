@@ -15,7 +15,7 @@ import secrets
 from flask import Blueprint, Response, abort, jsonify, request
 
 from . import database, notifications
-from .garage_modules import FAST_POLL, IDLE_POLL, VIEWER_TTL, config_of, digest, manual_of
+from .garage_modules import FAST_POLL, IDLE_POLL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, version_key
 from .models import GarageModule, User
 from .module_kinds import KINDS
 from .rate_limit import limiter
@@ -88,6 +88,18 @@ def _notify_alarms(module: GarageModule, state: dict, now: dt.datetime) -> None:
         notifications.after_commit(notifications.deliver_to_user_id, user_id, "garage_module", subject, body, url)
 
 
+def _auto_update(module: GarageModule, state: dict) -> None:
+    """Новая прошивка сама — если хозяин разрешил и оборудование простаивает.
+    После неудачи (update_error) ждём кнопку или следующую версию."""
+    if (module.update_firmware_id or module.update_error or not config_of(module).get("auto_update")
+            or not KINDS[module.kind].is_idle(state)):
+        return
+    firmware = latest_firmware(module.kind)
+    if firmware is not None and version_key(firmware.version) > version_key(module.version):
+        module.update_firmware = firmware
+        module.update_sent = False
+
+
 def _update_offer(module: GarageModule, error: str | None) -> dict | None:
     firmware = module.update_firmware
     if firmware is None:
@@ -112,7 +124,7 @@ def sync():
         return jsonify(error="unauthorized"), 401
     data = _payload()
     now = dt.datetime.utcnow()
-    raw_state = data.get("state")
+    raw_state, state = data.get("state"), None
     if isinstance(raw_state, dict) and raw_state:  # пустое — модуль ещё не сделал первое измерение
         state = KINDS[module.kind].clean_state(raw_state)
         _notify_alarms(module, state, now)
@@ -124,7 +136,11 @@ def sync():
     module.device_rev = rev if isinstance(rev, int) and 0 <= rev <= module.config_rev else 0
 
     manual, left = manual_of(module, now)
-    offer = _update_offer(module, _text(data, "update_error", 100))
+    error = _text(data, "update_error", 100)
+    offer = _update_offer(module, error)
+    if offer is None and state is not None and not manual and not error:
+        _auto_update(module, state)
+        offer = _update_offer(module, None)
     watched = module.viewed_at is not None and now - module.viewed_at < VIEWER_TTL
     answer = {"config_rev": module.config_rev, "poll": FAST_POLL if watched else IDLE_POLL,
               "manual": {**manual, "left": left} if manual else {"left": 0}}

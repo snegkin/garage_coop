@@ -90,7 +90,7 @@ def manual_of(module: GarageModule, now: dt.datetime) -> tuple[dict | None, int]
     return json.loads(module.manual), int((module.manual_until - now).total_seconds())
 
 
-def _latest_firmware(kind: str) -> ModuleFirmware | None:
+def latest_firmware(kind: str) -> ModuleFirmware | None:
     rows = database.db_session.query(ModuleFirmware).filter_by(kind=kind).all()
     return max(rows, key=lambda fw: version_key(fw.version), default=None)
 
@@ -101,7 +101,7 @@ def card_context(module: GarageModule) -> dict:
     config = config_of(module)
     state = json.loads(module.state) if module.state else None
     manual, manual_left = manual_of(module, now)
-    firmware = _latest_firmware(module.kind)
+    firmware = latest_firmware(module.kind)
     temps = {item["id"]: item["t"] for item in (state or {}).get("sensors", ())}
     return {
         # кириллический домен — буквами, а не xn--…: его вводят с телефона руками
@@ -250,7 +250,7 @@ def set_manual(module_id):
 @login_required
 def request_update(module_id):
     module = _module(module_id)
-    firmware = _latest_firmware(module.kind)
+    firmware = latest_firmware(module.kind)
     if firmware is not None and version_key(firmware.version) > version_key(module.version):
         module.update_firmware_id = firmware.id
         module.update_sent = False
@@ -274,14 +274,14 @@ def _guide_kind(code: str):
 @login_required
 def build_guide(code):
     kind = _guide_kind(code)
-    return render_template("garage_modules/build.html", kind=kind, firmware=_latest_firmware(kind.code))
+    return render_template("garage_modules/build.html", kind=kind, firmware=latest_firmware(kind.code))
 
 
 @bp.route("/build/<code>/firmware.bin")
 @login_required
 def build_image(code):
     """Полный образ для чистой платы, записывается с адреса 0."""
-    firmware = _latest_firmware(_guide_kind(code).code)
+    firmware = latest_firmware(_guide_kind(code).code)
     if firmware is None:
         abort(404)
     name = f"{firmware.kind}-{firmware.version}-full.bin"
@@ -324,6 +324,10 @@ def firmware_upload():
         return redirect(url_for("garage_modules.firmware_page"))
     row = ModuleFirmware(kind=kind, version=version, size=len(data), image=data,
                          sha256=hashlib.sha256(data).hexdigest(), notes=(request.form.get("notes") or "").strip() or None)
+    newest = latest_firmware(kind)
+    if newest is None or version_key(version) > version_key(newest.version):
+        # прежняя неудача к новой версии не относится — автообновление может попробовать снова
+        database.db_session.query(GarageModule).filter_by(kind=kind).update({"update_error": None})
     database.db_session.add(row)
     audit.record("module_firmware.upload", f"Загружена прошивка «{KINDS[kind].label}» {version}")
     database.db_session.commit()

@@ -37,6 +37,7 @@ class Kind:
     check: Callable[[dict], str | None]             # перекрёстная проверка, текст ошибки
     clean_state: Callable[[dict], dict]             # что оставить из присланного модулем
     clean_manual: Callable[[dict, dict], dict]      # форма ручного режима -> команда
+    is_idle: Callable[[dict], bool]                 # простой: перезагрузка для обновления ничему не помешает
     alarms: dict = field(default_factory=dict)      # код -> текст
     places: dict = field(default_factory=dict)      # место датчика -> подпись
     has_guide: bool = False                         # есть _build_<вид>.html — «Схема и сборка»
@@ -188,6 +189,12 @@ def _clean_boiler_state(raw: dict) -> dict:
     }
 
 
+def _boiler_idle(state: dict) -> bool:
+    """Котёл холодный и не растапливается: при перезагрузке реле отпускают."""
+    return (state["t"] is not None and state["t"] < 40 and state["rate"] is not None and state["rate"] < 0.1
+            and state["fan"] == 0 and not state["is_manual"] and not state["alarms"])
+
+
 def _clean_boiler_manual(form, config: dict) -> dict:
     def pick(key, high):
         raw = form.get(key, "")
@@ -198,7 +205,7 @@ def _clean_boiler_manual(form, config: dict) -> dict:
 
 BOILER = Kind(
     code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS,
-    check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual,
+    check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual, is_idle=_boiler_idle,
     places=_BOILER_PLACES, has_guide=True,
     groups=(
         ("Отопление", (
@@ -278,6 +285,11 @@ BOILER = Kind(
             Field("rate_fast", "Быстрый рост от", 0.9, min=0.05, max=20, unit="°C/мин", device=False),
             Field("volume", "Воды в котле и системе", 0, "int", min=0, max=10000, unit="л", device=False,
                   hint="Покажем, сколько лишнего тепла не снимает отопление. 0 — не показывать."),
+        )),
+        ("Обновление прошивки", (
+            Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
+                  hint="Только при простое: котёл холоднее 40 °C и не греется, калорифер выключен, нет тревог и ручного "
+                       "режима. Не вышло — повтор только кнопкой или со следующей версией."),
         )),
         ("Датчики", tuple(_sensor_fields())),
         ("Подключение", (

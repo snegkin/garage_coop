@@ -432,6 +432,45 @@ def test_kind_labels_have_english():
     assert not missing
 
 
+def test_auto_update_waits_for_idle(client, db, token):
+    _add_firmware(db)
+    module = _module(db)
+    url = f"/garage-modules/{module.id}"
+    cold = _state(24.0, fan=0, rate=0.0, pump_on=False)
+
+    def offered(state=cold, **data):
+        return "update" in _sync(client, token, state=state, **data).get_json()
+    assert not offered()                                        # не разрешили
+    client.post(f"{url}/settings", data=_form(auto_update="1"))
+    for busy in ({"t": 64.5}, {"t": None}, {"fan": 1}, {"rate": 0.4}, {"rate": None}, {"alarms": ["frost"]},
+                 {"manual": {"fan": 0, "pump": -1}}):
+        assert not offered({**cold, **busy}), busy
+    assert not offered({})                                      # показаний ещё нет
+    client.post(f"{url}/manual", data={"hours": "1", "pump": "1"})
+    assert not offered()                                        # команда ещё не дошла до модуля
+    client.post(f"{url}/manual", data={"hours": "1"})
+    assert offered()
+    assert not offered(version="1.1.0") and not offered(version="1.1.0")
+    assert _module(db).update_error is None
+
+
+def test_auto_update_stops_after_failure(client, db, token):
+    first = _add_firmware(db)
+    module = _module(db)
+    client.post(f"/garage-modules/{module.id}/settings", data=_form(auto_update="1"))
+    cold = _state(24.0, fan=0, rate=0.0, pump_on=False)
+    offer = _sync(client, token, state=cold).get_json()["update"]
+    client.get(offer["path"], headers={"Authorization": f"Bearer {token}"})
+    for _i in range(3):                                         # откатился — по кругу не ставим
+        assert "update" not in _sync(client, token, state=cold).get_json()
+    login(client, "admin2", "pass12345")
+    _upload(client, _image(version="1.0.5"))                    # старее неудачной
+    assert "update" not in _sync(client, token, state=cold).get_json()
+    _upload(client, _image(version="1.2.0"))
+    offer = _sync(client, token, state=cold).get_json()["update"]
+    assert offer["version"] == "1.2.0" and offer["path"] != f"/device-api/firmware/{first.id}"
+
+
 def test_firmware_reads_every_setting():
     """Ключи настроек на сайте и в прошивке — одни и те же."""
     import pathlib

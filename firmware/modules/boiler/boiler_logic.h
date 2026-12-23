@@ -49,12 +49,12 @@ struct Config {
   float flow_hold = 600;   // с, прежде чем тревожить
 
   // Датчики давления и протока (по желанию)
-  float pressure_max = 5;       // бар при 4,5 В
-  float pressure_zero = 0;      // бар, поправка
   float pressure_low = 0.3f;    // бар: ниже — тревога; 0 — не следить
   float pressure_high = 1.3f;   // бар: выше — тревога; 0 — не следить
   float stall_min = 3;          // л/мин: меньше — протока нет
   float stall_hold = 60;        // с при включённом насосе, прежде чем тревожить
+  float filter_clean = 0;       // бар: перепад на чистой сетке фильтра
+  float filter_rise = 0.1f;     // бар сверх чистого — пора чистить
 };
 
 struct Manual {
@@ -108,22 +108,23 @@ inline void sanitize(Config& c) {
   c.flow_from = clampf(c.flow_from, 40, 110);
   c.flow_gap = clampf(c.flow_gap, 5, 60);
   c.flow_hold = clampf(c.flow_hold, 60, 3600);
-  c.pressure_max = clampf(c.pressure_max, 1, 25);
-  c.pressure_zero = clampf(c.pressure_zero, -2, 2);
   c.pressure_low = clampf(c.pressure_low, 0, 25);
   c.pressure_high = clampf(c.pressure_high, 0, 25);
   c.stall_min = clampf(c.stall_min, 0.1f, 100);
   c.stall_hold = clampf(c.stall_hold, 10, 900);
+  c.filter_clean = clampf(c.filter_clean, 0, 1);
+  c.filter_rise = clampf(c.filter_rise, 0.02f, 1);
   c.sensor_timeout = clampf(c.sensor_timeout, 5, 120);
   if (c.fail_stage < 0) c.fail_stage = 0;
   if (c.fail_stage > c.speeds) c.fail_stage = c.speeds;
 }
 
-// Датчик 0,5–4,5 В: напряжение -> бар. NAN — обрыв или замыкание.
-inline float pressureOf(float volts, const Config& c) {
+// Датчик 0,5–4,5 В: напряжение -> бар; max — бар при 4,5 В, zero — поправка.
+// Чуть ниже нуля не обрезаем: для перепада на фильтре важна и эта разница.
+// NAN — обрыв или замыкание.
+inline float pressureOf(float volts, float max, float zero) {
   if (!(volts > 0.3f && volts < 4.7f)) return NAN;
-  const float bar = (volts - 0.5f) / 4 * c.pressure_max + c.pressure_zero;
-  return bar > 0 ? bar : 0;
+  return (volts - 0.5f) / 4 * max + zero;
 }
 
 // Давление и проток: только тревоги, насосами и вентилятором не управляют.
@@ -133,9 +134,10 @@ class LoopGuard {
     bool low = false, high = false, sensor = false, stalled = false;
   };
 
-  void pressure(const Config& c, float bar, float dt) {
+  // bar — первый датчик, по нему пороги; any_lost — молчит любой из датчиков
+  void pressure(const Config& c, float bar, bool any_lost, float dt) {
     const bool lost = std::isnan(bar);
-    a_.sensor = held(sensor_s_, lost, dt, HOLD);
+    a_.sensor = held(sensor_s_, lost || any_lost, dt, HOLD);
     a_.low = held(low_s_, !lost && c.pressure_low > 0 && bar < c.pressure_low + (a_.low ? BAND : 0), dt, HOLD);
     a_.high = held(high_s_, !lost && c.pressure_high > 0 && bar > c.pressure_high - (a_.high ? BAND : 0), dt, HOLD);
   }
@@ -153,6 +155,48 @@ class LoopGuard {
   }
   Alarms a_;
   float sensor_s_ = 0, low_s_ = 0, high_s_ = 0, stall_s_ = 0;
+};
+
+// Засор сетки фильтра по двум датчикам давления, до и после неё. Датчики врут
+// друг относительно друга сильнее, чем чистая сетка держит воду, поэтому их
+// разницу при стоящих насосах запоминаем и вычитаем.
+class FilterWatch {
+ public:
+  // running — включён основной насос; still — вода стоит, все насосы выключены
+  void update(const Config& c, float before, float after, bool running, bool still, float dt) {
+    if (std::isnan(before) || std::isnan(after)) {
+      still_s_ = run_s_ = bad_s_ = 0;
+      dp_ = NAN;
+      return;
+    }
+    const float diff = before - after;
+    still_s_ = still ? still_s_ + dt : 0;
+    run_s_ = running ? run_s_ + dt : 0;
+    if (still_s_ >= SETTLE_STILL && std::fabs(diff) <= ZERO_MAX)
+      zero_ = std::isnan(zero_) ? diff : zero_ + (diff - zero_) * control::clampf(dt / SMOOTH, 0, 1);
+    if (run_s_ < SETTLE_RUN || std::isnan(zero_)) {  // насос стоит — помним последнее
+      bad_s_ = 0;
+      return;
+    }
+    const float now = diff - zero_;
+    dp_ = std::isnan(dp_) ? now : dp_ + (now - dp_) * control::clampf(dt / SMOOTH, 0, 1);
+    bad_s_ = dp_ > c.filter_clean + c.filter_rise ? bad_s_ + dt : 0;
+    if (bad_s_ >= HOLD) dirty_ = true;
+    if (dp_ < c.filter_clean + 0.8f * c.filter_rise) dirty_ = false;
+  }
+  float dp() const { return dp_; }      // бар; NAN — ещё не измерен
+  bool dirty() const { return dirty_; }
+  float zero() const { return zero_; }  // бар; NAN — насосы ещё не стояли
+  void reset(float zero = NAN) {
+    *this = {};
+    zero_ = zero;
+  }
+
+ private:
+  static constexpr float SETTLE_STILL = 60, SETTLE_RUN = 30, SMOOTH = 30, HOLD = 300;  // с
+  static constexpr float ZERO_MAX = 0.5f;  // бар: больше — уже не погрешность
+  float zero_ = NAN, dp_ = NAN, still_s_ = 0, run_s_ = 0, bad_s_ = 0;
+  bool dirty_ = false;
 };
 
 class Controller {

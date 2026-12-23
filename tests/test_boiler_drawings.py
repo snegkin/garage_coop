@@ -6,7 +6,7 @@ import pytest
 
 from app import boiler_drawings as bd
 
-BUILDS = [bd.Build(*args) for args in itertools.product(bd.HEATING, range(4), (False, True), ("none", "contact", "pulse"))]
+BUILDS = [bd.Build(*args) for args in itertools.product(bd.HEATING, range(4), range(4), ("none", "contact", "pulse"))]
 
 
 def test_board_nets_in_every_variant():
@@ -18,7 +18,7 @@ def test_check_notices_a_broken_wire(monkeypatch):
     wires = bd.route()
     monkeypatch.setattr(bd, "route", lambda: wires[1:])
     with pytest.raises(AssertionError, match="обрыв"):
-        bd.check(bd.Build("both", 3, True, "pulse"))
+        bd.check(bd.Build("both", 3, 3, "pulse"))
 
 
 def test_check_notices_a_short(monkeypatch):
@@ -52,4 +52,5 @@ def test_pin_numbers_match_firmware():
     by_net = {net: pin for pin, (net, _tag) in bd.PIN_NET.items()}
     assert [by_net[n] for n in ("I1", "I2", "I3")] == pins("PIN_FAN")[:3]
     assert [by_net[n] for n in ("P2", "P3", "P4")] == pins("PIN_EXTRA")
-    assert [[by_net[n]] for n in ("I4", "D", "A", "F")] == [pins(n) for n in ("PIN_PUMP", "PIN_SENSORS", "PIN_PRESSURE", "PIN_FLOW")]
+    assert [[by_net[n]] for n in ("I4", "D", "F")] == [pins(n) for n in ("PIN_PUMP", "PIN_SENSORS", "PIN_FLOW")]
+    assert [by_net[n] for n in ("A1", "A2", "A3")] == pins("PIN_PRESSURE")

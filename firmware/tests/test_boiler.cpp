@@ -340,20 +340,21 @@ static void extra_flow() {
 
 static void loop_guard() {
   Config c;
-  CHECK(std::abs(pressureOf(0.5f, c)) < 0.001f && std::abs(pressureOf(2.5f, c) - 2.5f) < 0.001f);
-  CHECK(pressureOf(0.45f, c) == 0);                   // чуть ниже нуля — ноль
-  CHECK(std::isnan(pressureOf(0, c)) && std::isnan(pressureOf(5, c)) && std::isnan(pressureOf(NAN, c)));
-  c.pressure_zero = 0.1f;
-  CHECK(std::abs(pressureOf(1.3f, c) - 1.1f) < 0.001f);
+  CHECK(std::abs(pressureOf(0.5f, 5, 0)) < 0.001f && std::abs(pressureOf(2.5f, 5, 0) - 2.5f) < 0.001f);
+  CHECK(pressureOf(0.45f, 5, 0) < 0);                 // нужно для перепада
+  CHECK(std::isnan(pressureOf(0, 5, 0)) && std::isnan(pressureOf(5, 5, 0)) && std::isnan(pressureOf(NAN, 5, 0)));
+  CHECK(std::abs(pressureOf(1.3f, 5, 0.1f) - 1.1f) < 0.001f);
 
   LoopGuard g;
-  auto press = [&](float bar, int s) { while (s--) g.pressure(c, bar, 1); return g.alarms(); };
+  auto press = [&](float bar, int s) { while (s--) g.pressure(c, bar, false, 1); return g.alarms(); };
   CHECK(!press(0.2f, 29).low && press(0.2f, 1).low);
   CHECK(press(0.32f, 1).low && !press(0.36f, 1).low);  // отпускает с запасом
   CHECK(!press(1.4f, 29).high && press(1.4f, 1).high && press(1.27f, 1).high && !press(1.2f, 1).high);
   LoopGuard::Alarms a = press(NAN, 30);
   CHECK(a.sensor && !a.low && !a.high);
   CHECK(!press(1, 1).sensor);
+  for (int i = 0; i < 30; i++) g.pressure(c, 1, true, 1);  // молчит второй датчик
+  CHECK(g.alarms().sensor && !press(1, 1).sensor);
   c.pressure_low = c.pressure_high = 0;
   a = press(0, 100);
   CHECK(!a.low && !press(5, 100).high);
@@ -361,6 +362,50 @@ static void loop_guard() {
   auto flow = [&](bool flowing, bool pump, int s) { while (s--) g.flow(c, flowing, pump, 1); return g.alarms().stalled; };
   CHECK(!flow(false, false, 500) && !flow(false, true, 59) && flow(false, true, 1));
   CHECK(!flow(true, true, 1) && !flow(false, true, 59) && !flow(false, false, 1));
+}
+
+static void filter_watch() {
+  Config c;
+  c.filter_rise = 0.1f;
+  FilterWatch f;
+  // второй датчик занижает на 0,08 бар; dp — настоящий перепад
+  auto run = [&](float dp, bool pump, int s) { while (s--) f.update(c, 1, 0.92f - dp, pump, !pump, 1); };
+  run(0.03f, true, 600);
+  CHECK(std::isnan(f.dp()) && !f.dirty());  // погрешность ещё неизвестна
+  run(0, false, 59);
+  CHECK(std::isnan(f.zero()));
+  run(0, false, 60);
+  CHECK(std::abs(f.zero() - 0.08f) < 0.001f);
+  run(0.03f, true, 29);
+  CHECK(std::isnan(f.dp()));
+  run(0.03f, true, 300);
+  CHECK(std::abs(f.dp() - 0.03f) < 0.002f && !f.dirty());
+
+  run(0.15f, true, 250);
+  CHECK(!f.dirty());
+  run(0.15f, true, 150);
+  CHECK(f.dirty());
+  run(0, false, 3000);
+  CHECK(f.dirty() && std::abs(f.dp() - 0.15f) < 0.002f && std::abs(f.zero() - 0.08f) < 0.001f);  // стоит — помним
+  run(0.09f, true, 300);
+  CHECK(f.dirty());  // с запасом
+  run(0.03f, true, 300);
+  CHECK(!f.dirty());
+
+  c.filter_clean = 0.1f;  // чистая сетка сама держит 0,1
+  run(0.15f, true, 1000);
+  CHECK(!f.dirty());
+  run(0.25f, true, 500);
+  CHECK(f.dirty());
+
+  f.update(c, NAN, 1, true, false, 1);
+  CHECK(std::isnan(f.dp()) && std::abs(f.zero() - 0.08f) < 0.001f);
+  f.reset();
+  for (int i = 0; i < 500; i++) f.update(c, 2, 1, false, true, 1);
+  CHECK(std::isnan(f.zero()));  // бар разницы — не погрешность, а закрытый кран
+  f.reset(0.08f);
+  run(0.03f, true, 31);
+  CHECK(std::abs(f.dp() - 0.03f) < 0.002f);  // погрешность — из памяти
 }
 
 static void bad_config() {
@@ -396,6 +441,7 @@ int main() {
   radiators_only();
   extra_flow();
   loop_guard();
+  filter_watch();
   bad_config();
   printf(failed ? "FAILED: %d\n" : "OK\n", failed);
   return failed != 0;

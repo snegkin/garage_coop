@@ -29,7 +29,7 @@ from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, rende
 from . import audit, boiler_drawings, database, features
 from .auth import admin_required, login_required
 from .chat_markup import display_url
-from .i18n import translate as _
+from .i18n import get_locale, translate as _
 from .models import Garage, GarageModule, ModuleFirmware
 from .module_kinds import KINDS
 from .permissions import is_admin
@@ -108,6 +108,7 @@ def card_context(module: GarageModule) -> dict:
         "site_host": display_url(f"https://{request.host}").removeprefix("https://"),
         "pair_code": _pair_code(module), "module": module, "kind": kind, "config": config, "state": state, "temps": temps,
         "online": module.seen_at is not None and now - module.seen_at < ONLINE_TTL,
+        "can_save_filter": can_save_filter(config, state),
         "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,
         "pending": module.token_hash is not None and module.device_rev != module.config_rev,
         "firmware": firmware if firmware and version_key(firmware.version) > version_key(module.version) else None,
@@ -257,6 +258,28 @@ def request_update(module_id):
         module.update_error = None
         database.db_session.commit()
     return jsonify(message="", html=_status_html(module))
+
+
+def can_save_filter(config: dict, state: dict | None) -> bool:
+    """Насос работает, перепад на фильтре измерен, а чистый ещё не записан."""
+    return bool(state and state.get("pump_on") and state.get("dp") is not None and not config.get("filter_clean")
+                and "filter" not in state["alarms"])
+
+
+@bp.route("/<int:module_id>/filter-clean", methods=["POST"])
+@login_required
+def save_clean_filter(module_id):
+    """Нынешний перепад на фильтре — перепад чистой сетки."""
+    module = _module(module_id)
+    config, values = config_of(module), {}
+    if can_save_filter(config, json.loads(module.state) if module.state else None):
+        clean = min(max(round(json.loads(module.state)["dp"], 3), 0.001), 1)
+        module.config = json.dumps({**config, "filter_clean": clean}, ensure_ascii=False)
+        module.config_rev += 1
+        database.db_session.commit()
+        text = f"{clean:g}"
+        values["filter_clean"] = text.replace(".", ",") if get_locale() == "ru" else text
+    return jsonify(message="", html=_status_html(module), values=values)
 
 
 # ---------------------------------------------------------------------------

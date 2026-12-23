@@ -29,7 +29,7 @@
 </style>
 <div id="garageModules">
 {% for card in panel.cards %}
-{% with module=card.module, kind=card.kind, config=card.config, state=card.state, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host %}
+{% with module=card.module, kind=card.kind, config=card.config, state=card.state, can_save_filter=card.can_save_filter, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host %}
 {% include "garage_modules/_card.html" %}
 {% endwith %}
 {% endfor %}
@@ -44,7 +44,7 @@
   {% for k in panel.kinds if k.has_guide %}
   {# сразу вариант хозяина, если модуль уже настроен #}
   {% set mine = (panel.cards|selectattr("kind.code", "equalto", k.code)|map(attribute="config")|list + [none])[0] %}
-  {% set variant = {"heating": mine.heating, "pumps": mine.pumps, "pressure": (mine.pressure_sensor != "none")|int, "flow": mine.flow_sensor} if mine else {} %}
+  {% set variant = {"heating": mine.heating, "pumps": mine.pumps, "pressure": mine.pressure_sensors, "flow": mine.flow_sensor} if mine else {} %}
   <div class="col-auto"><a class="btn btn-outline-secondary" href="{{ url_for('garage_modules.build_guide', code=k.code, **variant) }}"><i class="bi bi-tools" aria-hidden="true"></i> {{ _("Схема и сборка") }}{% if panel.kinds|length > 1 %}: {{ _(k.label) }}{% endif %}</a></div>
   {% endfor %}
 </form>
@@ -112,7 +112,13 @@
       var button = e.target.closest("[data-module-update]");
       if (!button) return;
       button.disabled = true;
-      post(button.dataset.moduleUpdate).then(function (data) { showStatus(card, data.html); })
+      post(button.dataset.moduleUpdate).then(function (data) {
+          showStatus(card, data.html);
+          // Форма настроек открыта на той же странице — иначе сохранит прежнее.
+          Object.keys(data.values || {}).forEach(function (key) {
+            card.querySelectorAll('[name="' + key + '"]').forEach(function (input) { input.value = data.values[key]; });
+          });
+        })
         .catch(function () { button.disabled = false; });
     });
   });

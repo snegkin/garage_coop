@@ -98,8 +98,9 @@ def _sensors(raw) -> list[dict]:
 BOILER_MAX_SPEEDS = 5
 BOILER_MAX_SENSORS = 8
 BOILER_MAX_EXTRA_PUMPS = 3
+BOILER_MAX_PRESSURE = 3
 _WITH_FAN = "heating:heater,both"
-_WITH_PRESSURE = "pressure_sensor:volt"
+_WITH_PRESSURE = "pressure_sensors>=1"
 _SPEED_NAMES = ("Мин", "Норм", "Макс", "Скорость 4", "Скорость 5")
 _SPEED_ON = (60.0, 75.0, 100.0, 105.0, 110.0)
 _BOILER_ALARMS = {
@@ -112,6 +113,14 @@ _BOILER_ALARMS = {
     "pressure_low": "Низкое давление — возможна утечка",
     "pressure_high": "Высокое давление — проверьте расширительный бачок и предохранительный клапан",
     "pressure_sensor": "Датчик давления не отвечает",
+    "filter": "Фильтр забивается — пора чистить сетку",
+}
+_PRESSURE_PLACES = {
+    "filter_in": "До фильтра",
+    "filter_out": "После фильтра",
+    "supply": "Подача",
+    "system": "Система",
+    "other": "Другое",
 }
 
 
@@ -138,6 +147,18 @@ def _sensor_fields():
         yield Field(f"sensor{i + 1}_place", "Где стоит", places[min(i, len(places) - 1)], "choice",
                     choices=tuple(_BOILER_PLACES.items()), show_if=show, col="col-6 col-sm-4")
         yield Field(f"sensor{i + 1}_name", "Своё название", "", "text", show_if=show, col="col-6 col-sm-4")
+
+
+def _pressure_fields():
+    places = list(_PRESSURE_PLACES)
+    for i in range(BOILER_MAX_PRESSURE):
+        n, show = i + 1, f"pressure_sensors>={i + 1}"
+        yield Field(f"press{n}_place", f"Датчик давления {n}: где стоит", places[i], "choice",
+                    choices=tuple(_PRESSURE_PLACES.items()), show_if=show, col="col-12 col-sm-4")
+        yield Field(f"press{n}_max", "Предел датчика", 5.0, min=1, max=25, unit="бар", show_if=show, col="col-6 col-sm-4",
+                    hint="0,5 МПа — это 5 бар." if n == 1 else "")
+        yield Field(f"press{n}_zero", "Поправка давления", 0.0, min=-2, max=2, unit="бар", show_if=show, col="col-6 col-sm-4",
+                    hint="Прибавляется к показаниям: сверить с манометром." if n == 1 else "")
 
 
 def _pump_fields():
@@ -170,10 +191,13 @@ def _check_boiler(v: dict) -> str | None:
         return _("Один и тот же датчик выбран в двух местах.")
     if sum(place == "heater_in" for _sensor, place in chosen) > 1:
         return _("На входе калорифера может быть только один датчик.")
-    if v["pressure_sensor"] != "none" and v["pressure_high"]:
+    around = [v[f"press{i + 1}_place"] for i in range(v["pressure_sensors"])]
+    if around.count("filter_in") > 1 or around.count("filter_out") > 1:
+        return _("До фильтра и после него — по одному датчику давления.")
+    if v["pressure_sensors"] and v["pressure_high"]:
         if v["pressure_low"] >= v["pressure_high"]:
             return _("Низкое давление должно быть меньше высокого.")
-        if v["pressure_high"] >= v["pressure_max"]:
+        if v["pressure_high"] >= v["press1_max"]:
             return _("Высокое давление должно быть меньше предела датчика.")
     if v["rate_fast"] <= v["rate_normal"]:
         return _("Быстрый рост должен быть больше обычного.")
@@ -183,7 +207,7 @@ def _check_boiler(v: dict) -> str | None:
 
 
 def _clean_boiler_state(raw: dict) -> dict:
-    alarms, pumps = raw.get("alarms"), raw.get("pumps")
+    alarms, pumps, ps = raw.get("alarms"), raw.get("pumps"), raw.get("ps")
     return {
         "t": _number(raw.get("t"), -55, 125),
         "fan": int(_number(raw.get("fan"), 0, BOILER_MAX_SPEEDS) or 0),
@@ -191,7 +215,9 @@ def _clean_boiler_state(raw: dict) -> dict:
         "pump_on": raw.get("pump_on") is True,
         # насосы 2–4; прошивка до 1.2.0 их не присылает
         "pumps": [on is True for on in pumps[:BOILER_MAX_EXTRA_PUMPS]] if isinstance(pumps, list) else [],
-        "p": _number(raw.get("p"), 0, 30),            # бар
+        # бар; прошивка до 1.4.0 их не присылает
+        "ps": [_number(p, 0, 30) for p in ps[:BOILER_MAX_PRESSURE]] if isinstance(ps, list) else [],
+        "dp": _number(raw.get("dp"), -5, 5),          # бар, перепад на фильтре; при остановке — последний
         "flow": _number(raw.get("flow"), 0, 1000),    # л/мин, только счётчик импульсов
         "flowing": raw.get("flowing") if isinstance(raw.get("flowing"), bool) else None,
         "draw": raw.get("draw") is True,
@@ -206,7 +232,7 @@ def _boiler_idle(state: dict) -> bool:
     """Котёл холодный и не растапливается: при перезагрузке реле отпускают."""
     return (state["t"] is not None and state["t"] < 40 and state["rate"] is not None and state["rate"] < 0.1
             and state["fan"] == 0 and not state["is_manual"]
-            and all(code.startswith("pressure_") for code in state["alarms"]))
+            and all(code.startswith("pressure_") or code == "filter" for code in state["alarms"]))
 
 
 def _clean_boiler_manual(form, config: dict) -> dict:
@@ -267,20 +293,24 @@ BOILER = Kind(
             Field("flow_hold", "Сообщить через", 600, "int", min=60, max=3600, unit="сек"),
         )),
         ("Давление и проток", (
-            Field("pressure_sensor", "Датчик давления", "none", "choice",
-                  choices=(("none", "Нет"), ("volt", "Есть, выход 0,5–4,5 В")),
-                  hint="Вывод 3, через делитель. Нужна прошивка 1.3.0 или новее."),
-            Field("pressure_max", "Предел датчика", 5.0, min=1, max=25, unit="бар", show_if=_WITH_PRESSURE,
-                  hint="0,5 МПа — это 5 бар."),
-            Field("pressure_zero", "Поправка давления", 0.0, min=-2, max=2, unit="бар", show_if=_WITH_PRESSURE,
-                  hint="Прибавляется к показаниям: сверить с манометром."),
+            Field("pressure_sensors", "Датчиков давления", 0, "int", min=0, max=BOILER_MAX_PRESSURE, col="col-12",
+                  hint="Выход 0,5–4,5 В, выводы 3, 5 и 7, через делители. С датчиками до и после фильтра модуль "
+                       "следит за засором сетки. Нужна прошивка 1.4.0 или новее."),
+            *_pressure_fields(),
             Field("pressure_low", "Низкое давление", 0.3, min=0, max=25, unit="бар", show_if=_WITH_PRESSURE,
-                  hint="Ниже полминуты — тревога. 0 — не следить."),
+                  hint="По датчику 1. Ниже полминуты — тревога. 0 — не следить."),
             Field("pressure_high", "Высокое давление", 1.3, min=0, max=25, unit="бар", show_if=_WITH_PRESSURE,
-                  hint="Выше полминуты — тревога. Ставить ниже предохранительного клапана. 0 — не следить."),
+                  hint="По датчику 1. Выше полминуты — тревога. Ставить ниже предохранительного клапана. 0 — не следить."),
+            Field("filter_rise", "Фильтр пора чистить, если перепад вырос на", 0.1, min=0.02, max=1, unit="бар",
+                  show_if="pressure_sensors>=2",
+                  hint="Нужны датчики «До фильтра» и «После фильтра». Их разницу при стоящих насосах модуль "
+                       "считает погрешностью и вычитает сам."),
+            Field("filter_clean", "Перепад на чистом фильтре", 0.0, min=0, max=1, unit="бар",
+                  show_if="pressure_sensors>=2",
+                  hint="Запоминается кнопкой под схемой, когда сетка чистая, а насос работает."),
             Field("flow_sensor", "Датчик протока", "none", "choice",
                   choices=(("none", "Нет"), ("contact", "Реле протока, контакт"), ("pulse", "Счётчик импульсов")),
-                  hint="Вывод 5. Ставить на трубу основного насоса. Нужна прошивка 1.3.0 или новее."),
+                  hint="Вывод 39. Ставить на трубу основного насоса. Нужна прошивка 1.4.0 или новее."),
             Field("flow_pulses", "Импульсов на литр", 396.0, min=1, max=10000, show_if="flow_sensor:pulse",
                   hint="Из описания датчика. Если там «F = 6,6 × Q», умножить 6,6 на 60."),
             Field("stall_min", "Протока нет, если меньше", 3.0, min=0.1, max=100, unit="л/мин",
@@ -325,7 +355,7 @@ BOILER = Kind(
         ("Обновление прошивки", (
             Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
                   hint="Только при простое: котёл холоднее 40 °C и не греется, калорифер выключен, нет ручного режима "
-                       "и тревог, кроме давления. Не вышло — повтор только кнопкой или со следующей версией."),
+                       "и тревог, кроме давления и фильтра. Не вышло — повтор только кнопкой или со следующей версией."),
         )),
         ("Датчики", tuple(_sensor_fields())),
         ("Подключение", (

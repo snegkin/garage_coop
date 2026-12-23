@@ -20,7 +20,7 @@ class Build:
     """Что собирает человек."""
     heating: str = "heater"     # heater | radiators | both
     pumps: int = 0              # кроме основного, 0..3
-    pressure: bool = False
+    pressure: int = 0           # датчиков, 0..3
     flow: str = "none"          # none | contact | pulse
 
     @property
@@ -30,7 +30,7 @@ class Build:
     @property
     def args(self) -> dict:
         """Вариант — в адрес страницы."""
-        return {"heating": self.heating, "pumps": self.pumps, "pressure": int(self.pressure), "flow": self.flow}
+        return {"heating": self.heating, "pumps": self.pumps, "pressure": self.pressure, "flow": self.flow}
 
     @property
     def second_relay(self) -> bool:
@@ -40,14 +40,14 @@ class Build:
     def tags(self) -> frozenset:
         """Какие части платы нужны."""
         return frozenset({"base"} | ({"fan"} if self.fan else set()) | {f"p{n}" for n in range(2, self.pumps + 2)}
-                         | ({"mod2"} if self.second_relay else set()) | ({"pressure"} if self.pressure else set())
+                         | ({"mod2"} if self.second_relay else set()) | {f"pr{n}" for n in range(1, self.pressure + 1)}
                          | ({"flow"} if self.flow != "none" else set()))
 
     @property
     def relays(self) -> list[tuple]:
         """(модуль реле, вход, реле, вывод WeMos, что включает)."""
         rows = [(1, "IN1", "K1", "33", "мин"), (1, "IN2", "K2", "35", "норм"), (1, "IN3", "K3", "37", "макс")] if self.fan else []
-        extra = [((2, f"IN{i + 1}", f"K{i + 5}") if self.fan else (1, f"IN{i + 1}", f"K{i + 1}")) + (("7", "9", "11")[i], f"насос {i + 2}")
+        extra = [((2, f"IN{i + 1}", f"K{i + 5}") if self.fan else (1, f"IN{i + 1}", f"K{i + 1}")) + (("9", "11", "12")[i], f"насос {i + 2}")
                  for i in range(self.pumps)]
         main = (1, "IN4", "K4", "18", "основной насос")
         return sorted([*rows, main, *extra])
@@ -170,8 +170,8 @@ def low(build: Build) -> str:
 def loop(build: Build) -> str:
     """Датчики давления и протока."""
     s = Sheet()
-    flow_y = 285 if build.pressure else 90 if build.flow == "pulse" else 50
-    h = (flow_y + 185) if build.flow != "none" else 290
+    flow_y = 60 + 200 * build.pressure if build.pressure else 90 if build.flow == "pulse" else 50
+    h = (flow_y + 185) if build.flow != "none" else 25 + 200 * build.pressure
     s.zone(1000, h, LOW)
     s.box(20, 25, 140, h - 50)
     s.text(90, h - 40, "WeMos S2 Mini", "middle", 15, True)
@@ -179,23 +179,25 @@ def loop(build: Build) -> str:
     def pins(rows):
         for y, name in rows:
             s.text(150, y + 5, name, "end", 15, True)
-    if build.pressure:
-        pins(((60, "VBUS"), (135, "3"), (210, "GND")))
-        s.box(690, 30, 290, 205)
-        s.text(970, 65, "Датчик давления", "end", 16, True)
-        s.text(970, 87, "0,5–4,5 В, питание 5 В", "end", 13)
-        for y, name in ((60, "+5 В"), (135, "сигнал"), (210, "GND")):
-            s.text(702, y + 5, name)
-        s.wire(V5, (160, 60), (690, 60)), s.wire(G, (160, 210), (690, 210))
-        s.wire(SIG, (160, 135), (470, 135)), s.wire(SIG, (520, 135), (690, 135))
-        s.part(470, 128, 50, 14), s.text(495, 118, "R9 10 кОм", "middle", 13)
-        s.dot(SIG, 390, 135), s.wire(SIG, (390, 135), (390, 150)), s.part(383, 150, 14, 40)
-        s.wire(G, (390, 190), (390, 210)), s.dot(G, 390, 210), s.text(405, 175, "R10 10 кОм", z=13)
-        s.dot(SIG, 260, 135), s.wire(SIG, (260, 135), (260, 165)), s.path("M246 165h28M246 173h28")
-        s.wire(G, (260, 173), (260, 210)), s.dot(G, 260, 210), s.text(282, 175, "C9 0,1 мкФ", z=13)
+    for k in range(build.pressure):
+        y, (r1, r2, c) = 50 + 200 * k, (("R9", "R10", "C9"), ("R12", "R13", "C10"), ("R14", "R15", "C11"))[k]
+        pins(((y, "VBUS"), (y + 65, ("3", "5", "7")[k]), (y + 130, "GND")))
+        s.box(690, y - 25, 290, 180)
+        s.text(970, y + 5, f"Датчик давления {k + 1}", "end", 16, True)
+        s.text(970, y + 27, "0,5–4,5 В, питание 5 В", "end", 13)
+        for dy, name in ((0, "+5 В"), (65, "сигнал"), (130, "GND")):
+            s.text(702, y + dy + 5, name)
+        s.wire(V5, (160, y), (690, y)), s.wire(G, (160, y + 130), (690, y + 130))
+        y += 65
+        s.wire(SIG, (160, y), (470, y)), s.wire(SIG, (520, y), (690, y))
+        s.part(470, y - 7, 50, 14), s.text(495, y - 17, f"{r1} 10 кОм", "middle", 13)
+        s.dot(SIG, 390, y), s.wire(SIG, (390, y), (390, y + 13)), s.part(383, y + 13, 14, 38)
+        s.wire(G, (390, y + 51), (390, y + 65)), s.dot(G, 390, y + 65), s.text(405, y + 37, f"{r2} 10 кОм", z=13)
+        s.dot(SIG, 260, y), s.wire(SIG, (260, y), (260, y + 28)), s.path(f"M246 {y + 28}h28M246 {y + 36}h28")
+        s.wire(G, (260, y + 36), (260, y + 65)), s.dot(G, 260, y + 65), s.text(282, y + 38, f"{c} 0,1 мкФ", z=13)
     if build.flow != "none":
         y, pulse = flow_y, build.flow == "pulse"
-        pins(((y, "3V3"), (y + 60, "5"), (y + 115, "GND")))
+        pins(((y, "3V3"), (y + 60, "39"), (y + 115, "GND")))
         s.box(690, y - 25, 290, 165)
         s.text(970, y + 5, "Счётчик протока" if pulse else "Реле протока", "end", 16, True)
         s.text(970, y + 27, "импульсы, питание 5 В" if pulse else "контакт, замкнут при протоке", "end", 13)
@@ -203,14 +205,15 @@ def loop(build: Build) -> str:
         s.wire(V5, (160, y), (390, y), (390, y + 8)), s.part(383, y + 8, 14, 38), s.text(405, y + 32, "R11 4,7 кОм", z=13)
         s.wire(SIG, (390, y + 46), (390, y + 60)), s.dot(SIG, 390, y + 60)
         s.wire(SIG, (160, y + 60), (470, y + 60)), s.wire(SIG, (498, y + 60), (690, y + 60))
-        # анод — к выводу 5, катод (полоска) — к датчику: 5 В на плату не попадут
+        # анод — к выводу 39, катод (полоска) — к датчику: 5 В на плату не попадут
         s.path(f"M470 {y + 47}v26L496 {y + 60}z", 2, "#fff"), s.path(f"M498 {y + 46}v28")
         s.text(484, y + 90, "VD1 1N5819, полоской к датчику", "middle", 13)
         s.wire(G, (160, y + 115), (690, y + 115))
         if pulse:
             s.text(702, y + 32, "+5 В")
             if build.pressure:
-                s.dot(V5, 640, 60), s.wire(V5, (640, 60), (640, y + 27), (690, y + 27))
+                top = 50 + 200 * (build.pressure - 1)
+                s.dot(V5, 640, top), s.wire(V5, (640, top), (640, y + 27), (690, y + 27))
             else:
                 pins(((50, "VBUS"),))
                 s.wire(V5, (160, 50), (640, 50), (640, y + 27), (690, y + 27))
@@ -319,30 +322,33 @@ SNUBBER = ('<svg viewBox="0 0 560 120" xmlns="http://www.w3.org/2000/svg" font-f
 
 COLS, ROWS = 30, 24
 COLOR = {"V3": "#c2188f", "D": "#d98200", "G": "#222222", "V5": "#d01f1f", "I1": "#1769c2", "I2": "#7a3fc0", "I3": "#0c8f8f",
-         "I4": "#2e9e3f", "P2": "#8a5a2b", "P3": "#5b6b7a", "P4": "#a0467a", "A": "#3b7a57", "AS": "#7ba23f", "F": "#4a5fb0", "FS": "#35a0c8"}
+         "I4": "#2e9e3f", "P2": "#8a5a2b", "P3": "#5b6b7a", "P4": "#a0467a", "A1": "#3b7a57", "AS1": "#7ba23f", "A2": "#1f5f8b", "AS2": "#c46a3a",
+         "A3": "#6b4fa0", "AS3": "#b08a1e", "F": "#4a5fb0", "FS": "#35a0c8"}
+ORDER = ("base", "fan", "p4", "flow", "pr1", "mod2", "p2", "pr2", "pr3", "p3")   # очередь прокладки: не в любой всё помещается
 LEFT, RIGHT, FIRST = 11, 20, 13                 # ряды гнёзд WeMos и строка первого вывода
 RIGHT_PINS = ["39", "37", "35", "33", "18", "16", "GND", "VBUS"]
 LEFT_PINS = ["EN", "3", "5", "7", "9", "11", "12", "3V3"]
 INNER_RIGHT = ["40", "38", "36", "34", "21", "17", "GND", "15"]     # не паяются
 INNER_LEFT = ["1", "2", "4", "6", "8", "10", "13", "14"]
 PIN_NET = {"37": ("I3", "fan"), "35": ("I2", "fan"), "33": ("I1", "fan"), "18": ("I4", "base"), "16": ("D", "base"),
-           "GND": ("G", "base"), "VBUS": ("V5", "base"), "3V3": ("V3", "base"), "7": ("P2", "p2"), "9": ("P3", "p3"),
-           "11": ("P4", "p4"), "3": ("A", "pressure"), "5": ("F", "flow")}
+           "GND": ("G", "base"), "VBUS": ("V5", "base"), "3V3": ("V3", "base"), "9": ("P2", "p2"), "11": ("P3", "p3"),
+           "12": ("P4", "p4"), "3": ("A1", "pr1"), "5": ("A2", "pr2"), "7": ("A3", "pr3"), "39": ("F", "flow")}
 # клемма: (отверстие, цепь, подпись, для чего)
 TERMINALS = [
-    *[((7 + 6 * k + 2 * j, 2), net, label, "base") for k in range(3) for j, (net, label) in enumerate((("V3", "3V3"), ("D", "данные"), ("G", "GND")))],
-    ((3, 3), "V5", "+5 В", "pressure"), ((3, 5), "AS", "сигнал", "pressure"), ((3, 7), "G", "GND", "pressure"),
-    ((3, 9), "V5", "+5 В", "flow"), ((3, 11), "FS", "сигнал", "flow"), ((3, 13), "G", "GND", "flow"),
-    ((3, 15), "P2", "7", "p2"), ((3, 17), "P3", "9", "p3"), ((3, 19), "P4", "11", "p4"),
-    ((3, 21), "G", "DC−", "mod2"), ((3, 23), "V5", "DC+", "mod2"),
+    *[((9 + 6 * k + 2 * j, 2), net, label, "base") for k in range(3) for j, (net, label) in enumerate((("V3", "3V3"), ("D", "данные"), ("G", "GND")))],
+    *[((3, 6 * k + 2 * j + 1), net, label, f"pr{k + 1}") for k in range(3) for j, (net, label) in enumerate((("V5", "+5 В"), (f"AS{k + 1}", "сигнал"), ("G", "GND")))],
+    ((3, 19), "P2", "9", "p2"), ((3, 21), "P3", "11", "p3"), ((3, 23), "P4", "12", "p4"),
+    ((6, 23), "G", "DC−", "mod2"), ((8, 23), "V5", "DC+", "mod2"),
+    ((28, 3), "V5", "+5 В", "flow"), ((28, 5), "FS", "сигнал", "flow"), ((28, 7), "G", "GND", "flow"),
     ((28, 9), "I3", "IN3", "fan"), ((28, 11), "I2", "IN2", "fan"), ((28, 13), "I1", "IN1", "fan"), ((28, 15), "I4", "IN4", "base"),
     ((28, 17), "G", "DC−", "base"), ((28, 19), "V5", "DC+", "base"), ((28, 21), "V5", "+5 В", "base"), ((28, 23), "G", "−", "base"),
 ]
 # деталь: (имя, отверстие и цепь, отверстие и цепь, для чего); у VD1 второй вывод — катод, у C5 первый — плюс
 PARTS = [("R5", (12, 6), "V3", (15, 6), "D", "base"), ("C5", (24, 20), "V5", (24, 22), "G", "base"),
-         ("R9", (9, 5), "A", (6, 5), "AS", "pressure"), ("R10", (9, 7), "A", (6, 7), "G", "pressure"),
-         ("C9", (9, 9), "A", (7, 9), "G", "pressure"), ("VD1", (9, 11), "F", (6, 11), "FS", "flow"),
-         ("R11", (9, 13), "F", (6, 13), "V3", "flow")]
+         *[part for k, (r1, r2, c) in enumerate((("R9", "R10", "C9"), ("R12", "R13", "C10"), ("R14", "R15", "C11"))) for part in (
+             (r1, (9, 4 + 6 * k), f"A{k + 1}", (6, 4 + 6 * k), f"AS{k + 1}", f"pr{k + 1}"), (r2, (9, 6 + 6 * k), f"A{k + 1}", (6, 6 + 6 * k), "G", f"pr{k + 1}"),
+             (c, (9, 8 + 6 * k), f"A{k + 1}", (7, 8 + 6 * k), "G", f"pr{k + 1}"))],
+         ("VD1", (22, 6), "F", (25, 6), "FS", "flow"), ("R11", (22, 8), "F", (25, 8), "V3", "flow")]
 
 
 def hole(c: int, r: int) -> str:
@@ -367,7 +373,7 @@ def parse(args) -> Build:
     """Вариант из адреса страницы; непонятное — по умолчанию."""
     pumps = args.get("pumps", "")
     return Build(heating=args.get("heating") if args.get("heating") in HEATING else "heater",
-                 pumps=int(pumps) if pumps in ("1", "2", "3") else 0, pressure=args.get("pressure") == "1",
+                 pumps=int(pumps) if pumps in ("1", "2", "3") else 0, pressure=int(args["pressure"]) if args.get("pressure") in ("1", "2", "3") else 0,
                  flow=args.get("flow") if args.get("flow") in ("contact", "pulse") else "none")
 
 
@@ -379,12 +385,17 @@ def _cells(path):
     return out
 
 
+def _always_with(tag: str) -> set:
+    """Что на плате есть всегда, когда есть tag: второго датчика не бывает без первого."""
+    return {"base", tag} | {tag[:-1] + str(n) for n in range(1, int(tag[-1])) if tag[:-1] in ("p", "pr")} if tag[-1].isdigit() else {"base", tag}
+
+
 @functools.lru_cache(maxsize=1)
 def route() -> tuple:
     """Проводники: ((цепь, для чего, (точки…)), …).
 
     Чужие провода — только поперёк и без точки соединения. Необязательные
-    части присоединяются лишь к основной разводке или к своей же, поэтому
+    части присоединяются лишь к тому, что есть всегда вместе с ними, поэтому
     без любой из них остальное остаётся целым."""
     board = pads()
     used = {}      # клетка -> [(цепь, для чего, направления)]
@@ -397,7 +408,7 @@ def route() -> tuple:
         return all(set(dirs) == {("v" if move == "h" else "h")} for _n, _t, dirs in used.get(cell, ()))
 
     def connect(start, net, tag):
-        own = {"base", tag}
+        own = _always_with(tag)
         goals = {h for h, (n, t) in board.items() if n == net and t in own and h in linked}
         goals |= {cell for cell, items in used.items() if cell not in board and len(items) == 1
                   and items[0][0] == net and items[0][1] in own}
@@ -427,7 +438,7 @@ def route() -> tuple:
         raise AssertionError(f"не проложить {net} из {hole(*start)}")
 
     linked = set()
-    for tag in ("base", "fan", "p2", "p3", "p4", "flow", "pressure", "mod2"):
+    for tag in ORDER:
         for net in COLOR:
             todo = [h for h, (n, t) in board.items() if n == net and t == tag]
             if tag == "base" and todo or not any(board[h][0] == net for h in linked):
@@ -442,7 +453,7 @@ def route() -> tuple:
                 wires.append((net, tag, tuple(points)))
                 for i, cell in enumerate(path):
                     dirs = {("h" if a[1] == b[1] else "v") for a, b in zip(path[max(i - 1, 0):i + 1], path[max(i - 1, 0) + 1:i + 2])}
-                    old = next((e for e in used.get(cell, []) if e[0] == net and (e[1] in ("base", tag))), None)
+                    old = next((e for e in used.get(cell, []) if e[0] == net and e[1] in _always_with(tag)), None)
                     if old:
                         old[2].update(dirs | {"h", "v"})
                     else:
@@ -515,10 +526,10 @@ def board(build: Build, back: bool) -> str:
         s.text(x(0.5), y(r) + 4, str(r), "middle", 11, c="#555")
     # корпуса
     for k in range(3):
-        rect(6.1 + 6 * k, 0.5, 11.9 + 6 * k, 3.4, "#bfe0c4")
-    for r1, r2, tag in ((2.1, 7.9, "pressure"), (8.1, 13.9, "flow")):
-        rect(1.4, r1, 4.35, r2, "#bfe0c4", tag in tags)
-    rect(1.4, 14.1, 4.35, 19.9, "#bfe0c4", "p2" in tags), rect(1.4, 20.1, 4.35, 23.9, "#bfe0c4", "mod2" in tags)
+        rect(8.1 + 6 * k, 0.5, 13.9 + 6 * k, 3.4, "#bfe0c4")
+    for r1, tag in ((0.15, "pr1"), (6.1, "pr2"), (12.1, "pr3"), (18.1, "p2")):
+        rect(1.4, r1, 4.35, r1 + 5.8, "#bfe0c4", tag in tags)
+    rect(5.05, 21.6, 8.95, 24.3, "#bfe0c4", "mod2" in tags), rect(26.7, 2.1, 29.6, 7.9, "#bfe0c4", "flow" in tags)
     rect(26.7, 8.1, 29.6, 13.95, "#bfe0c4", "fan" in tags), rect(26.7, 14.05, 29.6, 19.95, "#bfe0c4"), rect(26.7, 20.05, 29.6, 24, "#f3c6c0")
     rect(LEFT - .5, FIRST - 3, RIGHT + .5, FIRST + 10.5, "#d9cdf0"), rect(14, FIRST + 7.7, 17, FIRST + 11.2, "#ccc")
     mid = (LEFT + RIGHT) / 2
@@ -558,13 +569,13 @@ def board(build: Build, back: bool) -> str:
             ax, ay, bx, by = x(a[0]), y(a[1]), x(b[0]), y(b[1])
             if name == "C5":
                 s.o.append(f'<circle cx="{ax}" cy="{(ay + by) / 2}" r="60" fill="#9fc3e6" stroke="#333" fill-opacity=".9"/>')
-            elif name == "C9":
+            elif name in ("C9", "C10", "C11"):
                 s.o.append(f'<ellipse cx="{(ax + bx) / 2}" cy="{ay}" rx="24" ry="13" fill="#f2c36b" stroke="#333"{on}/>')
             else:
                 left = min(ax, bx)
                 s.o.append(f'<rect x="{left + 18}" y="{ay - 13}" width="{abs(ax - bx) - 36}" height="26" rx="6" fill="{"#555" if name == "VD1" else "#e8d3a0"}" stroke="#333"{on}/>')
                 if name == "VD1":
-                    s.o.append(f'<rect x="{bx + 24}" y="{ay - 13}" width="9" height="26" fill="#eee"{on}/>')
+                    s.o.append(f'<rect x="{bx + (24 if bx < ax else -33)}" y="{ay - 13}" width="9" height="26" fill="#eee"{on}/>')
     # точки пайки
     names = {(col, FIRST + i): (outer[i], inner[i]) for col, outer, inner in ((LEFT, LEFT_PINS, INNER_LEFT), (RIGHT, RIGHT_PINS, INNER_RIGHT)) for i in range(8)}
     for (c, r), (net, tag) in pads().items():
@@ -579,7 +590,9 @@ def board(build: Build, back: bool) -> str:
             s.text(x(i) + (14 if right else -14), y(r) + 5, outer, "start" if right else "end", 14, on, halo=halo)
             s.text(x(i) + (58 if right else -58), y(r) + 5, inner, "start" if right else "end", 11, c="#888", halo=halo)
     for (c, r), net, text, tag in TERMINALS:
-        if r == 2:
+        if (c, r) in ((6, 23), (8, 23)):
+            label(x(c), y(22) + 8, text, z=13, b=True, c=COLOR[net], on=tag in tags)
+        elif r == 2:
             label(x(c), y(3) + 6, text, z=13, b=True, c=COLOR[net])
         else:
             outside_left = (c == 3) != back
@@ -591,15 +604,17 @@ def board(build: Build, back: bool) -> str:
             else:
                 label((x(a[0]) + x(b[0])) / 2, y(a[1]) - 18, name, z=13, b=True, on=tag in tags)
     for k in range(3):
-        label(x(9 + 6 * k), -6, f"Датчик {k + 1}", z=15, b=True)
+        label(x(11 + 6 * k), -6, f"Датчик {k + 1}", z=15, b=True)
 
     def side(c, r, text, on=True, z=14):
         outside_left = (c == 3) != back
         label(x(0.3 if c == 3 else COLS + .7) + (-8 if outside_left else 8), y(r) + 5, text, "end" if outside_left else "start", z, on=on)
-    side(3, 2, "Давление", "pressure" in tags), side(3, 8, "Проток", "flow" in tags)
-    side(3, 14, "Насосы 2–4", "p2" in tags), side(3, 20, "Модуль реле 2", "mod2" in tags)
+    for k in range(3):
+        side(3, 6 * k, f"Давление {k + 1}", f"pr{k + 1}" in tags)
+    side(3, 18, "Насосы 2–4", "p2" in tags), side(28, 2, "Проток", "flow" in tags)
+    label(x(7), y(25) + 14, "Модуль реле 2", z=14, on="mod2" in tags)
     side(28, 8, "Модуль реле" + (" 1" if build.second_relay else "")), side(28, 20, "От блока 5 В")
-    return s.svg(1530, 1040, -150, -30)
+    return s.svg(1530, 1065, -150, -30)
 
 
 DRAWINGS = {"low": low, "mains": mains, "loop": loop, "board-top": lambda b: board(b, False), "board-back": lambda b: board(b, True),

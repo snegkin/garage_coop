@@ -1,5 +1,5 @@
 {# Контур котла с живыми показаниями: в калорифер вода входит снизу, в батареи — сверху;
-   at — {место: температура}, extra — насосы 2–4. Стили и фаза анимации — _panel.html #}
+   at — {место: температура}, gauges — {место: давление}, extra — насосы 2–4. Стили и фаза анимации — _panel.html #}
 {% macro deg(t) %}{% if t is not none %}{{ "%.1f"|format(t)|replace(".", "," if current_locale == "ru" else ".") }}°{% else %}—{% endif %}{% endmacro %}
 {% macro pipe(color, d, on) %}<g class="pipe {{ 'is-flowing' if on }}"><path class="{{ color }}" d="{{ d }}"/><path class="flow" d="{{ d }}"/></g>{% endmacro %}
 {% macro probe(x, y, label, title, t, bad=False) %}<g><title>{{ title }}</title><circle class="probe" cx="{{ x }}" cy="{{ y }}" r="5"/>
@@ -7,6 +7,11 @@
 {# Насосы одного контура — один значок: крутится хоть один — зелёный #}
 {% macro pump(x, y, turn, on, title, r=12) %}<g class="pump {{ 'is-on' if on }}" transform="translate({{ x }} {{ y }}) rotate({{ turn }})">
     {% if title %}<title>{{ title }}</title>{% endif %}<circle class="body" r="{{ r }}"/><path transform="scale({{ r / 16 }})" d="M11 0l-17-9v18z"/></g>{% endmacro %}
+{% macro bars(v) %}{{ "%.2f"|format(v)|replace(".", "," if current_locale == "ru" else ".") }}{% endmacro %}
+{% macro gauge(x, y, title, g, unit=True) %}<g><title>{{ title }}</title>
+    <circle class="body {{ 'is-alarm' if g.bad }}" cx="{{ x }}" cy="{{ y }}" r="13"/>
+    <path class="line" transform="rotate({{ -120 + 240 * [(g.bar or 0) / g.max, 1]|min }} {{ x }} {{ y }})" d="M{{ x }} {{ y }}v-9"/>
+    <text class="value {{ 'is-bad' if g.bad }}" x="{{ x }}" y="{{ y + 34 }}" text-anchor="middle">{% if g.bar is not none %}{{ bars(g.bar) }}{% if unit %} {{ _("бар") }}{% endif %}{% else %}—{% endif %}</text></g>{% endmacro %}
 {% set has_fan, has_rad, both = config.heating != "radiators", config.heating != "heater", config.heating == "both" %}
 {% set own = namespace(heater=[], rad=[], heater_names=[], rad_names=[]) %}
 {% for n in range(2, config.pumps + 2) %}
@@ -18,7 +23,9 @@
 {% set fan_flow = pumping and not blocked and (not own.heater or true in own.heater) %}
 {% set rad_flow = pumping and not (blocked and not both) and (not own.rad or true in own.rad) %}
 {% set bottom = 400 if both else 225 %}
-<svg class="boiler-scheme" viewBox="0 0 420 {{ bottom + (43 if config.flow_sensor == "none" else 60) }}" role="img" aria-label="{{ _('Схема контура') }}">
+{% set filter = "filter_in" in gauges and "filter_out" in gauges %}
+{% set pump_x = 145 if filter else 180 %}
+<svg class="boiler-scheme" viewBox="0 0 420 {{ bottom + (43 if config.flow_sensor == "none" and not filter else 60) }}" role="img" aria-label="{{ _('Схема контура') }}">
   {% if has_fan %}
   {{ pipe("hot", "M215 192H300V165", fan_flow) }}
   {{ pipe("cold", "M300 75V30H408V%dH300"|format(bottom), fan_flow) }}
@@ -56,17 +63,22 @@
   {{ probe(300, top + 102, _("Обратка"), _("Обратка радиаторов"), at.get("rad_out")) }}
   {% if own.rad %}{{ pump(255 if both else 240, 235 if both else 30, 0, true in own.rad, own.rad_names|join(", ")) }}{% endif %}
   {% endif %}
-  {{ pump(180, bottom, 180, state.pump_on, "", 16) }}
-  <text x="180" y="{{ bottom + 34 }}" text-anchor="middle">{{ _("Насос") }}: {{ _("вкл") if state.pump_on else _("выкл") }}</text>
+  {{ pump(pump_x, bottom, 180, state.pump_on, "", 16) }}
+  <text x="{{ pump_x }}" y="{{ bottom + 34 }}" text-anchor="middle">{{ _("Насос") }}: {{ _("вкл") if state.pump_on else _("выкл") }}</text>
   {% if config.flow_sensor != "none" %}
   {% set flow, on = state.get("flow"), state.get("flowing") %}
-  <text class="{{ 'is-bad' if 'stalled' in state.alarms else 'muted' }}" x="180" y="{{ bottom + 51 }}" text-anchor="middle">{% if flow is not none and config.flow_sensor == "pulse" %}{{ "%.1f"|format(flow)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("л/мин") }}{% elif on is none %}{{ _("Проток") }} —{% else %}{{ _("проток есть") if on else _("протока нет") }}{% endif %}</text>
+  <text class="{{ 'is-bad' if 'stalled' in state.alarms else 'muted' }}" x="{{ pump_x }}" y="{{ bottom + 51 }}" text-anchor="middle">{% if flow is not none and config.flow_sensor == "pulse" %}{{ "%.1f"|format(flow)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("л/мин") }}{% elif on is none %}{{ _("Проток") }} —{% else %}{{ _("проток есть") if on else _("протока нет") }}{% endif %}</text>
   {% endif %}
-  {% if config.pressure_sensor != "none" %}
-  {% set p, bad = state.get("p"), "pressure_low" in state.alarms or "pressure_high" in state.alarms or "pressure_sensor" in state.alarms %}
-  <g><title>{{ _("Давление") }}</title>
-    <circle class="body {{ 'is-alarm' if bad }}" cx="256" cy="{{ bottom }}" r="13"/>
-    <path class="line" transform="rotate({{ -120 + 240 * [(p or 0) / config.pressure_max, 1]|min }} 256 {{ bottom }})" d="M256 {{ bottom }}v-9"/>
-    <text class="value {{ 'is-bad' if bad }}" x="256" y="{{ bottom + 34 }}" text-anchor="middle">{% if p is not none %}{{ "%.2f"|format(p)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("бар") }}{% else %}—{% endif %}</text></g>
+  {% if "supply" in gauges %}{{ gauge(167, 30, _("Давление: подача"), gauges.supply) }}{% endif %}
+  {% if filter %}
+  {% set dp = state.get("dp") %}
+  {{ gauge(270, bottom, _("Давление до фильтра"), gauges.filter_in, False) }}
+  {{ gauge(200, bottom, _("Давление после фильтра"), gauges.filter_out, False) }}
+  <g><title>{{ _("Перепад на фильтре") }}</title>
+    <path class="body {{ 'is-alarm' if 'filter' in state.alarms }}" d="M235 {{ bottom - 14 }}l14 14-14 14-14-14z"/>
+    <path class="line" stroke-dasharray="3 2" d="M235 {{ bottom - 13 }}v26"/>
+    <text class="{{ 'is-bad' if 'filter' in state.alarms else 'muted' if not state.pump_on }}" x="235" y="{{ bottom + 51 }}" text-anchor="middle">Δ {% if dp is not none %}{{ bars([dp, 0]|max) }}{% else %}—{% endif %} {{ _("бар") }}</text></g>
+  {% elif "filter_in" in gauges %}{{ gauge(256, bottom, _("Давление до фильтра"), gauges.filter_in) }}
+  {% elif "filter_out" in gauges %}{{ gauge(256, bottom, _("Давление после фильтра"), gauges.filter_out) }}
   {% endif %}
 </svg>

@@ -1,7 +1,7 @@
 {# Состояние котла: config, state, temps — garage_modules.card_context #}
 {% set fan_names = [_("выкл")] + [config.stage1_name, config.stage2_name, config.stage3_name, config.stage4_name, config.stage5_name] %}
 {# Давление и проток к температуре не относятся #}
-{% set hot_alarm = state.alarms|reject("in", ["stalled", "pressure_low", "pressure_high", "pressure_sensor"])|list %}
+{% set hot_alarm = state.alarms|reject("in", ["stalled", "pressure_low", "pressure_high", "pressure_sensor", "filter"])|list %}
 <div class="d-flex flex-wrap align-items-end gap-4">
   <div>
     <div class="text-muted small">{{ _("Теплоноситель") }}</div>
@@ -51,6 +51,20 @@
   </div>
   {% endif %}
   {% endfor %}
+  {# Давление: на схеме — у фильтра и на подаче, остальное здесь #}
+  {% set ps, press = state.get("ps", []), namespace(at={}) %}
+  {% for n in range(1, config.pressure_sensors + 1) %}
+  {% set place, bar = config["press%d_place"|format(n)], ps[n - 1] if n <= ps|length else none %}
+  {% set bad = (bar is none and "pressure_sensor" in state.alarms) or (n == 1 and ("pressure_low" in state.alarms or "pressure_high" in state.alarms)) %}
+  {% if place != "other" and place not in press.at %}{% set press.at = dict(press.at, **{place: {"bar": bar, "max": config["press%d_max"|format(n)], "bad": bad}}) %}
+  {% endif %}
+  {% if place in ("system", "other") %}
+  <div>
+    <div class="text-muted small">{{ _("Давление") }}{% if place == "other" %} {{ n }}{% endif %}</div>
+    <div class="fs-5 {{ 'text-danger' if bad }}">{% if bar is not none %}{{ "%.2f"|format(bar)|replace(".", "," if current_locale == "ru" else ".") }} {{ _("бар") }}{% else %}—{% endif %}</div>
+  </div>
+  {% endif %}
+  {% endfor %}
   {# Без места — по номеру, чтобы узнать датчик, нагрев его рукой #}
   {% for s in state.sensors if s.id not in ns.placed %}
   <div>
@@ -60,4 +74,8 @@
   {% endfor %}
 </div>
 {% set at = ns.at %}
+{% set gauges = press.at %}
 {% include "garage_modules/_scheme_boiler.html" %}
+{% if can_save_filter %}
+<button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-module-update="{{ url_for('garage_modules.save_clean_filter', module_id=module.id) }}" title="{{ _('Запомнить нынешний перепад как перепад чистой сетки') }}">{{ _("Фильтр чистый — запомнить") }}</button>
+{% endif %}

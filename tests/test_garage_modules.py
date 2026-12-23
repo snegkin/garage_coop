@@ -244,24 +244,55 @@ def test_pressure_and_flow_sensors(client, db, token):
     module = _module(db)
     url = f"/garage-modules/{module.id}"
     page = client.get(f"{url}/status").get_json()["html"]
-    on = {"pressure_sensor": "volt", "flow_sensor": "pulse"}
-    for bad in ({"pressure_low": "1,5"}, {"pressure_high": "6"}, {"pressure_max": "0"}, {"flow_sensor": "laser"}):
-        assert client.post(f"{url}/settings", data=_form(**on, **bad) if "flow_sensor" not in bad else _form(**bad)).status_code == 400
+    on = {"pressure_sensors": "1", "press1_place": "system", "flow_sensor": "pulse"}
+    for bad in ({"pressure_low": "1,5"}, {"pressure_high": "6"}, {"press1_max": "0"}, {"pressure_sensors": "4"},
+                {"pressure_sensors": "2", "press1_place": "filter_in", "press2_place": "filter_in"}, {"flow_sensor": "laser"}):
+        assert client.post(f"{url}/settings", data=_form(**{**on, **bad})).status_code == 400
     _sync(client, token, state=_state())
     page = client.get(f"{url}/status").get_json()["html"]
     assert "Давление" not in page and "проток" not in page.lower()          # датчиков нет — и на схеме их нет
     assert client.post(f"{url}/settings", data=_form(**on)).status_code == 200
-    _sync(client, token, state=_state(p=0.84, flow=12.34, flowing=True))
+    _sync(client, token, state=_state(ps=[0.84], flow=12.34, flowing=True))
     page = client.get(f"{url}/status").get_json()["html"]
     assert "0,84 бар" in page and "12,3 л/мин" in page and "is-flowing" in page
     client.post(f"{url}/settings", data=_form(**{**on, "flow_sensor": "contact"}))
-    _sync(client, token, state=_state(p=1e9, flow="много", flowing=False, alarms=["stalled", "pressure_low"]))
+    _sync(client, token, state=_state(ps=[1e9, "x"], flow="много", flowing=False, alarms=["stalled", "pressure_low"]))
     page = client.get(f"{url}/status").get_json()["html"]
     assert "протока нет" in page and "возможна утечка" in page and "is-flowing" not in page and "бар" not in page
     assert "text-danger\">64,5" not in page
-    # прошивка до 1.3.0 датчиков не знает
+    # старая прошивка датчиков не знает
     _sync(client, token, state=_state())
     assert "Проток —" in client.get(f"{url}/status").get_json()["html"]
+
+
+def test_filter_clogging(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}"
+    form = _form(pressure_sensors="3")
+    assert client.post(f"{url}/settings", data=form).status_code == 200
+    _sync(client, token, state=_state(ps=[0.84, 0.71, 0.93], pump_on=True))
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "0,84" in page and "0,71" in page and "0,93 бар" in page and "Δ — бар" in page and "запомнить" not in page
+    client.post(f"{url}/filter-clean")                                      # перепад ещё не измерен
+    db.expire_all()
+    assert "filter_clean" not in _module(db).config or json.loads(_module(db).config)["filter_clean"] == 0
+
+    _sync(client, token, state=_state(ps=[0.84, 0.71, None], dp=0.052, pump_on=True))
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "Δ 0,05 бар" in page and "Фильтр чистый — запомнить" in page
+    db.expire_all()
+    rev = _module(db).config_rev
+    data = client.post(f"{url}/filter-clean").get_json()
+    assert data["values"] == {"filter_clean": "0,052"} and "запомнить" not in data["html"]
+    db.expire_all()
+    assert json.loads(_module(db).config)["filter_clean"] == 0.052 and _module(db).config_rev == rev + 1
+    assert client.post(f"{url}/filter-clean").get_json()["values"] == {}     # второй раз — не перезаписать
+
+    _sync(client, token, state=_state(ps=[0.84, 0.6, 0.93], dp=0.2, pump_on=True, alarms=["filter"]))
+    page = client.get(f"{url}/status").get_json()["html"]
+    assert "пора чистить" in page and "Δ 0,20 бар" in page and 'text-danger">64,5' not in page
+    login(client, "stranger", "pass12345")
+    assert client.post(f"{url}/filter-clean").status_code == 403
 
 
 def test_unplaced_sensors_are_shown_by_number(client, db, token):
@@ -509,7 +540,7 @@ def test_firmware_reads_every_setting():
         source = (root / kind.code / "main.cpp").read_text(encoding="utf-8")
         assert f'GARAGE_MODULE("{kind.code}"' in source
         for f in kind.fields:
-            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on|sensor\d_(id|place)|pump\d_(on|place)", f.key):
+            if f.type == "text" or not f.device or re.fullmatch(r"stage\d_on|sensor\d_(id|place)|pump\d_(on|place)|press\d_(place|max|zero)", f.key):
                 continue
             assert f'doc["{f.key}"]' in source, f.key
 
@@ -551,7 +582,7 @@ def test_guide_follows_variant(client, db, token):
     page = client.get(link).get_data(as_text=True)
     assert "IN2 — K2, насос 3" in page and "SA2" not in page and "R9" not in page and "реле протока с контактом" in page
     page = client.get("/garage-modules/build/boiler?heating=both&pumps=1&pressure=1").get_data(as_text=True)
-    assert "IN1 модуля 2 — K5, насос 2" in page and "SA2" in page and "R9" in page and "VD1" not in page
+    assert "IN1 модуля 2 — K5, насос 2" in page and "SA2" in page and "R9" in page and "R12" not in page and "VD1" not in page
     # чужое в адресе — вариант по умолчанию
-    page = client.get("/garage-modules/build/boiler?heating=<b>&pumps=9&flow=x&pressure=2").get_data(as_text=True)
+    page = client.get("/garage-modules/build/boiler?heating=<b>&pumps=9&flow=x&pressure=4").get_data(as_text=True)
     assert "<b>" not in page.split('id="buildGuide"')[1].split("</form>")[0] and "K5" not in page

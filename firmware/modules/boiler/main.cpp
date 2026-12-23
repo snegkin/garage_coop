@@ -2,19 +2,21 @@
 // Подключение и настройка — firmware/README.md.
 #include <GarageNode.h>
 #include <OneWire.h>
+#include <Preferences.h>
 #include <esp_task_wdt.h>
 
 #include "boiler_logic.h"
 
-GARAGE_MODULE("boiler", "1.3.0")
+GARAGE_MODULE("boiler", "1.4.0")
 
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20
 constexpr int PIN_PUMP = 18;      // реле насоса
-constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 39, 40};  // реле скоростей
-constexpr int PIN_EXTRA[boiler::MAX_EXTRA] = {7, 9, 11};  // реле насосов 2–4
-constexpr int PIN_PRESSURE = 3;   // датчик 0,5–4,5 В через делитель 1:2
-constexpr int PIN_FLOW = 5;       // реле или счётчик протока, замыкает на GND
+constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 38, 40};  // реле скоростей
+constexpr int PIN_EXTRA[boiler::MAX_EXTRA] = {9, 11, 12};  // реле насосов 2–4
+constexpr int MAX_PRESSURE = 3;
+constexpr int PIN_PRESSURE[MAX_PRESSURE] = {3, 5, 7};  // датчики 0,5–4,5 В через делители 1:2, только ADC1
+constexpr int PIN_FLOW = 39;      // реле или счётчик протока, замыкает на GND
 constexpr uint32_t STEP_MS = 1000;
 constexpr int MAX_SENSORS = 8;
 
@@ -37,10 +39,16 @@ struct Sensor {
 Sensor sensors[MAX_SENSORS];
 int sensor_count = 0;
 boiler::LoopGuard guard;
-bool has_pressure = false;
+boiler::FilterWatch filter;
+Preferences store;  // погрешность датчиков у фильтра переживает перезагрузку
+struct Pressure {
+  float max = 5, zero = 0, bar = NAN;
+} pressures[MAX_PRESSURE];
+float zero_saved = NAN;
+int pressure_count = 0, filter_in = -1, filter_out = -1;  // номера датчиков до и после фильтра
 enum class Flow { none, contact, pulse } flow_kind = Flow::none;
 float pulses_per_liter = 396;
-float bar = NAN, liters = 0;  // л/мин
+float liters = 0;  // л/мин
 bool flowing = false;
 volatile uint32_t pulses = 0;
 
@@ -184,14 +192,7 @@ float inlet() {
   return hottest;
 }
 
-void readLoop(float dt) {
-  if (has_pressure) {
-    uint32_t mv = 0;
-    for (int i = 0; i < 32; i++) mv += analogReadMilliVolts(PIN_PRESSURE);
-    const float now = boiler::pressureOf(mv / 32 * 2 / 1000.0f, config);
-    bar = isnan(now) || isnan(bar) ? now : bar + (now - bar) * min(dt / 3, 1.0f);
-    guard.pressure(config, bar, dt);
-  }
+void readFlow(float dt) {
   if (flow_kind == Flow::none) return;
   static uint32_t seen = 0;
   const uint32_t count = pulses;
@@ -199,6 +200,62 @@ void readLoop(float dt) {
   seen = count;
   flowing = flow_kind == Flow::pulse ? liters >= config.stall_min : digitalRead(PIN_FLOW) == LOW;
   guard.flow(config, flowing, output.pump_on, dt);
+}
+
+void readLoop(float dt) {
+  bool lost = false;
+  for (int k = 0; k < pressure_count; k++) {
+    Pressure& p = pressures[k];
+    uint32_t mv = 0;
+    for (int i = 0; i < 32; i++) mv += analogReadMilliVolts(PIN_PRESSURE[k]);
+    const float now = boiler::pressureOf(mv / 32.0f * 2 / 1000, p.max, p.zero);
+    p.bar = isnan(now) || isnan(p.bar) ? now : p.bar + (now - p.bar) * min(dt / 3, 1.0f);
+    lost |= isnan(p.bar);
+  }
+  if (pressure_count) guard.pressure(config, pressures[0].bar, lost, dt);
+  readFlow(dt);
+  if (filter_in < 0 || filter_out < 0) return;
+  bool still = !output.pump_on && !(flow_kind != Flow::none && flowing);
+  for (int i = 0; i < config.extra; i++) still &= !output.extra_on[i];
+  filter.update(config, pressures[filter_in].bar, pressures[filter_out].bar, output.pump_on, still, dt);
+  // Во флеш — только заметное изменение и не чаще раза в час.
+  static uint32_t saved_at = 0;
+  const float zero = filter.zero();
+  if (!isnan(zero) && (isnan(zero_saved) || (fabsf(zero - zero_saved) > 0.005f && millis() - saved_at > 3600000))) {
+    store.putFloat("zero", zero);
+    zero_saved = zero;
+    saved_at = millis();
+  }
+}
+
+void applyPressure(JsonDocument& doc) {
+  pressure_count = constrain(doc["pressure_sensors"] | 0, 0, MAX_PRESSURE);
+  filter_in = filter_out = -1;
+  String around;  // какие датчики стоят у фильтра
+  for (int k = 0; k < pressure_count; k++) {
+    const String key = "press" + String(k + 1), place = doc[key + "_place"] | "";
+    pressures[k].max = constrain(doc[key + "_max"] | 5.0f, 1.0f, 25.0f);
+    pressures[k].zero = constrain(doc[key + "_zero"] | 0.0f, -2.0f, 2.0f);
+    pressures[k].bar = NAN;
+    if (place == "filter_in") filter_in = k;
+    else if (place == "filter_out") filter_out = k;
+    else continue;
+    around += place + k + "/" + String(pressures[k].max, 2) + "/" + String(pressures[k].zero, 3) + ";";
+  }
+  // Те же датчики — помним их погрешность, засор и перепад; другие — всё заново.
+  static String known;
+  if (filter_in < 0 || filter_out < 0) {
+    known = "";
+    return filter.reset();
+  }
+  if (around == known) return;
+  known = around;
+  if (store.getString("around") != around) {
+    store.remove("zero");
+    store.putString("around", around);
+  }
+  zero_saved = store.getFloat("zero", NAN);
+  filter.reset(zero_saved);
 }
 
 void applyConfig(JsonDocument& doc) {
@@ -239,18 +296,17 @@ void applyConfig(JsonDocument& doc) {
   c.flow_from = doc["flow_from"] | c.flow_from;
   c.flow_gap = doc["flow_gap"] | c.flow_gap;
   c.flow_hold = doc["flow_hold"] | c.flow_hold;
-  c.pressure_max = doc["pressure_max"] | c.pressure_max;
-  c.pressure_zero = doc["pressure_zero"] | c.pressure_zero;
   c.pressure_low = doc["pressure_low"] | c.pressure_low;
   c.pressure_high = doc["pressure_high"] | c.pressure_high;
   c.stall_min = doc["stall_min"] | c.stall_min;
   c.stall_hold = doc["stall_hold"] | c.stall_hold;
-  has_pressure = strcmp(doc["pressure_sensor"] | "none", "none") != 0;
+  c.filter_clean = doc["filter_clean"] | c.filter_clean;
+  c.filter_rise = doc["filter_rise"] | c.filter_rise;
+  applyPressure(doc);
   const String flow = doc["flow_sensor"] | "none";
   flow_kind = flow == "contact" ? Flow::contact : flow == "pulse" ? Flow::pulse : Flow::none;
   pulses_per_liter = constrain(doc["flow_pulses"] | 396.0f, 1.0f, 10000.0f);
   guard.reset();
-  bar = NAN;
   boiler::sanitize(c);
   config = c;
   place_count = 0;
@@ -289,7 +345,15 @@ void publish(bool valid, float t) {
   if (loop.low) alarms.add("pressure_low");
   if (loop.high) alarms.add("pressure_high");
   if (loop.sensor) alarms.add("pressure_sensor");
-  if (has_pressure && !isnan(bar)) doc["p"] = roundf(bar * 100) / 100;
+  if (filter.dirty()) alarms.add("filter");
+  if (pressure_count) {
+    JsonArray list = doc["ps"].to<JsonArray>();
+    for (int k = 0; k < pressure_count; k++) {
+      if (isnan(pressures[k].bar)) list.add(nullptr);
+      else list.add(roundf(max(pressures[k].bar, 0.0f) * 100) / 100);
+    }
+  }
+  if (!isnan(filter.dp())) doc["dp"] = roundf(filter.dp() * 1000) / 1000;
   if (flow_kind != Flow::none) doc["flowing"] = flowing;
   if (flow_kind == Flow::pulse) doc["flow"] = roundf(liters * 10) / 10;
   JsonArray list = doc["sensors"].to<JsonArray>();
@@ -304,6 +368,7 @@ void publish(bool valid, float t) {
 
 void setup() {
   Serial.begin(115200);
+  store.begin("boiler", false);
   node.begin(GARAGE_MODULE_MARK);
   scanBus();
   pinMode(PIN_FLOW, INPUT_PULLUP);

@@ -1,0 +1,33 @@
+{# Контур котла с живыми показаниями: в калорифер вода входит снизу, выходит сверху; at — {место: температура}. Стили и фаза анимации — _panel.html #}
+{% macro deg(t) %}{% if t is not none %}{{ "%.1f"|format(t)|replace(".", "," if current_locale == "ru" else ".") }}°{% else %}—{% endif %}{% endmacro %}
+{% set flowing = state.pump_on and "no_flow" not in state.alarms %}
+<svg class="boiler-scheme {{ 'is-flowing' if flowing }}" viewBox="0 0 420 268" role="img" aria-label="{{ _('Схема контура') }}">
+  <g class="pipes">
+    <path class="hot" d="M65 60V30H215V192H300V165"/>
+    <path class="cold" d="M300 75V30H408V225H120"/>
+    <path class="flow" d="M65 60V30H215V192H300V165"/>
+    <path class="flow" d="M300 75V30H408V225H120"/>
+  </g>
+  <rect class="body {{ 'is-alarm' if 'overheat' in state.alarms or 'runaway' in state.alarms }}" x="10" y="60" width="110" height="185" rx="10"/>
+  <text x="65" y="84" text-anchor="middle">{{ _("Котёл") }}</text>
+  <text class="big {{ 'is-bad' if state.alarms }}" x="65" y="126" text-anchor="middle">{{ deg(state.t) }}</text>
+  <path class="flame {{ 'muted' if state.t is none or state.t < 40 }}" d="M65 160c4 12 17 18 17 33a17 17 0 0 1-34 0c0-8 5-12 8-18 2 4 4 6 6 7 1-8-1-14 3-22z"/>
+  <g>
+    <title>{{ _("Датчик давления не подключён") }}</title>
+    <circle class="body" cx="167" cy="30" r="13"/>
+    <path class="line" d="M167 30l-6-7"/>
+    <text class="muted" x="167" y="61" text-anchor="middle">{{ _("Давление") }} —</text>
+  </g>
+  <rect class="body" x="240" y="75" width="120" height="90" rx="10"/>
+  <text x="300" y="92" text-anchor="middle">{{ _("Калорифер") }}</text>
+  <g transform="translate(300 119)"><g class="fan fan-{{ state.fan }}">
+    {% for a in (0, 120, 240) %}<path transform="rotate({{ a }})" d="M0 0C-13-7-10-24 2-24 11-24 9-9 0 0z"/>{% endfor %}
+  </g></g>
+  <text class="{{ 'muted' if not state.fan }}" x="300" y="158" text-anchor="middle">{{ fan_names[state.fan] }}</text>
+  <g><title>{{ _("Вход калорифера") }}</title><circle class="probe" cx="300" cy="180" r="5"/>
+    <text x="310" y="185">{{ _("Вход") }} <tspan class="value {{ 'is-bad' if 'no_flow' in state.alarms }}">{{ deg(at.get("heater_in")) }}</tspan></text></g>
+  <g><title>{{ _("Выход калорифера") }}</title><circle class="probe" cx="300" cy="54" r="5"/>
+    <text x="310" y="59">{{ _("Выход") }} <tspan class="value">{{ deg(at.get("heater_out")) }}</tspan></text></g>
+  <g class="pump {{ 'is-on' if state.pump_on }}"><circle class="body" cx="180" cy="225" r="16"/><path d="M169 225l17-9v18z"/></g>
+  <text x="180" y="259" text-anchor="middle">{{ _("Насос") }}: {{ _("вкл") if state.pump_on else _("выкл") }}</text>
+</svg>

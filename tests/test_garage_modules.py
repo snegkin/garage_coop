@@ -203,6 +203,7 @@ def test_heater_and_radiator_sensors(client, db, token):
     for text in ("Вход калорифера", "31,5", "Выход калорифера", "24,0", "Дымоход", "61,0", "ждёт горячей воды", "не доходит"):
         assert text in page
     assert "радиаторов" not in page
+    assert page.count("31,5") == 1 and "is-flowing" not in page  # на схеме, без повтора в списке; тепло не идёт
     # настройки целиком лежат в одной строке NVS, а она не длиннее 4000 байт
     full = {**config, **{f"sensor{i}_name": "Ж" * 20 for i in range(1, 9)}, **{f"sensor{i}_id": SENSOR for i in range(1, 9)},
             **{f"stage{i}_name": "Ж" * 20 for i in range(1, 6)}}

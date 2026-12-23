@@ -22,12 +22,14 @@
     <div class="fs-5"><i class="bi bi-droplet{{ '-fill' if state.pump_on }}" aria-hidden="true"></i>
       {{ _("вкл") if state.pump_on else _("выкл") }}</div>
   </div>
-  {% set ns = namespace(placed=[]) %}
+  {% set ns = namespace(placed=[], at={}) %}
   {% for n in range(1, config.sensors + 1) %}
   {% set id, place, name = config["sensor%d_id"|format(n)], config["sensor%d_place"|format(n)], config["sensor%d_name"|format(n)] %}
   {% set ns.placed = ns.placed + [id] %}
-  {# «Теплоноситель» уже показан крупно; отдельно — если ему дали своё название #}
-  {% if id and (place != "supply" or name) %}
+  {# Котёл и калорифер показаны на схеме; отдельно — со своим названием или второй на том же месте #}
+  {% set drawn = place == "supply" or (place in ("heater_in", "heater_out") and place not in ns.at) %}
+  {% if id and drawn %}{% set ns.at = dict(ns.at, **{place: temps.get(id)}) %}{% endif %}
+  {% if id and (name or not drawn) %}
   <div>
     <div class="text-muted small">{{ name or (_(kind.places[place]) if place != "other" else _("Датчик {n}", n=n)) }}</div>
     {% set t = temps.get(id) %}
@@ -43,3 +45,5 @@
   </div>
   {% endfor %}
 </div>
+{% set at = ns.at %}
+{% include "garage_modules/_scheme_boiler.html" %}

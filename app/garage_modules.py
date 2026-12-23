@@ -26,7 +26,7 @@ import secrets
 
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
-from . import audit, database, features
+from . import audit, boiler_drawings, database, features
 from .auth import admin_required, login_required
 from .chat_markup import display_url
 from .i18n import translate as _
@@ -274,7 +274,19 @@ def _guide_kind(code: str):
 @login_required
 def build_guide(code):
     kind = _guide_kind(code)
-    return render_template("garage_modules/build.html", kind=kind, firmware=latest_firmware(kind.code))
+    build = boiler_drawings.parse(request.args)
+    drawings = ["low", "mains", *(["loop"] if build.pressure or build.flow != "none" else [])]
+    return render_template("garage_modules/build.html", kind=kind, firmware=latest_firmware(kind.code), build=build,
+                           heating_names=boiler_drawings.HEATING, hole=boiler_drawings.hole, schemes=drawings)
+
+
+@bp.route("/build/<code>/<name>.svg")
+@login_required
+def build_drawing(code, name):
+    _guide_kind(code)
+    if name not in boiler_drawings.DRAWINGS:
+        abort(404)
+    return Response(boiler_drawings.draw(name, boiler_drawings.parse(request.args)), mimetype="image/svg+xml")
 
 
 @bp.route("/build/<code>/firmware.bin")

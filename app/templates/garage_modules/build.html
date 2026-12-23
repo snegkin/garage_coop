@@ -14,11 +14,43 @@
     .build-sheet .col-lg-6 { flex: 0 0 50%; max-width: 50%; }
     .build-drawing { border: 0; padding: 0; max-height: 165mm; }
     .build-first .build-drawing { max-height: 100mm; }
+    .build-mains .build-drawing { max-height: 140mm; }
   }
 </style>
 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
   <h3 class="mb-0">{{ _(kind.label) }}: {{ _("Схема и сборка") }}</h3>
   <button type="button" class="btn btn-outline-secondary d-print-none" onclick="window.print()"><i class="bi bi-printer" aria-hidden="true"></i> {{ _("Печать") }}</button>
 </div>
-{% include "garage_modules/_build_" ~ kind.code ~ ".html" %}
+<div id="buildGuide">{% include "garage_modules/_build_" ~ kind.code ~ ".html" %}</div>
+<script>
+(function () {
+  // Вариант живёт в адресе: ссылку можно отправить, печатается то, что выбрано.
+  var guide = document.getElementById("buildGuide"), latest = 0;
+  function show(url, push) {
+    var mine = ++latest;
+    fetch(url, {credentials: "same-origin"}).then(function (resp) {
+      if (!resp.ok || resp.redirected) throw new Error();
+      return resp.text();
+    }).then(function (html) {
+      if (mine !== latest) return;
+      var fresh = new DOMParser().parseFromString(html, "text/html").getElementById("buildGuide");
+      var focused = document.activeElement && document.activeElement.id;
+      guide.innerHTML = fresh.innerHTML;
+      if (focused && document.getElementById(focused)) document.getElementById(focused).focus({preventScroll: true});
+      if (push) history.replaceState(history.state, "", url);
+    }).catch(function () { if (mine === latest) location.href = url; });
+  }
+  guide.addEventListener("change", function (e) {
+    var form = e.target.closest("[data-build-form]");
+    if (form) show(location.pathname + "?" + new URLSearchParams(new FormData(form)), true);
+  });
+  guide.addEventListener("click", function (e) {
+    var link = e.target.closest("[data-build-link]");
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    e.stopPropagation();
+    show(link.getAttribute("href"), true);
+  });
+})();
+</script>
 {% endblock %}

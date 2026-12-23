@@ -42,7 +42,10 @@
   </div>
   <div class="col-auto"><button class="btn {{ 'btn-outline-primary' if panel.cards else 'btn-primary' }}">{{ _("Добавить") }}</button></div>
   {% for k in panel.kinds if k.has_guide %}
-  <div class="col-auto"><a class="btn btn-outline-secondary" href="{{ url_for('garage_modules.build_guide', code=k.code) }}"><i class="bi bi-tools" aria-hidden="true"></i> {{ _("Схема и сборка") }}{% if panel.kinds|length > 1 %}: {{ _(k.label) }}{% endif %}</a></div>
+  {# сразу вариант хозяина, если модуль уже настроен #}
+  {% set mine = (panel.cards|selectattr("kind.code", "equalto", k.code)|map(attribute="config")|list + [none])[0] %}
+  {% set variant = {"heating": mine.heating, "pumps": mine.pumps, "pressure": (mine.pressure_sensor != "none")|int, "flow": mine.flow_sensor} if mine else {} %}
+  <div class="col-auto"><a class="btn btn-outline-secondary" href="{{ url_for('garage_modules.build_guide', code=k.code, **variant) }}"><i class="bi bi-tools" aria-hidden="true"></i> {{ _("Схема и сборка") }}{% if panel.kinds|length > 1 %}: {{ _(k.label) }}{% endif %}</a></div>
   {% endfor %}
 </form>
 </div>

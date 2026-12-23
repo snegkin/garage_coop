@@ -518,8 +518,12 @@ def test_build_guide_for_every_member(client, db, garage):
     login(client, "stranger", "pass12345")
     page = client.get("/garage-modules/build/boiler").get_data(as_text=True)
     assert "Схема" in page and "не загрузил администратор" in page
-    for name in re.findall(r'src="(/static/garage_modules/[^"?]+)', page):
-        assert client.get(name).status_code == 200, name
+    names = re.findall(r'src="(/garage-modules/build/boiler/[^"]+)', page)
+    assert len(names) == 5
+    for name in names:
+        drawing = client.get(name.replace("&amp;", "&"))
+        assert drawing.status_code == 200 and drawing.mimetype == "image/svg+xml", name
+    assert client.get("/garage-modules/build/boiler/secret.svg").status_code == 404
     assert client.get("/garage-modules/build/boiler/firmware.bin").status_code == 404
     assert client.get("/garage-modules/build/gate").status_code == 404
     db.add(ModuleFirmware(kind="boiler", version="1.1.0", size=1, image=_image(), sha256="0" * 64))
@@ -536,3 +540,18 @@ def test_build_guide_for_every_member(client, db, garage):
 def test_guide_link_on_garage_page(client, garage):
     login(client, "owner", "pass12345")
     assert "/garage-modules/build/boiler" in client.get(f"/garages/{garage.id}?tab=modules").get_data(as_text=True)
+
+
+def test_guide_follows_variant(client, db, token):
+    client.post(f"/garage-modules/{_module(db).id}/settings",
+                data=_form(heating="radiators", pumps="2", flow_sensor="contact"))
+    page = client.get(f"/garages/{_module(db).garage_id}?tab=modules").get_data(as_text=True)
+    link = re.search(r'href="(/garage-modules/build/boiler[^"]*)"', page).group(1).replace("&amp;", "&")
+    assert "heating=radiators" in link and "pumps=2" in link and "flow=contact" in link and "pressure=0" in link
+    page = client.get(link).get_data(as_text=True)
+    assert "IN2 — K2, насос 3" in page and "SA2" not in page and "R9" not in page and "реле протока с контактом" in page
+    page = client.get("/garage-modules/build/boiler?heating=both&pumps=1&pressure=1").get_data(as_text=True)
+    assert "IN1 модуля 2 — K5, насос 2" in page and "SA2" in page and "R9" in page and "VD1" not in page
+    # чужое в адресе — вариант по умолчанию
+    page = client.get("/garage-modules/build/boiler?heating=<b>&pumps=9&flow=x&pressure=2").get_data(as_text=True)
+    assert "<b>" not in page.split('id="buildGuide"')[1].split("</form>")[0] and "K5" not in page

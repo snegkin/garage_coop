@@ -19,8 +19,8 @@ def box(x,y,W,H,f="#f6f7f9",dash=0): o.append(f'<rect x="{x}" y="{y}" width="{W}
 def pin(x,y): o.append(f'<circle cx="{x}" cy="{y}" r="5" fill="#fff" stroke="#111" stroke-width="1.8"/>')
 def res(x,y,W=30,H=12): o.append(f'<rect x="{x}" y="{y}" width="{W}" height="{H}" fill="#fff" stroke="#111" stroke-width="1.8"/>')
 # зоны
-o.append('<rect x="8" y="292" width="742" height="560" rx="10" fill="#eef6ee"/><rect x="750" y="172" width="842" height="680" rx="10" fill="#fdf1ec"/><rect x="8" y="8" width="1584" height="164" rx="10" fill="#fdf1ec"/><rect x="8" y="172" width="742" height="120" fill="#fdf1ec"/>')
-t(20,842,"Низкое напряжение: 5 В и 3,3 В",z=15,b=1,c="#2b6b36"); t(1580,842,"Сеть 230 В",a="end",z=15,b=1,c="#a33a12")
+o.append('<rect x="8" y="292" width="742" height="560" rx="10" fill="#eef6ee"/><rect x="750" y="172" width="842" height="680" rx="10" fill="#fdf1ec"/><rect x="8" y="8" width="1584" height="164" rx="10" fill="#fdf1ec"/><rect x="8" y="172" width="742" height="120" fill="#fdf1ec"/><rect x="8" y="852" width="1584" height="190" rx="10" fill="#eef6ee"/>')
+t(300,842,"Низкое напряжение: 5 В и 3,3 В",z=15,b=1,c="#2b6b36"); t(1580,842,"Сеть 230 В",a="end",z=15,b=1,c="#a33a12")
 # модуль реле — корпус раньше проводов
 box(620,300,310,510,"#fff",1); t(630,790,"Модуль реле,",z=13,b=1); t(630,805,"High",z=13,b=1)
 # ввод
@@ -49,6 +49,13 @@ res(271,465,12,30); dot(V5,277,460); dot(S,277,500); w(V5,(277,460),(277,465)); 
 for k,(y,n) in enumerate(((565,"в змеевике"),(660,"вход калорифера"),(755,"выход калорифера"))):
     box(20,y,150,70,"#fff"); t(28,y+22,f"DS18B20 №{k+1}",z=14,b=1); t(28,y+44,n,z=13)
     for j,(c,x) in enumerate(((V5,200),(S,225),(G,250))): yy=y+25+15*j; w(c,(170,yy),(x,yy)); dot(c,x,yy)
+# необязательные датчики — на той же шине, пунктиром
+OPT=' stroke-dasharray="8 5"'
+for c,x,y0,y,xe in((V5,200,780,915,1417),(S,225,795,900,1452),(G,250,810,885,1487)): w(c,(x,y0),(x,y),(xe,y),d=OPT)
+t(300,872,"Дополнительные датчики — по желанию: те же три провода 3V3, 16 и GND, отдельные выводы не нужны",z=15,b=1)
+for k,n in enumerate(("подача радиаторов","обратка радиаторов","помещение","любое место","любое место")):
+    x=300+260*k; box(x,955,225,70,"#fff",1); t(x+112,983,f"DS18B20 №{k+4}","middle",14,1); t(x+112,1005,n,"middle",13)
+    for c,dx,y in((V5,77,915),(S,112,900),(G,147,885)): w(c,(x+dx,y),(x+dx,955),d=OPT); dot(c,x+dx,y)
 # SA1
 box(755,176,290,66,"#fff"); t(1053,192,"SA1 «Авто / Ручное»",z=14,b=1); t(1053,209,"2 полюса, без нуля",z=13)
 for x in(820,980):
@@ -80,7 +87,7 @@ box(1400,395,185,320,"#fff"); t(1575,560,"Калорифер","end",16,1); t(157
 for y,n in((425,"макс"),(525,"норм"),(625,"мин"),(665,"N"),(695,"PE")): t(1410,y+5,n)
 box(1400,735,185,95,"#fff"); t(1575,790,"Насос","end",16,1)
 for y,n in((755,"L"),(785,"N"),(815,"PE")): t(1410,y+5,n)
-wiring='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 860" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
+wiring='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1050" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
 
 # --- Монтажная плата 24x18 отверстий ---
 COL={"V3":"#c2188f","D":"#d98200","G":"#222","V5":"#d01f1f","I1":"#1769c2","I2":"#7a3fc0","I3":"#0c8f8f","I4":"#2e9e3f"}
@@ -154,7 +161,7 @@ def draw(back):
         for h in sorted(set(cross)):  # верхний провод — мостиком, чтобы было видно: контакта нет
             n=next(n for n,p,c in cs if h in c and (h[0]-1,h[1]) in c and (h[0]+1,h[1]) in c); x,y=X(h[0]),Y(h[1])
             o.append(f'<path d="M{x-11} {y}H{x+11}" stroke="#f3e9d2" stroke-width="16"/><path d="M{x} {y-20}V{y+20}" stroke="{COL[next(m for m,p,c in cs if h in c and m!=n)]}" stroke-width="6"/><path d="M{x-14} {y}a14 14 0 0 1 28 0" fill="none" stroke="{COL[n]}" stroke-width="6"/>')
-        for h,n in joints: o.append(f'<circle cx="{X(h[0])}" cy="{Y(h[1])}" r="8" fill="{COL[n]}"/>')
+        for h,n in sorted(joints): o.append(f'<circle cx="{X(h[0])}" cy="{Y(h[1])}" r="8" fill="{COL[n]}"/>')
     for (c,r),(n,s) in pads.items():
         o.append(f'<circle cx="{X(c)}" cy="{Y(r)}" r="{10 if n else 7}" fill="{COL.get(n,"#fff")}" stroke="#111" stroke-width="1.6"/>')
         if c in(8,17):
@@ -173,6 +180,7 @@ def draw(back):
     if not back:
         T(X(7),Y(1.55),"R5",z=14,b=1); T(X(19),Y(16)+5,"C5",z=16,b=1)
         for k,s in enumerate(("Датчик 1","Датчик 2","Датчик 3")): T(162,Y(2+6*k)+5,s,"end",14)
+        T(162,Y(18)+2,"№4–8 —","end",13); T(162,Y(18)+18,"параллельно","end",13)
         T(1180,Y(1.7)+5,"К модулю реле","start",14,1); T(1180,Y(16)+5,"От блока 5 В","start",14)
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 0 1240 790" font-family="Arial,\'Liberation Sans\',sans-serif">'+"".join(o)+'</svg>'
 

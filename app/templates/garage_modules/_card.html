@@ -5,6 +5,7 @@
     <div class="d-flex flex-nowrap justify-content-between align-items-start">
       <h5 class="card-title"><i class="bi bi-{{ kind.icon }}" aria-hidden="true"></i> <span data-module-name>{{ module.name }}</span></h5>
       {% call actions.menu() %}
+        {{ actions.modal("#moduleSettings" ~ module.id, "gear", _("Настройки")) }}
         {{ actions.post(url_for('garage_modules.new_code', module_id=module.id), "link-45deg", _("Подключить заново"), ajax=True) }}
         {{ actions.post(url_for('garage_modules.delete', module_id=module.id), "trash", _("Удалить"), confirm=_("Удалить модуль и его настройки?"), danger=True) }}
       {% endcall %}
@@ -34,28 +35,34 @@
     </form>
     {% if kind.history %}{% include "garage_modules/_history.html" %}{% endif %}
     {% endif %}
-    <details class="mt-3">
-      <summary>{{ _("Настройки") }}</summary>
-      <form method="post" action="{{ url_for('garage_modules.save_settings', module_id=module.id) }}" data-module-form data-no-ajax class="mt-3">
-        <div class="row g-3">
-          <div class="col-sm-6 col-lg-4 mb-3">
+  </div>
+  <div class="modal fade" id="moduleSettings{{ module.id }}" data-module-settings tabindex="-1" aria-labelledby="moduleSettingsTitle{{ module.id }}" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <form method="post" action="{{ url_for('garage_modules.save_settings', module_id=module.id) }}" data-module-form data-no-ajax>
+          <div class="modal-header">
+            <h5 class="modal-title" id="moduleSettingsTitle{{ module.id }}">{{ _("Настройки") }}: <span data-module-name>{{ module.name }}</span></h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+          </div>
+          <div class="modal-body">
             <label class="form-label small mb-1" for="name-{{ module.id }}">{{ _("Название модуля") }}</label>
-            <input type="text" class="form-control form-control-sm" name="module_name" id="name-{{ module.id }}" value="{{ module.name }}" maxlength="60">
+            <input type="text" class="form-control form-control-sm mb-3" name="module_name" id="name-{{ module.id }}" value="{{ module.name }}" maxlength="60">
+            {% for title, fields in kind.groups %}
+            <details class="module-group" {{ 'open' if loop.first }}>
+              <summary>{{ _(title) }}</summary>
+              <div class="row g-3 p-3 pt-2">
+                {% for f in fields if not f.row %}{{ rows(f, kind, config, module, state) if f.type == "count" else field(f, config[f.key], module, state) }}{% endfor %}
+              </div>
+            </details>
+            {% endfor %}
           </div>
-        </div>
-        {% for title, fields in kind.groups %}
-        <details class="module-group" {{ 'open' if loop.first }}>
-          <summary>{{ _(title) }}</summary>
-          <div class="row g-3 p-3 pt-2">
-            {% for f in fields if not f.row %}{{ rows(f, kind, config, module, state) if f.type == "count" else field(f, config[f.key], module, state) }}{% endfor %}
+          <div class="modal-footer d-flex justify-content-end">
+            <span class="small me-auto" data-module-message role="status"></span>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Отмена") }}</button>
+            <button class="btn btn-primary">{{ _("Сохранить") }}</button>
           </div>
-        </details>
-        {% endfor %}
-        <div class="d-flex align-items-center gap-3 mt-3">
-          <button class="btn btn-primary">{{ _("Сохранить") }}</button>
-          <span class="small" data-module-message role="status"></span>
-        </div>
-      </form>
-    </details>
+        </form>
+      </div>
+    </div>
   </div>
 </div>

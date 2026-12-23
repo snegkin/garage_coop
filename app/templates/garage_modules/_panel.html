@@ -155,6 +155,19 @@
     initUtcDatetimes(card);
   }
 
+  function values(form) {
+    return Array.from(form.elements).map(function (input) { return input.type === "checkbox" ? input.checked : input.value; });
+  }
+
+  function restore(form, saved) {
+    Array.from(form.elements).forEach(function (input, i) {
+      if (input.type === "checkbox") input.checked = saved[i];
+      else if (input.value !== saved[i]) input.value = saved[i];
+      input.classList.remove("is-invalid");
+    });
+    syncFields(form);
+  }
+
   function post(url, body) {
     return fetch(url, {method: "POST", body: body, headers: {"X-Requested-With": "XMLHttpRequest",
       "X-CSRFToken": document.querySelector('meta[name="csrf-token"]').content}})
@@ -167,6 +180,15 @@
   root.querySelectorAll("[data-module]").forEach(function (card) {
     card.querySelectorAll("[data-module-form]").forEach(function (form) {
       syncFields(form);
+      // Окно настроек закрыли без сохранения — вернуть то, что было.
+      var modal = form.closest("[data-module-settings]"), saved;
+      if (modal) {
+        modal.addEventListener("show.bs.modal", function () { saved = values(form); });
+        modal.addEventListener("hidden.bs.modal", function () {
+          restore(form, saved);
+          form.querySelector("[data-module-message]").textContent = "";
+        });
+      }
       form.addEventListener("input", function (e) { onlyNumber(e); syncFields(form); });
       form.addEventListener("click", function (e) {
         var button = e.target.closest("[data-row-add], [data-row-remove]");
@@ -176,17 +198,25 @@
         e.preventDefault();
         if (!valid(form)) return;
         var button = form.querySelector("button:not([type=button])"), message = form.querySelector("[data-module-message]");
+        var tone = message.className.replace(/ ?text-\S+/g, ""), sent = values(form);
         button.disabled = true;
         post(form.action, new FormData(form)).then(function (data) {
-          message.className = "small text-success";
-          message.textContent = data.message;
-          setTimeout(function () { message.textContent = ""; }, 4000);
+          if (modal) {
+            saved = sent;
+            if (modal.classList.contains("show")) bootstrap.Modal.getOrCreateInstance(modal).hide();
+            else restore(form, saved);
+            siteToast(data.message, "success");
+          } else {
+            message.className = tone + " text-success";
+            message.textContent = data.message;
+            setTimeout(function () { message.textContent = ""; }, 4000);
+          }
           showStatus(card, data.html);
-          if (data.name) card.querySelector("[data-module-name]").textContent = data.name;
+          if (data.name) card.querySelectorAll("[data-module-name]").forEach(function (el) { el.textContent = data.name; });
           var manual = card.querySelector("[data-module-manual]");
           if (data.manual_html && manual) manual.innerHTML = data.manual_html;
         }).catch(function (err) {
-          message.className = "small text-danger";
+          message.className = tone + " text-danger";
           message.textContent = err instanceof SyntaxError || err instanceof TypeError || !err.message
             ? {{ _("Не удалось сохранить — проверьте связь.")|tojson }} : err.message;
         }).then(function () { button.disabled = false; });
@@ -198,7 +228,7 @@
       button.disabled = true;
       post(button.dataset.moduleUpdate).then(function (data) {
           showStatus(card, data.html);
-          // Форма настроек открыта на той же странице — иначе сохранит прежнее.
+          // Окно настроек уже на странице — иначе сохранит прежнее.
           Object.keys(data.values || {}).forEach(function (key) {
             card.querySelectorAll('[name="' + key + '"]').forEach(function (input) { input.value = data.values[key]; });
           });

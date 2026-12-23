@@ -281,6 +281,7 @@ def test_settings_form(client, db, token):
         db.expire_all()
         assert json.loads(_module(db).config)["fan_hyst"] == 2.5
     page = client.get(f"/garages/{module.garage_id}?tab=modules").get_data(as_text=True)
+    assert f'data-bs-target="#moduleSettings{module.id}"' in page and f'id="moduleSettings{module.id}"' in page
     frost = re.search(r'<input[^>]*name="frost"[^>]*>', page).group(0)
     assert 'type="number"' not in page.split('/settings"')[1].split("</form>")[0]   # нужны и запятая, и точка
     assert 'value="-25"' in frost and "inputmode" not in frost              # у этой клавиатуры iPhone нет минуса

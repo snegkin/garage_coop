@@ -4560,6 +4560,10 @@ class GarageModule(Base):
     update_firmware_id: Mapped[int | None] = mapped_column(ForeignKey("module_firmware.id", ondelete="SET NULL"))
     update_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # образ уже скачан
     update_error: Mapped[str | None] = mapped_column(String(100))
+    # Сети Wi-Fi (app/module_wifi.py): команды модулю с паролями — до их выполнения.
+    wifi_rev: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    wifi_queue_encrypted: Mapped[str | None] = mapped_column(Text)  # Fernet, JSON
+    wifi_state: Mapped[str | None] = mapped_column(Text)       # JSON {ssid, nets} со слов модуля
 
     garage: Mapped["Garage"] = relationship()
     update_firmware: Mapped["ModuleFirmware | None"] = relationship()

@@ -5,7 +5,7 @@ API модулей автоматики (firmware/lib/garage_node). Без се�
 POST /device-api/pair  {code, uid, kind, version} -> {token}
      403 — код неверный или просрочен, 409 — код для модуля другого вида
 POST /device-api/sync  {version, uid, config_rev, rssi, state, update_error, …}
-     -> {config_rev, manual, poll[, config][, update]}
+     -> {config_rev, manual, poll[, config][, update][, wifi]}
 GET  /device-api/firmware/<id> — образ, только назначенный этому модулю
 """
 import datetime as dt
@@ -14,7 +14,7 @@ import secrets
 
 from flask import Blueprint, Response, abort, jsonify, request
 
-from . import database, module_history, notifications
+from . import database, module_history, module_wifi, notifications
 from .garage_modules import FAST_POLL, IDLE_POLL, ONLINE_TTL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, version_key
 from .models import GarageModule, User
 from .module_kinds import KINDS
@@ -62,6 +62,7 @@ def pair():
     module.uid = _text(data, "uid", 20)
     module.version = _text(data, "version", 20)
     module.device_rev = 0
+    module_wifi.reset(module)
     module.seen_at = now
     database.db_session.commit()
     return jsonify(token=token)
@@ -157,6 +158,9 @@ def sync():
         answer["config"] = config_of(module)
     if offer:
         answer["update"] = offer
+    network = module_wifi.report(module, data.get("wifi"))
+    if network:
+        answer["wifi"] = network
     database.db_session.commit()
     if state is not None and KINDS[module.kind].history:
         module_history.record(module.id, KINDS[module.kind].history, before, state, config_of(module), now, link)

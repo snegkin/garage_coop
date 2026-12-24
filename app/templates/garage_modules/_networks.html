@@ -1,0 +1,18 @@
+{# Список сетей в окне «Сети Wi-Fi»; обновляется вместе с состоянием. #}
+<ul class="list-group">
+  {% for net in networks.rows %}
+  <li class="list-group-item d-flex align-items-center gap-2">
+    <i class="bi bi-{{ 'wifi text-success' if net.current and online else 'wifi text-muted' }}" aria-hidden="true"></i>
+    <div class="me-auto text-break">{{ net.ssid }}
+      {% if net.current %}<span class="text-muted small">— {{ _("подключён") if online else _("последняя рабочая") }}</span>{% endif %}
+      {% if net.pending == "remove" %}<div class="text-muted small">{{ _("удаляется") }}</div>
+      {% elif net.pending %}<div class="text-muted small">{{ _("передаётся модулю") }}</div>
+      {% elif net.error %}<div class="text-danger small">{{ _(wifi_errors[net.error]) }}</div>{% endif %}
+    </div>
+    {% if net.pending != "remove" and (net.pending or not net.current) %}
+    <button type="button" class="btn btn-outline-danger btn-icon-square" data-module-update="{{ url_for('garage_modules.remove_network', module_id=module.id) }}" data-ssid="{{ net.ssid }}"
+            title="{{ _('Удалить') }}" aria-label="{{ _('Удалить') }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>

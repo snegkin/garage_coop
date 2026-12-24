@@ -35,7 +35,7 @@
 </style>
 <div id="garageModules">
 {% for card in panel.cards %}
-{% with module=card.module, kind=card.kind, config=card.config, state=card.state, can_save_filter=card.can_save_filter, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host %}
+{% with module=card.module, kind=card.kind, config=card.config, state=card.state, can_save_filter=card.can_save_filter, networks=card.networks, wifi_errors=card.wifi_errors, temps=card.temps, online=card.online, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host %}
 {% include "garage_modules/_card.html" %}
 {% endwith %}
 {% endfor %}
@@ -148,10 +148,11 @@
     input.classList.remove("is-invalid");
   }
 
-  function showStatus(card, html) {
-    var box = card.querySelector("[data-module-status]");
+  function showStatus(card, data) {
+    var box = card.querySelector("[data-module-status]"), networks = card.querySelector("[data-module-networks]");
+    if (networks && data.networks_html && networks.innerHTML !== data.networks_html) networks.innerHTML = data.networks_html;
     box.style.setProperty("--phase", -(Date.now() % 6000) + "ms");  // подмена разметки не сбивает вращение
-    box.innerHTML = html;
+    box.innerHTML = data.html;
     initUtcDatetimes(card);
   }
 
@@ -209,9 +210,10 @@
           } else {
             message.className = tone + " text-success";
             message.textContent = data.message;
+            if ("reset" in form.dataset) form.reset();
             setTimeout(function () { message.textContent = ""; }, 4000);
           }
-          showStatus(card, data.html);
+          showStatus(card, data);
           if (data.name) card.querySelectorAll("[data-module-name]").forEach(function (el) { el.textContent = data.name; });
           var manual = card.querySelector("[data-module-manual]");
           if (data.manual_html && manual) manual.innerHTML = data.manual_html;
@@ -226,8 +228,10 @@
       var button = e.target.closest("[data-module-update]");
       if (!button) return;
       button.disabled = true;
-      post(button.dataset.moduleUpdate).then(function (data) {
-          showStatus(card, data.html);
+      var body = new FormData();
+      if (button.dataset.ssid) body.append("ssid", button.dataset.ssid);
+      post(button.dataset.moduleUpdate, body).then(function (data) {
+          showStatus(card, data);
           // Окно настроек уже на странице — иначе сохранит прежнее.
           Object.keys(data.values || {}).forEach(function (key) {
             card.querySelectorAll('[name="' + key + '"]').forEach(function (input) { input.value = data.values[key]; });
@@ -246,7 +250,7 @@
       return fetch(card.dataset.statusUrl, {credentials: "same-origin", cache: "no-store"})
         .then(function (resp) { return resp.json(); })
         .then(function (data) {
-          showStatus(card, data.html);
+          showStatus(card, data);
           // Модуль только что подключился — показать управление вместо кода.
           if (data.paired && card.querySelector("[data-pairing]") && window.refreshMainContent) window.refreshMainContent();
         })

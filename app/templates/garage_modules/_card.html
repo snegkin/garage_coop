@@ -6,6 +6,7 @@
       <h5 class="card-title"><i class="bi bi-{{ kind.icon }}" aria-hidden="true"></i> <span data-module-name>{{ module.name }}</span></h5>
       {% call actions.menu() %}
         {{ actions.modal("#moduleSettings" ~ module.id, "gear", _("Настройки")) }}
+        {% if module.token_hash is not none %}{{ actions.modal("#moduleNetworks" ~ module.id, "wifi", _("Сети Wi-Fi")) }}{% endif %}
         {{ actions.post(url_for('garage_modules.new_code', module_id=module.id), "link-45deg", _("Подключить заново"), ajax=True) }}
         {{ actions.post(url_for('garage_modules.delete', module_id=module.id), "trash", _("Удалить"), confirm=_("Удалить модуль и его настройки?"), danger=True) }}
       {% endcall %}
@@ -65,4 +66,42 @@
       </div>
     </div>
   </div>
+  {% if module.token_hash is not none %}
+  <div class="modal fade" id="moduleNetworks{{ module.id }}" tabindex="-1" aria-labelledby="moduleNetworksTitle{{ module.id }}" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="moduleNetworksTitle{{ module.id }}">{{ _("Сети Wi-Fi") }}: <span data-module-name>{{ module.name }}</span></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+        </div>
+        <div class="modal-body">
+          {% if networks %}
+          <div data-module-networks>{% include "garage_modules/_networks.html" %}</div>
+          <form method="post" action="{{ url_for('garage_modules.add_network', module_id=module.id) }}" data-module-form data-reset data-no-ajax autocomplete="off" class="mt-3">
+            <div class="row g-2">
+              <div class="col-sm-6">
+                <label class="form-label small mb-1" for="ssid-{{ module.id }}">{{ _("Название сети") }}</label>
+                <input type="text" class="form-control" name="ssid" id="ssid-{{ module.id }}" maxlength="32" required autocapitalize="none" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label small mb-1" for="wifiPassword-{{ module.id }}">{{ _("Пароль сети") }}</label>
+                <input type="text" class="form-control" name="wifi_password" id="wifiPassword-{{ module.id }}" maxlength="64" autocapitalize="none" autocorrect="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="d-flex align-items-center gap-3 mt-3">
+              <button class="btn btn-primary">{{ _("Добавить") }}</button>
+              <span class="small" data-module-message role="status"></span>
+            </div>
+          </form>
+          <p class="small text-muted mt-3 mb-2">{{ _("Модуль помнит до пяти сетей и сам подключается к доступной. Только 2,4 ГГц. Если добавленная сеть рядом, модуль сразу перейдёт на неё, а если она не подойдёт — вернётся на прежнюю.") }}</p>
+          <p class="small text-muted mb-2">{{ _("Меняете пароль на роутере — сначала добавьте здесь ту же сеть с новым паролем, потом меняйте.") }}</p>
+          {% else %}
+          <p>{{ _("Менять сети с сайта можно с прошивки 1.5.0.") }}</p>
+          {% endif %}
+          <p class="small text-muted mb-0">{{ _("Модуль уже в новом месте и без связи — удерживайте кнопку «0» на нём пять секунд и подключите телефон к сети Garage-XXXX, пароль garage-setup. Код не нужен, остальные настройки сохранятся.") }}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
 </div>

@@ -12,7 +12,7 @@
 {% if module.token_hash is not none %}
 <div class="text-muted small mt-2 d-flex flex-wrap gap-3 align-items-center">
   {% if online %}
-  <span title="{{ _('Сигнал Wi-Fi: {rssi} дБм', rssi=module.rssi) if module.rssi is not none }}"><i class="bi bi-wifi text-success" aria-hidden="true"></i> {{ _("на связи") }}</span>
+  <span title="{{ _('Сигнал Wi-Fi: {rssi} дБм', rssi=module.rssi) if module.rssi is not none }}"><i class="bi bi-wifi text-success" aria-hidden="true"></i> {{ _("на связи") }}{% if networks %}, {{ networks.ssid }}{% endif %}</span>
   {% else %}
   <span><i class="bi bi-wifi-off" aria-hidden="true"></i> {{ _("нет связи") }}{% if module.seen_at %}, {{ _("последняя") }} <time data-utc-datetime="{{ module.seen_at.isoformat() }}Z">{{ module.seen_at.strftime("%d.%m.%Y %H:%M") }}</time>{% endif %}</span>
   {% endif %}

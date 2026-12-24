@@ -612,3 +612,69 @@ def test_guide_follows_variant(client, db, token):
     # чужое в адресе — вариант по умолчанию
     page = client.get("/garage-modules/build/boiler?heating=<b>&pumps=9&flow=x&pressure=4").get_data(as_text=True)
     assert "<b>" not in page.split('id="buildGuide"')[1].split("</form>")[0] and "K5" not in page
+
+
+def test_wifi_networks(client, db, garage, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}/networks"
+    home = {"id": 0, "ssid": "Дом", "nets": [{"ssid": "Дом", "error": ""}]}
+
+    def sync(**wifi):
+        answer = _sync(client, token, wifi={**home, **wifi}).get_json()
+        db.expire_all()
+        return answer.get("wifi")
+
+    assert "wifi" not in _sync(client, token).get_json()
+    assert client.post(url, data={"ssid": "Дача", "wifi_password": "12345678"}).status_code == 400   # прошивка старая
+    assert sync() is None
+    for ssid, password in (("", "12345678"), ("Я" * 17, "12345678"), ("Дача", "1234567"), ("Дача", "x" * 64)):
+        assert client.post(url, data={"ssid": ssid, "wifi_password": password}).status_code == 400, (ssid, password)
+    data = client.post(url, data={"ssid": " Дача ", "wifi_password": "секрет 123"}).get_json()
+    assert "Дача" in data["networks_html"] and "передаётся модулю" in data["networks_html"]
+    client.post(url, data={"ssid": "Работа"})                                  # открытая сеть
+    db.expire_all()
+    assert "секрет" not in _module(db).wifi_queue_encrypted
+    first = sync()
+    assert (first["ssid"], first["password"]) == ("Дача", "секрет 123")
+    assert sync() == first                                                    # ответ мог потеряться
+    second = sync(id=first["id"], nets=[*home["nets"], {"ssid": "Дача", "error": "password"}])
+    assert (second["ssid"], second["password"]) == ("Работа", "")
+    both = [*home["nets"], {"ssid": "Дача", "error": "password"}, {"ssid": "Работа", "error": "<b>"}]
+    assert sync(id=second["id"], nets=both) is None and _module(db).wifi_queue_encrypted is None
+    page = client.get(f"/garage-modules/{module.id}/status").get_json()
+    assert "пароль не подошёл" in page["networks_html"] and "на связи, Дом" in page["html"]
+
+    client.post(f"{url}/remove", data={"ssid": "Дом"})                         # рабочую не забыть
+    assert sync(id=second["id"], nets=both) is None
+    client.post(f"{url}/remove", data={"ssid": "Дача"})
+    last = sync(id=second["id"], nets=both)
+    assert last["remove"] and last["ssid"] == "Дача" and last["id"] > second["id"]
+    client.post(url, data={"ssid": "Лишняя", "wifi_password": "12345678"})
+    client.post(f"{url}/remove", data={"ssid": "Лишняя"})                      # передать не успели
+    assert sync(id=last["id"]) is None
+
+    full = [{"ssid": f"Сеть {n}", "error": ""} for n in range(5)]
+    sync(id=last["id"], ssid="Сеть 0", nets=full)
+    assert client.post(url, data={"ssid": "Шестая", "wifi_password": "12345678"}).status_code == 400
+    assert client.post(url, data={"ssid": "Сеть 0", "wifi_password": "новый пароль"}).status_code == 200
+    code = re.search(r"user-select-all\">([A-Z0-9]{8})<", client.post(
+        f"/garage-modules/{module.id}/code", follow_redirects=True).get_data(as_text=True)).group(1)
+    assert _pair(client, code).status_code == 200
+    db.expire_all()
+    assert _module(db).wifi_queue_encrypted is None and _module(db).wifi_state is None
+
+
+@pytest.mark.parametrize("junk", [5, [], {}, {"nets": 5}, {"nets": [5, {}, {"ssid": 7, "error": []}], "ssid": [], "id": {}}])
+def test_wifi_junk_from_device(client, db, token, junk):
+    assert _sync(client, token, wifi=junk).status_code == 200
+    module = _module(db)
+    assert client.get(f"/garage-modules/{module.id}/status").status_code == 200
+
+
+def test_wifi_only_for_owner(client, db, token):
+    module_id = _module(db).id
+    client.post("/auth/logout")
+    client.get("/auth/logout")
+    login(client, "chair", "pass12345")
+    for path in ("networks", "networks/remove"):
+        assert client.post(f"/garage-modules/{module_id}/{path}", data={"ssid": "Дача"}).status_code == 403

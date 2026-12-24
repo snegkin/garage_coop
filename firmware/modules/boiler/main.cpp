@@ -7,7 +7,7 @@
 
 #include "boiler_logic.h"
 
-GARAGE_MODULE("boiler", "1.4.1")
+GARAGE_MODULE("boiler", "1.5.0")
 
 namespace {
 constexpr int PIN_SENSORS = 16;   // шина DS18B20

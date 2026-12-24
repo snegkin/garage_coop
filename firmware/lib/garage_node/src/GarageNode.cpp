@@ -13,7 +13,7 @@ namespace {
 constexpr int LED_PIN = 15;     // светодиод платы
 constexpr int BUTTON_PIN = 0;   // кнопка «0»
 constexpr const char* AP_PASSWORD = "garage-setup";
-constexpr uint32_t WIFI_RETRY_MS = 30000;
+constexpr size_t MAX_NETWORKS = 5;  // app/garage_modules.py: MAX_NETWORKS
 constexpr uint32_t ROLLBACK_AFTER_MS = 10 * 60 * 1000;
 constexpr uint32_t DEFAULT_POLL_MS = 20000;
 constexpr uint32_t PORTAL_TIMEOUT_MS = 15 * 60 * 1000;
@@ -24,6 +24,15 @@ struct Guard {
   ~Guard() { xSemaphoreGive(m_); }
   SemaphoreHandle_t m_;
 };
+
+volatile uint8_t wifi_reason = 0;  // почему сорвалось последнее подключение
+volatile bool wifi_linked = false;
+
+void onWifi(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) wifi_linked = true;
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED && info.wifi_sta_disconnected.reason != WIFI_REASON_ASSOC_LEAVE)
+    wifi_reason = info.wifi_sta_disconnected.reason;
+}
 
 String htmlEscape(const String& text) {
   String out;
@@ -60,8 +69,7 @@ void GarageNode::begin(const char* mark) {
   lock_ = xSemaphoreCreateMutex();
 
   prefs_.begin("node", false);
-  ssid_ = prefs_.getString("ssid");
-  pass_ = prefs_.getString("pass");
+  loadNetworks();
   host_ = prefs_.getString("host");
   host_typed_ = prefs_.getString("host_typed", host_);
   token_ = prefs_.getString("token");
@@ -79,6 +87,7 @@ void GarageNode::begin(const char* mark) {
   tls_.setHandshakeTimeout(20);
   WiFi.persistent(false);
   WiFi.setAutoReconnect(true);
+  WiFi.onEvent(onWifi);
   xTaskCreate(taskEntry, "garage_node", 12288, this, 1, nullptr);
 }
 
@@ -120,13 +129,13 @@ void GarageNode::led(uint32_t period_ms) {  // 0 — горит постоянн
 void GarageNode::taskEntry(void* self) { static_cast<GarageNode*>(self)->task(); }
 
 void GarageNode::task() {
-  if (ssid_.isEmpty() || host_.isEmpty() || (token_.isEmpty() && code_.isEmpty())) portal_request_ = true;
-  uint32_t next = 0, wifi_since = 0, portal_closed = 0;
+  if (networks_.empty() || host_.isEmpty() || (token_.isEmpty() && code_.isEmpty())) portal_request_ = true;
+  uint32_t next = 0, portal_closed = 0;
   for (;;) {
     if (portal_request_) {
       portal_request_ = false;
       runPortal();
-      wifi_since = 0;
+      picker_ = NetPicker();
       next = portal_closed = millis();
     }
     // Привязка не удалась (неверный пароль сети, нет интернета) — снова
@@ -140,12 +149,13 @@ void GarageNode::task() {
     // Новая прошивка за 10 минут так и не дошла до сайта — вернуть прежнюю.
     if (unverified_ && millis() > ROLLBACK_AFTER_MS) esp_ota_mark_app_invalid_rollback_and_reboot();
 
+    if (picker_.step(millis(), networks_.size(), WiFi.status() == WL_CONNECTED)) {
+      networkFailed(picker_.takeFailed());
+      connectWifi();
+      next = millis();
+    }
     if (WiFi.status() != WL_CONNECTED) {
       led(1000);
-      if (!wifi_since || millis() - wifi_since > WIFI_RETRY_MS) {
-        wifi_since = millis() | 1;
-        connectWifi();
-      }
     } else if (static_cast<int32_t>(millis() - next) >= 0) {
       if (token_.isEmpty() && !pair()) {
         next = millis() + 15000;
@@ -158,11 +168,106 @@ void GarageNode::task() {
 }
 
 void GarageNode::connectWifi() {
-  if (ssid_.isEmpty()) return;
+  if (networks_.empty()) return;
+  tls_.stop();  // соединение прежней сети
   WiFi.disconnect();
+  // Иначе ответ по прежней сети сошёл бы за проверку новой.
+  for (int i = 0; i < 30 && WiFi.status() == WL_CONNECTED; i++) vTaskDelay(pdMS_TO_TICKS(100));
+  wifi_linked = false;
+  wifi_reason = 0;
+  const Network& network = networks_[picker_.current()];
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(("garage-" + shortId()).c_str());
-  WiFi.begin(ssid_.c_str(), pass_.c_str());
+  WiFi.begin(network.ssid.c_str(), network.pass.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Запомненные сети
+// ---------------------------------------------------------------------------
+
+void GarageNode::loadNetworks() {
+  JsonDocument saved;
+  if (!deserializeJson(saved, prefs_.getString("nets"))) {
+    wifi_id_ = saved["id"] | 0u;
+    for (JsonObjectConst item : saved["nets"].as<JsonArrayConst>())
+      networks_.push_back({item["s"] | "", item["p"] | "", item["e"] | ""});
+  } else if (prefs_.getString("ssid").length()) {  // до 1.5.0 сеть была одна
+    networks_.push_back({prefs_.getString("ssid"), prefs_.getString("pass"), ""});
+  }
+}
+
+// Одной записью: отключение питания не оставит название от одной сети, а пароль от другой.
+void GarageNode::saveNetworks() {
+  JsonDocument saved;
+  saved["id"] = wifi_id_;
+  JsonArray list = saved["nets"].to<JsonArray>();
+  for (const Network& network : networks_) {
+    JsonObject item = list.add<JsonObject>();
+    item["s"] = network.ssid;
+    item["p"] = network.pass;
+    item["e"] = network.error;
+  }
+  String text;
+  serializeJson(saved, text);
+  if (prefs_.putString("nets", text)) {
+    prefs_.remove("ssid");
+    prefs_.remove("pass");
+  }
+}
+
+// Сайт ответил — сеть рабочая: на первое место, без прежних паролей к ней.
+void GarageNode::networkReached() {
+  const int index = picker_.current();
+  Network network = networks_[index];
+  const size_t before = networks_.size();
+  bool changed = index != 0 || network.error.length();
+  network.error = "";
+  networks_.erase(networks_.begin() + index);
+  for (size_t i = networks_.size(); i-- > 0;)
+    if (networks_[i].ssid == network.ssid) networks_.erase(networks_.begin() + i);
+  networks_.insert(networks_.begin(), network);
+  changed |= networks_.size() != before;
+  picker_.reached(millis());
+  if (changed) saveNetworks();
+}
+
+void GarageNode::networkFailed(int index) {
+  if (index < 0 || index >= static_cast<int>(networks_.size())) return;
+  const uint8_t reason = wifi_reason;
+  const bool password = reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_HANDSHAKE_TIMEOUT ||
+                        reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_AUTH_EXPIRE ||
+                        reason == WIFI_REASON_MIC_FAILURE;
+  networks_[index].error = wifi_linked ? "site" : password ? "password" : "wifi";
+  saveNetworks();
+}
+
+// Приходит только в ответе сайта, то есть рабочая сеть — networks_[0].
+void GarageNode::changeNetworks(JsonObjectConst info) {
+  const uint32_t id = info["id"] | 0u;
+  const String ssid = info["ssid"] | "", pass = info["password"] | "";
+  if (!id || id == wifi_id_ || ssid.isEmpty()) return;
+  wifi_id_ = id;
+  int added = -1;
+  if (info["remove"] | false) {
+    for (size_t i = networks_.size(); i-- > 1;)  // рабочую не забывать
+      if (networks_[i].ssid == ssid) networks_.erase(networks_.begin() + i);
+  } else if (networks_[0].ssid != ssid || networks_[0].pass != pass) {
+    for (size_t i = networks_.size(); i-- > 1;)
+      if (networks_[i].ssid == ssid) networks_.erase(networks_.begin() + i);
+    while (networks_.size() >= MAX_NETWORKS) networks_.pop_back();
+    networks_.push_back({ssid, pass, ""});
+    added = networks_.size() - 1;
+  }
+  saveNetworks();
+  if (added < 0) return;
+  // Сеть другого места здесь не видна — только запомнить, связь не рвать.
+  bool visible = false;
+  const int found = WiFi.scanNetworks();
+  for (int i = 0; i < found; i++) visible |= WiFi.SSID(i) == ssid;
+  WiFi.scanDelete();
+  if (!visible) return;
+  picker_.tryNow(added, millis());
+  connectWifi();
 }
 
 // ---------------------------------------------------------------------------
@@ -189,12 +294,18 @@ void GarageNode::handlePortalSave(WebServer& server) {
     return;
   }
   // Пустой пароль при той же сети — оставить прежний.
-  if (server.arg("pass").length() || ssid != ssid_) pass_ = server.arg("pass");
-  ssid_ = ssid;
+  Network network{ssid, server.arg("pass"), ""};
+  for (size_t i = networks_.size(); i-- > 0;) {
+    if (networks_[i].ssid != ssid) continue;
+    if (server.arg("pass").isEmpty()) network.pass = networks_[i].pass;
+    networks_.erase(networks_.begin() + i);
+  }
+  if (code.length()) networks_.clear();  // другой гараж — прежние сети ни к чему
+  while (networks_.size() >= MAX_NETWORKS) networks_.pop_back();
+  networks_.insert(networks_.begin(), network);
+  saveNetworks();
   host_ = host;
   host_typed_ = typed.substring(0, 200);
-  prefs_.putString("ssid", ssid_);
-  prefs_.putString("pass", pass_);
   prefs_.putString("host", host_);
   prefs_.putString("host_typed", host_typed_);
   if (code.length()) {
@@ -233,7 +344,7 @@ void GarageNode::runPortal() {
         "button{font-size:16px;padding:.6rem 1.2rem}.e{color:#b00}</style><h3>Настройка модуля</h3>";
     if (portal_error_.length()) html += "<p class=e>" + htmlEscape(portal_error_) + "</p>";
     html += "<form method=post action=/save>"
-            "<label>Сеть Wi-Fi<input name=ssid list=n required value=\"" + htmlEscape(ssid_) + "\"></label>"
+            "<label>Сеть Wi-Fi<input name=ssid list=n required value=\"" + htmlEscape(networks_.empty() ? String() : networks_[0].ssid) + "\"></label>"
             "<datalist id=n>" + options + "</datalist>"
             "<label>Пароль сети<input name=pass type=password autocomplete=off></label>"
             "<label>Адрес сайта кооператива<input name=host required value=\"" + htmlEscape(host_typed_) + "\"></label>"
@@ -250,7 +361,7 @@ void GarageNode::runPortal() {
 
   // Если модуль уже настроен, а портал открыли случайно, — сам закроется.
   const uint32_t started = millis();
-  const bool configured = ssid_.length() && token_.length();
+  const bool configured = networks_.size() && token_.length();
   while (!saved && !(configured && millis() - started > PORTAL_TIMEOUT_MS)) {
     dns.processNextRequest();
     server.handleClient();
@@ -309,6 +420,9 @@ bool GarageNode::pair() {
     prefs_.remove("config");
     prefs_.remove("rev");
     config_rev_ = 0;
+    wifi_id_ = 0;
+    networkReached();
+    saveNetworks();
     return true;
   }
   led(1000);
@@ -323,16 +437,26 @@ bool GarageNode::pair() {
 }
 
 uint32_t GarageNode::sync() {
-  String body;
+  JsonDocument wifi;
+  wifi["id"] = wifi_id_;
+  wifi["ssid"] = networks_[picker_.current()].ssid;
+  for (const Network& network : networks_) {
+    JsonObject item = wifi["nets"].add<JsonObject>();
+    item["ssid"] = network.ssid;
+    item["error"] = network.error;
+  }
+  String body, wifi_text;
+  serializeJson(wifi, wifi_text);
   {
     Guard guard(lock_);
     body = "{\"version\":\"" + version_ + "\",\"uid\":\"" + uid_ + "\",\"config_rev\":" + String(config_rev_) +
            ",\"rssi\":" + String(WiFi.RSSI()) + ",\"ip\":\"" + WiFi.localIP().toString() +
            "\",\"uptime\":" + String(millis() / 1000) + ",\"update_error\":\"" + update_error_ +
-           "\",\"state\":" + state_ + "}";
+           "\",\"wifi\":" + wifi_text + ",\"state\":" + state_ + "}";
   }
   String reply;
   const int status = post("/device-api/sync", body, reply);
+  if (status > 0) networkReached();  // подлинность сайта проверена сертификатом
   JsonDocument answer;
   if (status == 401) {  // модуль удалили на сайте — работаем по своим настройкам
     led(1000);
@@ -369,6 +493,10 @@ uint32_t GarageNode::sync() {
   if (answer["update"].is<JsonObject>()) {
     update(answer["update"]);
     return 3000;
+  }
+  if (answer["wifi"].is<JsonObject>()) {
+    changeNetworks(answer["wifi"]);
+    return 1000;  // сразу сообщить, что выполнено
   }
   const uint32_t poll = answer["poll"] | 0;
   return poll ? constrain(poll, 2u, 600u) * 1000 : DEFAULT_POLL_MS;

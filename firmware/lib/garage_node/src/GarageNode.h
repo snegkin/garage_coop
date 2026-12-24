@@ -13,6 +13,10 @@
 #include <WebServer.h>
 #include <WiFiClientSecure.h>
 
+#include <vector>
+
+#include "net_picker.h"
+
 // Метка в образе: по ней сайт узнаёт вид модуля и версию загруженной прошивки
 // (app/garage_modules.py: parse_image).
 #define GARAGE_MODULE(kind, version) \
@@ -33,6 +37,11 @@ class GarageNode {
   static void taskEntry(void* self);
   void task();
   void connectWifi();
+  void loadNetworks();
+  void saveNetworks();
+  void networkReached();
+  void networkFailed(int index);
+  void changeNetworks(JsonObjectConst info);  // добавить или забыть сеть — команда с сайта
   void runPortal();
   void handlePortalSave(WebServer& server);
   bool pair();
@@ -43,12 +52,21 @@ class GarageNode {
   void update(JsonObjectConst info);
   void led(uint32_t period_ms);
 
+  // Сети Wi-Fi, первая — последняя рабочая. Одна сеть с двумя паролями
+  // бывает: новый прислан раньше, чем его сменили на роутере.
+  struct Network {
+    String ssid, pass, error;          // error — почему не подошла: password, wifi, site
+  };
+  std::vector<Network> networks_;
+  uint32_t wifi_id_ = 0;               // последняя выполненная команда сайта
+  NetPicker picker_;
+
   Preferences prefs_;
   WiFiClientSecure tls_;
   HTTPClient http_;                    // общий: соединение держится между обменами, TLS на S2 — секунды
   SemaphoreHandle_t lock_ = nullptr;
   String kind_, version_, uid_;
-  String ssid_, pass_, host_, host_typed_, token_, code_, portal_error_, update_error_, failed_sha_;
+  String host_, host_typed_, token_, code_, portal_error_, update_error_, failed_sha_;
   String state_ = "{}", config_, manual_;
   uint32_t config_rev_ = 0;
   bool config_fresh_ = false, manual_fresh_ = false;

@@ -26,7 +26,7 @@ import secrets
 
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
-from . import audit, boiler_drawings, database, features, module_history
+from . import audit, boiler_drawings, database, features, module_history, module_wifi
 from .auth import admin_required, login_required
 from .chat_markup import display_url
 from .i18n import get_locale, translate as _
@@ -109,6 +109,7 @@ def card_context(module: GarageModule) -> dict:
         "pair_code": _pair_code(module), "module": module, "kind": kind, "config": config, "state": state, "temps": temps,
         "online": module.seen_at is not None and now - module.seen_at < ONLINE_TTL,
         "can_save_filter": can_save_filter(config, state),
+        "networks": module_wifi.networks(module), "wifi_errors": module_wifi.ERRORS,
         "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,
         "pending": module.token_hash is not None and module.device_rev != module.config_rev,
         "firmware": firmware if firmware and version_key(firmware.version) > version_key(module.version) else None,
@@ -203,6 +204,11 @@ def _status_html(module: GarageModule) -> str:
     return render_template("garage_modules/_status.html", **card_context(module))
 
 
+def _networks_html(module: GarageModule) -> str:
+    context = card_context(module)
+    return render_template("garage_modules/_networks.html", **context) if context["networks"] else ""
+
+
 @bp.route("/<int:module_id>/status")
 @login_required
 def status(module_id):
@@ -211,7 +217,7 @@ def status(module_id):
     if module.viewed_at is None or now - module.viewed_at > VIEWER_TTL / 3:
         module.viewed_at = now
         database.db_session.commit()
-    return jsonify(html=_status_html(module), paired=module.pair_code_hash is None)
+    return jsonify(html=_status_html(module), networks_html=_networks_html(module), paired=module.pair_code_hash is None)
 
 
 @bp.route("/<int:module_id>/history")
@@ -256,6 +262,32 @@ def save_settings(module_id):
     database.db_session.commit()
     manual_html = render_template(f"garage_modules/_manual_{module.kind}.html", **card_context(module))
     return jsonify(message=_("Сохранено"), name=module.name, html=_status_html(module), manual_html=manual_html)
+
+
+@bp.route("/<int:module_id>/networks", methods=["POST"])
+@login_required
+def add_network(module_id):
+    """Сеть Wi-Fi для модуля; та же сеть — новый пароль к ней."""
+    module = _module(module_id)
+    error = module_wifi.add(module, (request.form.get("ssid") or "").strip(), request.form.get("wifi_password") or "")
+    if error:
+        return jsonify(error={
+            "firmware": _("Нужна прошивка 1.5.0 или новее."),
+            "ssid": _("Проверьте название сети: до 32 латинских символов или 16 русских."),
+            "password": _("Пароль сети — от 8 до 63 символов."),
+            "full": _("Модуль помнит не больше {n} сетей — удалите лишнюю.", n=module_wifi.MAX_NETWORKS),
+        }[error]), 400
+    database.db_session.commit()
+    return jsonify(message=_("Передаётся модулю"), html=_status_html(module), networks_html=_networks_html(module))
+
+
+@bp.route("/<int:module_id>/networks/remove", methods=["POST"])
+@login_required
+def remove_network(module_id):
+    module = _module(module_id)
+    module_wifi.remove(module, request.form.get("ssid") or "")
+    database.db_session.commit()
+    return jsonify(message="", html=_status_html(module), networks_html=_networks_html(module))
 
 
 @bp.route("/<int:module_id>/manual", methods=["POST"])

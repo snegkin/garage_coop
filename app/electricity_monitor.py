@@ -48,6 +48,7 @@ MAX_CHART_POINTS = 8640  # точек на устройство в ответе 
 OAUTH_STATE_SESSION_KEY = "ewelink_oauth_state"
 RAW_READINGS_KEEP_DAYS = 90  # поминутные показания храним 3 месяца, дальше — почасовые (см. compact_old_readings)
 STALE_AFTER = dt.timedelta(minutes=10)  # поллер пишет отметку каждую минуту; дольше нет ни одной — опрос не проходит (токен, сеть), и «онлайн» в карточке уже ничего не значит
+MONTH_END_GAP = dt.timedelta(hours=2)  # последний снимок месяца не дальше от его конца — итог месяца полный (свёрнутые записи стоят на начале часа)
 COMPACT_BATCH_GROUPS = 200  # (~2 с на пачку) устройство-часов за один прогон поллера — первый запуск разбирает накопившееся порциями
 
 # Индикатор «на фазе есть потребление» (кружок у бейджей карточки, см.
@@ -173,6 +174,46 @@ def compact_old_readings(now: dt.datetime, max_groups: int = COMPACT_BATCH_GROUP
         database.db_session.add(summary)
     database.db_session.commit()
     return len(groups)
+
+
+def _month_start_utc(year: int, month: int) -> dt.datetime:
+    """Начало месяца по местному времени — в наивном UTC, как хранится ts."""
+    return dt.datetime(year, month, 1).astimezone(dt.timezone.utc).replace(tzinfo=None)
+
+
+def month_consumption(year: int, month: int) -> dict | None:
+    """Расход за календарный месяц по Sonoff — для сверки с общим счётчиком
+    (app/power.py), в начислениях не участвует. Устройство само копит
+    month_kwh с 1-го числа, поэтому берём последний онлайн-снимок месяца по
+    каждой фазе и складываем.
+
+    {"kwh", "until"}: until — None, если снимки есть до самого конца месяца,
+    иначе местное время, по которое данные неполны (не было связи или месяц
+    ещё идёт). None — снимков за месяц нет или есть не по всем фазам."""
+    start, end = _month_start_utc(year, month), _month_start_utc(year + month // 12, month % 12 + 1)
+    devices = database.db_session.query(PowerPhaseDevice).filter(PowerPhaseDevice.is_active.is_(True)).all()
+    last = []
+    for device in devices:
+        row = (
+            database.db_session.query(PowerPhaseReading.ts, PowerPhaseReading.month_kwh)
+            .filter(
+                PowerPhaseReading.device_id == device.id, PowerPhaseReading.ts >= start, PowerPhaseReading.ts < end,
+                PowerPhaseReading.is_online.is_(True), PowerPhaseReading.month_kwh.isnot(None),
+            )
+            .order_by(PowerPhaseReading.ts.desc())
+            .first()
+        )
+        if row is None:
+            return None
+        last.append(row)
+    if not last:
+        return None
+    until = min(row.ts for row in last)
+    complete = end - until <= MONTH_END_GAP
+    return {
+        "kwh": sum(Decimal(row.month_kwh) for row in last),
+        "until": None if complete else until.replace(tzinfo=dt.timezone.utc).astimezone(),
+    }
 
 
 def _margin(level: Decimal) -> Decimal:

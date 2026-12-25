@@ -123,7 +123,7 @@
   <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#readingModal">+ {{ _("Внести показания") }}</button>
 </div>
 <table class="table table-sm bg-body sortable">
-  <thead><tr><th>{{ _("Год") }}</th><th>{{ _("Месяц") }}</th><th>{{ _("Показания, кВт·ч") }}</th><th>{{ _("Кол-во, кВт·ч") }}</th><th>{{ _("Потери, кВт·ч") }}</th><th>{{ _("Тариф") }}</th><th>{{ _("Сумма") }}</th><th>{{ _("Оплата") }}</th><th>{{ _("Комментарий") }}</th><th class="no-sort">{{ _("Документ") }}</th><th class="no-sort">{{ _("Действия") }}</th></tr></thead>
+  <thead><tr><th>{{ _("Год") }}</th><th>{{ _("Месяц") }}</th><th>{{ _("Показания, кВт·ч") }}</th><th>{{ _("Кол-во, кВт·ч") }}</th>{% if monitor_months %}<th title="{{ _('Расход за месяц по датчикам на фазах вводного щита — для сверки, в расчёте суммы не участвует') }}">{{ _("По Sonoff, кВт·ч") }}</th>{% endif %}<th>{{ _("Потери, кВт·ч") }}</th><th>{{ _("Тариф") }}</th><th>{{ _("Сумма") }}</th><th>{{ _("Оплата") }}</th><th>{{ _("Комментарий") }}</th><th class="no-sort">{{ _("Документ") }}</th><th class="no-sort">{{ _("Действия") }}</th></tr></thead>
   <tbody>
     {% for r, amount, delta in readings %}
     <tr>
@@ -131,6 +131,15 @@
       <td data-sort-value="{{ r.month }}">{{ r.month }}</td>
       <td data-sort-value="{{ r.reading }}">{{ fmt2(r.reading) }}</td>
       <td data-sort-value="{{ delta if delta is not none else '' }}">{{ fmt2(delta) if delta is not none else "—" }}</td>
+      {% if monitor_months %}
+      {% set mon = monitor_months.get((r.year, r.month)) %}
+      <td class="text-nowrap" data-sort-value="{{ mon.kwh if mon else '' }}">
+        {% if not mon %}—
+        {% elif mon.until %}<span class="text-muted" title="{{ _('Данные неполные: связь с датчиками была только до {date}').format(date=fmt_date(mon.until.date())) }}">{{ fmt2(mon.kwh) }} <i class="bi bi-exclamation-circle" aria-hidden="true"></i></span>
+        {% else %}{{ fmt2(mon.kwh) }}{% if delta %} <span class="text-muted small" title="{{ _('Отличие от общего счётчика') }}">{{ "%+.1f"|format((mon.kwh - delta) / delta * 100)|replace(".", ",") }} %</span>{% endif %}
+        {% endif %}
+      </td>
+      {% endif %}
       <td data-sort-value="{{ r.line_loss if r.line_loss is not none else '' }}">{{ fmt2(r.line_loss) if r.line_loss is not none else "—" }}</td>
       <td data-sort-value="{{ r.tariff.rate }}">{{ fmt2(r.tariff.rate) }} ₽</td>
       <td data-sort-value="{{ amount if amount is not none else '' }}">{{ (fmt2(amount) ~ " ₽") if amount is not none else "—" }}</td>
@@ -165,7 +174,7 @@
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="11" class="text-muted">{{ _("Показаний пока нет.") }}</td></tr>
+    <tr><td colspan="{{ 12 if monitor_months else 11 }}" class="text-muted">{{ _("Показаний пока нет.") }}</td></tr>
     {% endfor %}
   </tbody>
 </table>
@@ -310,6 +319,7 @@
           <div class="mb-3">
             <label class="form-label">{{ _("Показания, кВт·ч") }}</label>
             <input class="form-control" inputmode="decimal" name="reading" id="mmReading" required>
+            <div class="form-text" id="mmMonitorHint" hidden></div>
           </div>
           <div class="mb-3">
             <label class="form-label">{{ _("Потери в линии, кВт·ч") }}</label>
@@ -508,11 +518,37 @@
   // (не для членов — это разные значения, см. ElectricityTariffKind) по
   // месяцу оплаты и сам считает сумму при сохранении.
   const allTariffs = [
-    {% for t, _end in supplier_tariffs %}
+    {% for t in tariff_pairs|map(attribute="supplier")|select %}
     { rate: {{ t.rate }}, effective_date: "{{ t.effective_date.isoformat() }}" }{{ "," if not loop.last }}
     {% endfor %}
   ];
   const lastReading = {{ readings[0][0].reading if readings else 'null' }};
+
+  // Расход по датчикам Sonoff за выбранный месяц — подсказка для сверки.
+  const monitorMonths = {
+    {% for key, mon in monitor_months.items() %}
+    "{{ key[0] }}-{{ key[1] }}": { kwh: {{ mon.kwh }}, until: {{ (fmt_date(mon.until.date()) if mon.until else none)|tojson }} }{{ "," if not loop.last }}
+    {% endfor %}
+  };
+  function updateMonitorHint() {
+    const hint = document.getElementById("mmMonitorHint");
+    const mon = monitorMonths[document.getElementById("mmYear").value + "-" + document.getElementById("mmMonth").value];
+    hint.hidden = !mon;
+    if (!mon) return;
+    const num = function (v) { return v.toFixed(2).replace(".", ","); };
+    let text = {{ _("По Sonoff за месяц: {kwh} кВт·ч")|tojson }}.replace("{kwh}", num(mon.kwh));
+    if (mon.until) {
+      text += " " + {{ _("(неполные данные, до {date})")|tojson }}.replace("{date}", mon.until);
+    } else if (lastReading !== null && isNextMonth()) {
+      text += ", " + {{ _("ожидаемое показание — около {reading}")|tojson }}.replace("{reading}", Math.round(lastReading + mon.kwh));
+    }
+    hint.textContent = text;
+  }
+  // Ожидаемое показание считаем только для месяца сразу после последнего внесённого.
+  const lastPeriod = {{ (readings[0][0].year * 12 + readings[0][0].month) if readings else 'null' }};
+  function isNextMonth() {
+    return Number(document.getElementById("mmYear").value) * 12 + Number(document.getElementById("mmMonth").value) === lastPeriod + 1;
+  }
 
   function tariffForDate(dateStr) {
     let best = null;
@@ -543,6 +579,7 @@
   }
 
   function update() {
+    updateMonitorHint();
     const year = document.getElementById("mmYear").value;
     const month = String(document.getElementById("mmMonth").value).padStart(2, "0");
     const reading = parseDecimalInput(document.getElementById("mmReading").value);

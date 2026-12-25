@@ -943,3 +943,53 @@ def test_lights_on_phase_taken_from_map(app, db):
 
     device_b.load_threshold_w = Decimal("100")
     assert load_threshold(device_b)["lights_band"] == (Decimal("239.40"), Decimal("292.60"))  # 266 ± 10 %
+
+
+# --- Расход за месяц для сверки с общим счётчиком (app/power.py) -----------
+
+def _month_snapshots(db, until_day=None):
+    """Три фазы: по снимку в начале и в конце ноября 2026 (или до until_day)."""
+    from app.electricity_monitor import _month_start_utc
+    end = _month_start_utc(2026, 12) - dt.timedelta(minutes=1)
+    if until_day:
+        end = _month_start_utc(2026, 11) + dt.timedelta(days=until_day)
+    for i, kwh in enumerate(("10.50", "20.25", "30.00")):
+        device = make_phase_device(db, label=f"Фаза {'ABC'[i]}", ewelink_device_id=f"dev{i}", sort_order=i)
+        db.add_all([
+            PowerPhaseReading(device_id=device.id, ts=_month_start_utc(2026, 11), month_kwh=Decimal("0"), is_online=True),
+            PowerPhaseReading(device_id=device.id, ts=end, month_kwh=Decimal(kwh), is_online=True),
+            PowerPhaseReading(device_id=device.id, ts=_month_start_utc(2026, 12) + dt.timedelta(minutes=1),
+                              month_kwh=Decimal("0.01"), is_online=True),
+        ])
+    db.commit()
+
+
+def test_month_consumption_sums_last_snapshots(app, db):
+    from app.electricity_monitor import month_consumption
+    _month_snapshots(db)
+    assert month_consumption(2026, 11) == {"kwh": Decimal("60.75"), "until": None}
+    assert month_consumption(2026, 10) is None
+
+
+def test_month_consumption_marks_incomplete_month(app, db):
+    from app.electricity_monitor import month_consumption
+    _month_snapshots(db, until_day=20)
+    result = month_consumption(2026, 11)
+    assert result["kwh"] == Decimal("60.75") and result["until"].date() == dt.date(2026, 11, 21)
+
+
+def test_power_page_shows_monitor_consumption(app, db, client):
+    from app.models import ElectricityTariff, ElectricityTariffKind, MasterMeterReading
+    tariff = ElectricityTariff(kind=ElectricityTariffKind.SUPPLIER, rate=Decimal("5"), effective_date=dt.date(2025, 1, 1))
+    db.add(tariff)
+    db.flush()
+    db.add_all([MasterMeterReading(year=2026, month=m, reading_date=dt.date(2026, m, 1), reading=Decimal(r),
+                                   tariff_id=tariff.id) for m, r in ((10, "100"), (11, "160"))])
+    make_user(db, "board_mon", "pw12345678", role=RoleEnum.BOARD)
+    db.commit()
+    login(client, "board_mon", "pw12345678")
+    assert "По Sonoff" not in client.get("/power/").get_data(as_text=True).split("<tbody>")[0]
+    _month_snapshots(db)
+    page = client.get("/power/").get_data(as_text=True)
+    assert "60,75" in page and "+1,2 %" in page  # счётчик 60, датчики 60,75
+    assert 'effective_date: "2025-01-01"' in page  # тариф для справочной суммы в форме

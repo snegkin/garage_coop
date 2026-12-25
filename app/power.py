@@ -5,6 +5,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 
 from . import database
 from . import audit
+from . import features
 from .i18n import translate as _, fmt2, parse_decimal, parse_optional_decimal
 from .auth import roles_required
 from .models import Counterparty, ElectricityTariff, ElectricityTariffKind, MasterMeterReading, Document, DocumentType, RoleEnum, Expense, BankAccount
@@ -12,6 +13,7 @@ from .accounting import (
     get_electricity_settings, current_tariff, outside_territory_rate, member_rate_below_floor, pay_counterparty, reallocate_counterparty_expenses, expense_paid_amount,
     counterparty_balance, available_statement_lines, resolve_statement_line, lighting_watts, map_lamps_composition, parse_lighting, parse_latitude, format_latitude_dms,
 )
+from .electricity_monitor import month_consumption
 from .uploads import save_upload
 
 bp = Blueprint("power", __name__, url_prefix="/power")
@@ -41,6 +43,19 @@ def _readings_with_amounts(readings_desc):
         previous = r
     result.reverse()
     return result
+
+
+def _monitor_months(readings, today: dt.date) -> dict:
+    """{(год, месяц): расход по Sonoff} — для месяцев с показаниями и
+    последних 12 (их предлагает форма ввода). Пусто — мониторинга нет."""
+    if not features.enabled("electricity_monitor"):
+        return {}
+    months = {(r.year, r.month) for r in readings}
+    for back in range(12):
+        index = today.year * 12 + today.month - 1 - back
+        months.add((index // 12, index % 12 + 1))
+    result = {key: month_consumption(*key) for key in months}
+    return {key: value for key, value in result.items() if value is not None}
 
 
 def _attach_reading_document(reading, file_storage, title=None):
@@ -151,6 +166,7 @@ def view():
         tariff_pairs=tariff_pairs,
         current_pair=current_pair,
         readings=readings_with_amounts,
+        monitor_months=_monitor_months(readings, today),
         expense_paid=expense_paid,
         default_reading_year=default_reading_month_date.year,
         default_reading_month=default_reading_month_date.month,

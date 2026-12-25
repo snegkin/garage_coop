@@ -306,6 +306,57 @@ def test_closing_documents_attached_to_order_expenses(app, db, monkeypatch):
     assert db.query(Document).filter_by(counterparty_id=cp.id).count() == 4
 
 
+def _other_seller_pdf_text(monkeypatch, replace=()):
+    """УПД заказа 0011 — от стороннего продавца (маркетплейс), ИП с ИНН из 12 цифр."""
+    _fake_pdf_text(monkeypatch)
+    base = mail_invoices.pdf_text
+
+    def fake(data):
+        text = base(data)
+        if b"upd" in data:
+            for old, new in (("Интернет Решения, ООО", "ИП Иванова Анна Сергеевна"),
+                             (mail_invoices.OZON_INN, "770000000001"), *replace):
+                assert old in text
+                text = text.replace(old, new)
+        return text
+    monkeypatch.setattr(mail_invoices, "pdf_text", fake)
+
+
+def test_closing_document_of_other_seller_attached_to_paid_order(app, db, monkeypatch):
+    _make_settings(db)
+    cp = _ozon(db, prepaid=False)
+    db.add(Cooperative(full_name="ГМ Тест", inn=COOP_INN, kpp="760001001", ogrn="1027600000000"))
+    db.commit()
+    fake = FakeImapConn({1: _ozon_email("0011"), 2: _ozon_closing_email("0011")})
+    monkeypatch.setattr(mail_client, "_connect_imap", lambda settings: fake)
+    _other_seller_pdf_text(monkeypatch)
+
+    assert "УПД Ozon 175197990 приложен к заказу 0161382282-0011" in mail_invoices.import_mail_invoices()
+    utd = db.query(Document).filter_by(doc_type=DocumentType.UTD).one()
+    assert utd.title == "УПД № 175197990 по заказу 0161382282-0011, продавец ИП Иванова Анна Сергеевна"
+    assert utd.counterparty_id == cp.id and utd.expense.amount == Decimal("561.00")
+    assert "новых нет" in mail_invoices.import_mail_invoices()
+    assert db.query(Expense).count() == 1
+
+
+def test_closing_document_of_other_seller_skipped_when_not_matching(app, db, monkeypatch):
+    _make_settings(db)
+    _ozon(db, prepaid=False)
+    db.add(Cooperative(full_name="ГМ Тест", inn=COOP_INN, kpp="760001001", ogrn="1027600000000"))
+    db.commit()
+    box = {2: _ozon_closing_email("0011")}
+    monkeypatch.setattr(mail_client, "_connect_imap", lambda settings: FakeImapConn(box))
+
+    _other_seller_pdf_text(monkeypatch)
+    assert "расход по заказу не заведён" in mail_invoices.import_mail_invoices()
+    box[1] = _ozon_email("0011")
+    _other_seller_pdf_text(monkeypatch, [("561,00", "999,00")])
+    assert "в УПД 999.00 ₽, в расходе 561.00 ₽" in mail_invoices.import_mail_invoices()
+    _other_seller_pdf_text(monkeypatch, [(COOP_INN, "7600000002")])
+    assert "покупатель ИНН 7600000002 — не наш" in mail_invoices.import_mail_invoices()
+    assert db.query(Document).filter_by(doc_type=DocumentType.UTD).count() == 0
+
+
 def test_closing_document_without_invoice_creates_expense(app, db, monkeypatch):
     _make_settings(db)
     cp = _ozon(db, prepaid=False)

@@ -23,6 +23,10 @@ poppler-utils) берутся номер и дата заказа, плател�
 Когда заказ получен, Озон присылает «Сопроводительные документы по заказу
 № …» с УПД (PDF, тоже помечен как Excel). УПД прикладывается документом
 «УПД» к расходу этого заказа; если счёта не было — расход заводится по УПД.
+Товар стороннего продавца (маркетплейс): счёт выставляет Озон, а в УПД —
+продавец с другим ИНН. Такая УПД принимается, только если покупатель —
+мы, а расход этого заказа уже заведён на ту же сумму; продавец указывается
+в названии документа.
 Заказ, который не забрали, УПД не получает, а деньги остаются на балансе
 Озона: такой расход удаляют в карточке контрагента — оплата станет авансом.
 
@@ -166,6 +170,7 @@ class ClosingDocument:
     amount: Decimal
     seller_inn: str | None = None
     buyer_inn: str | None = None
+    seller_name: str | None = None
     items_text: str = ""
 
     def as_invoice(self) -> MailInvoice:
@@ -209,6 +214,7 @@ def parse_ozon_closing(text: str) -> ClosingDocument | None:
     if not header or not order or not re.fullmatch(_MONEY, total):
         return None
     seller = re.search(r"ИНН/КПП продавца\s+(\d{10,12})", text)
+    seller_name = re.search(r"^.*?\bПродавец[ \t]{2,}(\S.*?)(?:[ \t]{2,}.*)?$", text, re.MULTILINE)
     buyer = re.search(r"ИНН/КПП покупателя\s+(\d{10,12})", text)
     return ClosingDocument(
         number=header.group(1),
@@ -217,6 +223,7 @@ def parse_ozon_closing(text: str) -> ClosingDocument | None:
         amount=_money(total),
         seller_inn=seller.group(1) if seller else None,
         buyer_inn=buyer.group(1) if buyer else None,
+        seller_name=seller_name.group(1) if seller_name else None,
         items_text=_upd_items_text(text.splitlines()),
     )
 
@@ -359,6 +366,20 @@ def _has_closing(counterparty: Counterparty, order: str) -> bool:
     return _has_utd(expense) and (expense.kind == ExpenseKind.CHARGE or not counterparty.prepaid)
 
 
+def _other_seller_problem(upd: ClosingDocument) -> str | None:
+    """Почему нельзя принять УПД стороннего продавца; None — можно: расход
+    заказа заведён по счёту Озона, сумма и покупатель сходятся."""
+    coop = database.db_session.query(Cooperative).first()
+    if coop is None or not coop.inn or upd.buyer_inn != coop.inn:
+        return f"покупатель ИНН {upd.buyer_inn or 'не указан'} — не наш"
+    expense = _order_expense(_ozon_counterparty(_ozon_inn(mail_rules.OZON_CLOSING)), upd.order)
+    if expense is None:
+        return "расход по заказу не заведён"
+    if expense.amount != upd.amount:
+        return f"в УПД {upd.amount} ₽, в расходе {expense.amount} ₽"
+    return None
+
+
 def import_ozon_closing(upd: ClosingDocument, pdf: bytes) -> str | None:
     """Прикладывает УПД к расходу заказа; без счёта — заводит расход по УПД.
     Возвращает строку для лога; None — уже был. Без commit."""
@@ -389,9 +410,12 @@ def import_ozon_closing(upd: ClosingDocument, pdf: bytes) -> str | None:
         )
         database.db_session.add(expense)
         database.db_session.flush()
+    title = f"УПД № {upd.number} по заказу {upd.order}"
+    if upd.seller_inn and upd.seller_inn != counterparty.inn:
+        title += f", продавец {upd.seller_name or 'ИНН ' + upd.seller_inn}"
     database.db_session.add(Document(
         doc_type=DocumentType.UTD, number=upd.number, date=upd.date,
-        title=f"УПД № {upd.number} по заказу {upd.order}", file_path=_save_pdf(pdf),
+        title=title[:255], file_path=_save_pdf(pdf),
         file_name=f"ozon-upd-{upd.order}.pdf", counterparty_id=counterparty.id, expense_id=expense.id,
         is_internal=True,
     ))
@@ -546,7 +570,10 @@ def _import_ozon_message(client, uid, kind, number) -> str | None:
     if parsed is None:
         return f"{label} Ozon {number}: не удалось прочитать PDF"
     if parsed.seller_inn and parsed.seller_inn != ozon_inn:
-        return f"{label} Ozon {number}: ИНН продавца {parsed.seller_inn}, пропущен"
+        problem = "" if kind == INVOICE else _other_seller_problem(parsed)
+        if problem is not None:
+            return (f"{label} Ozon {number}: ИНН продавца {parsed.seller_inn}, пропущен"
+                    + (f" — {problem}" if problem else ""))
     result = import_ozon_invoice(parsed, pdf) if kind == INVOICE else import_ozon_closing(parsed, pdf)
     database.db_session.commit()
     return result

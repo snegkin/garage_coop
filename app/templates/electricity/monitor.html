@@ -202,6 +202,7 @@
     <div class="text-muted small mb-2">{{ _("Прокрутка колеса мыши — масштаб, перетаскивание — сдвиг по времени.") }}</div>
     <div style="position:relative; height:300px;">
       <canvas id="powerHistoryChart"></canvas>
+      <span id="historyLoadingOlder" class="spinner-border spinner-border-sm text-secondary d-none" role="status" aria-label="{{ _('Загрузка…') }}" style="position:absolute; top:8px; left:56px;"></span>
     </div>
     <p id="historyChartEmpty" class="text-muted small mb-0 d-none">{{ _("Нет данных за выбранный период.") }}</p>
   </div>
@@ -354,8 +355,8 @@
     fromInput.max = toInput.max = maxLocal;
     // Датапикеры «с/по» (и первый запрос к history-data, см. fetchAndRender
     // ниже) — сразу на HISTORY_FETCH_HOURS (30 дней, или весь диапазон, если
-    // он короче): дальше масштаб/прокрутка графика в пределах этих дней не
-    // требуют нового похода на сервер. Видимый ПОНАЧАЛУ масштаб графика уже
+    // он короче); что раньше — подгружается при прокрутке, см. loadOlder.
+    // Видимый ПОНАЧАЛУ масштаб графика уже
     // (HISTORY_VIEW_HOURS, 3 дня) — применяется отдельно, см. applyInitialZoom.
     const defaultFromMs = Math.max(minDate.getTime(), maxDate.getTime() - {{ history_fetch_hours_default }} * 60 * 60 * 1000);
     fromInput.value = toLocalInputValue(new Date(defaultFromMs));
@@ -406,27 +407,26 @@
         // Колесо мыши — масштаб по оси времени, перетаскивание — сдвиг (pan);
         // pinch — то же самое жестами на тачскрине (нужен hammer.js, см. script выше).
         zoom: {
-          zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: "x" },
+          zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: "x", onZoom: function () { loadOlder(); } },
           // onPanStart/onPanComplete — для инерционной прокрутки (см. inertia ниже).
           pan: {
             enabled: true, mode: "x",
             onPanStart: function () { inertia.stop(); },
+            onPan: function () { loadOlder(); },
             onPanComplete: function () { inertia.start(); },
           },
-          // min/max — границы загруженного диапазона, выставляются в
-          // fetchAndRender: и ручной сдвиг, и инерция упираются в края данных,
-          // а не уезжают в пустоту.
+          // min/max выставляются в fetchAndRender: слева — самая ранняя запись
+          // в БД (недостающее подгружает loadOlder), справа — конец периода.
           limits: { x: { minRange: 5 * 60 * 1000 } },
         },
       },
     },
   });
 
-  // Данные за выбранный диапазон дат запрашиваются один раз и кэшируются в
-  // lastData — переключение галочек фаз (и типа графика, см. ниже) просто
-  // перестраивает datasets из уже загруженного ответа, без обращения к
-  // серверу; новый запрос нужен только по кнопке «Показать» (смена дат
-  // «с»/«по»).
+  // Загруженные данные копятся в lastData — переключение галочек фаз (и типа
+  // графика, см. ниже) просто перестраивает datasets, без обращения к
+  // серверу. Запросы — по кнопке «Показать» (данные заменяются) и при
+  // прокрутке назад (более ранние точки добавляются в начало, см. loadOlder).
   let lastData = null;
   // Тип графика — переключатель «Линии»/«Столбцы» ниже; хранится отдельно
   // от chart.config.type, чтобы render() мог решить, какие свойства датасета
@@ -470,19 +470,24 @@
   // через время без показаний. Пропуск — это офлайн-отметка (w === null, см.
   // reading_from_snapshot) или интервал между соседними точками заметно
   // длиннее обычного шага ряда (поллер не работал, нет сети/токена). Шаг
-  // ряда берётся медианой интервалов, а не фиксированной минутой: старые
-  // данные свёрнуты по часам (compact_old_readings), длинный период ещё и
-  // прорежен (_downsample) — фиксированный порог дал бы там «пропуски»
-  // между каждой парой точек. По краям пропуска ставятся нули в ±1 мс от
+  // ряда берётся медианой соседних интервалов, а не фиксированной минутой и
+  // не медианой всего ряда: старые данные свёрнуты по часам
+  // (compact_old_readings), длинный период ещё и прорежен (_downsample), и
+  // после прокрутки назад в одном ряду есть и частые, и часовые точки. По краям пропуска ставятся нули в ±1 мс от
   // соседних точек — спуск и подъём получаются вертикальными.
   const GAP_MIN_MS = 10 * 60 * 1000;  // как STALE_AFTER в electricity_monitor.py
+  const GAP_NEIGHBOURS = 5;  // интервалов с каждой стороны для местной медианы
   function linePoints(points) {
     const ts = points.map(function (p) { return new Date(p.t).getTime(); });
-    const steps = [];
-    for (let i = 1; i < ts.length; i++) steps.push(ts[i] - ts[i - 1]);
-    steps.sort(function (a, b) { return a - b; });
-    const median = steps.length ? steps[Math.floor(steps.length / 2)] : 0;
-    const gapMs = Math.max(GAP_MIN_MS, median * 3);
+    // Пропуск ли между точками i-1 и i.
+    function isGap(i) {
+      const step = ts[i] - ts[i - 1];
+      if (step <= GAP_MIN_MS) return false;
+      const near = [];
+      for (let j = Math.max(1, i - GAP_NEIGHBOURS); j <= Math.min(ts.length - 1, i + GAP_NEIGHBOURS); j++) near.push(ts[j] - ts[j - 1]);
+      near.sort(function (a, b) { return a - b; });
+      return step > near[Math.floor(near.length / 2)] * 3;
+    }
 
     const out = [];
     let prevT = null, prevY = null;
@@ -490,7 +495,7 @@
       const t = ts[i];
       const y = p.w === null ? null : p.w / 1000;
       if (prevT !== null) {
-        const gapped = t - prevT > gapMs;
+        const gapped = isGap(i);
         if (prevY !== null && (y === null || gapped)) out.push({ x: prevT + 1, y: 0 });
         if (y !== null && (prevY === null || gapped)) out.push({ x: t - 1, y: 0 });
       }
@@ -530,9 +535,8 @@
     canvas.classList.toggle("d-none", !anyPoints);
   }
 
-  // Загружается сразу весь запас (HISTORY_FETCH_HOURS дней, см. defaultFromMs
-  // выше) — прокрутка/отдаление графика назад в его пределах работают без
-  // нового запроса к серверу. Но ПОКАЗЫВАЕМ при первом открытии страницы
+  // Сначала загружается запас (HISTORY_FETCH_HOURS, см. defaultFromMs выше),
+  // более раннее — по мере прокрутки (loadOlder). Но ПОКАЗЫВАЕМ при первом открытии страницы
   // только последние HISTORY_VIEW_HOURS часов — более узкий, читаемый
   // масштаб, который можно раздвинуть колесом мыши/жестом прямо в браузере.
   let isFirstLoad = true;
@@ -542,21 +546,96 @@
     chart.zoomScale("x", { min: minMs, max: maxMs });
   }
 
+  // Весь период «с/по» целиком. Не chart.resetZoom(): тот растягивает график
+  // на всё загруженное, а оно растёт при прокрутке назад.
+  function showWholePeriod() {
+    chart.zoomScale("x", { min: new Date(fromInput.value).getTime(), max: new Date(toInput.value).getTime() });
+  }
+
+  function fetchHistory(sinceMs, untilMs) {
+    return fetch(historyUrl + "?since=" + encodeURIComponent(new Date(sinceMs).toISOString())
+        + "&until=" + encodeURIComponent(new Date(untilMs).toISOString()))
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      });
+  }
+
+  // Подгрузка более ранних данных, когда при прокрутке или отдалении до края
+  // загруженного остаётся меньше ширины экрана графика. Порциями по
+  // HISTORY_FETCH_HOURS, а не одним запросом на всё недостающее: сервер
+  // прореживает каждый ответ до MAX_CHART_POINTS, большой кусок вышел бы грубым.
+  const OLDER_CHUNK_MS = {{ history_fetch_hours_default }} * 60 * 60 * 1000;
+  const OLDER_RETRY_MS = 5000;
+  const loadingOlder = document.getElementById("historyLoadingOlder");
+  const dbMinMs = boundsMinIso ? new Date(boundsMinIso).getTime() : null;
+  let loadedFromMs = null;
+  let olderBusy = false;
+  let loadSeq = 0;  // растёт с каждым «Показать» — ответы для прежнего периода отбрасываются
+
+  function loadOlder() {
+    if (olderBusy || loadedFromMs === null || loadedFromMs <= dbMinMs) return;
+    const x = chart.scales.x;
+    if (x.min - (x.max - x.min) >= loadedFromMs) return;
+    const seq = loadSeq;
+    const untilMs = loadedFromMs;
+    const sinceMs = Math.max(dbMinMs, untilMs - OLDER_CHUNK_MS);
+    olderBusy = true;
+    loadingOlder.classList.remove("d-none");
+    fetchHistory(sinceMs, untilMs)
+      .then(function (data) {
+        if (seq !== loadSeq) return;
+        const olderById = {};
+        data.devices.forEach(function (d) { olderById[d.id] = d.points; });
+        lastData.devices.forEach(function (d) {
+          const older = olderById[d.id] || [];
+          // Границы запроса включительные: точка ровно на стыке приходит дважды.
+          if (older.length && d.points.length && older[older.length - 1].t === d.points[0].t) older.pop();
+          d.points = older.concat(d.points);
+        });
+        loadedFromMs = sinceMs;
+        olderBusy = false;
+        loadingOlder.classList.add("d-none");
+        render();
+        loadOlder();  // отдалили сильно или уехали дальше, чем на одну порцию
+      })
+      .catch(function () {
+        if (seq !== loadSeq) return;
+        loadingOlder.classList.add("d-none");
+        setTimeout(function () {
+          if (seq !== loadSeq) return;
+          olderBusy = false;
+          loadOlder();
+        }, OLDER_RETRY_MS);
+      });
+  }
+
   function fetchAndRender() {
     if (!fromInput.value || !toInput.value) return;
     // datetime-local не несёт часовой пояс — new Date(value) трактует такую
     // строку как локальное время браузера (по спецификации), поэтому
-    // toISOString() корректно даёт UTC независимо от зоны пользователя.
-    const since = new Date(fromInput.value).toISOString();
-    const until = new Date(toInput.value).toISOString();
-    fetch(historyUrl + "?since=" + encodeURIComponent(since) + "&until=" + encodeURIComponent(until))
-      .then(function (r) { return r.json(); })
+    // toISOString() в fetchHistory корректно даёт UTC независимо от зоны.
+    let sinceMs = new Date(fromInput.value).getTime();
+    let untilMs = new Date(toInput.value).getTime();
+    if (sinceMs > untilMs) {  // даты перепутаны местами
+      const later = fromInput.value;
+      fromInput.value = toInput.value;
+      toInput.value = later;
+      [sinceMs, untilMs] = [untilMs, sinceMs];
+    }
+    const seq = ++loadSeq;
+    olderBusy = true;  // до ответа прежние данные назад не догружаем
+    loadingOlder.classList.add("d-none");
+    fetchHistory(sinceMs, untilMs)
       .then(function (data) {
+        if (seq !== loadSeq) return;
         lastData = data;
+        loadedFromMs = sinceMs;
+        olderBusy = false;
         inertia.stop();
         const xLimits = chart.options.plugins.zoom.limits.x;
-        xLimits.min = new Date(since).getTime();
-        xLimits.max = new Date(until).getTime();
+        xLimits.min = Math.min(sinceMs, dbMinMs);
+        xLimits.max = untilMs;
         render();
         if (isFirstLoad) {
           applyInitialZoom();
@@ -565,10 +644,11 @@
           // Ручной выбор диапазона кнопкой «Показать» — в отличие от
           // первого открытия, здесь ожидаемо увидеть весь запрошенный
           // период целиком, а не тот же узкий трёхдневный масштаб.
-          chart.resetZoom();
+          showWholePeriod();
         }
       })
       .catch(function () {
+        if (seq !== loadSeq) return;
         emptyMsg.textContent = "{{ _('Не удалось загрузить историю — проверьте соединение и попробуйте ещё раз.') }}";
         emptyMsg.classList.remove("d-none");
         canvas.classList.add("d-none");
@@ -589,7 +669,7 @@
     emptyMsg.textContent = emptyMsgDefaultText;
     fetchAndRender();
   });
-  document.getElementById("resetZoomBtn").addEventListener("click", function () { inertia.stop(); chart.resetZoom(); });
+  document.getElementById("resetZoomBtn").addEventListener("click", function () { inertia.stop(); if (lastData) showWholePeriod(); });
 
   if (boundsMinIso && boundsMaxIso) {
     fetchAndRender();

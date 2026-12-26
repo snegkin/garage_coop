@@ -537,6 +537,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Сервер времени": "Time server",
         "Период, мин": "Period, min",
         "мин": "min",
+        "сред": "avg",
+        "макс": "max",
         "Надписи на видео": "Video overlays",
         "Дата и время": "Date and time",
         "Название камеры": "Camera title",

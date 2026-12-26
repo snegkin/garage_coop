@@ -403,7 +403,7 @@
         },
       },
       plugins: {
-        legend: { position: "bottom" },
+        legend: { position: "bottom", labels: { boxWidth: 12, generateLabels: legendLabels } },
         // Колесо мыши — масштаб по оси времени, перетаскивание — сдвиг (pan);
         // pinch — то же самое жестами на тачскрине (нужен hammer.js, см. script выше).
         zoom: {
@@ -477,25 +477,73 @@
   // соседних точек — спуск и подъём получаются вертикальными.
   const GAP_MIN_MS = 10 * 60 * 1000;  // как STALE_AFTER в electricity_monitor.py
   const GAP_NEIGHBOURS = 5;  // интервалов с каждой стороны для местной медианы
-  function linePoints(points) {
-    const ts = points.map(function (p) { return new Date(p.t).getTime(); });
-    // Пропуск ли между точками i-1 и i.
-    function isGap(i) {
+  // Время точек и пропуски — один раз на загрузку: d.ts, d.gaps[i] — пропуск
+  // ли между точками i-1 и i.
+  function prepare(d) {
+    const ts = d.ts = d.points.map(function (p) { return new Date(p.t).getTime(); });
+    d.gaps = ts.map(function (_t, i) {
+      if (!i) return false;
       const step = ts[i] - ts[i - 1];
       if (step <= GAP_MIN_MS) return false;
       const near = [];
       for (let j = Math.max(1, i - GAP_NEIGHBOURS); j <= Math.min(ts.length - 1, i + GAP_NEIGHBOURS); j++) near.push(ts[j] - ts[j - 1]);
       near.sort(function (a, b) { return a - b; });
       return step > near[Math.floor(near.length / 2)] * 3;
-    }
+    });
+  }
 
+  // Мин/сред/макс фазы за видимую часть графика, Вт; null — данных в ней нет.
+  // Среднее — по времени: точка весит столько, сколько до следующей, иначе
+  // частые свежие точки перевесили бы часовые старые. Время без связи не
+  // считается. lo/hi — крайние значения среди прореженных (см. _chart_points).
+  const LAST_POINT_MS = 60 * 1000;  // вес точки, после которой данных нет
+  function visibleStats(d, fromMs, toMs) {
+    let lo = 0, hi = d.ts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (d.ts[mid] < fromMs) lo = mid + 1; else hi = mid;
+    }
+    let min = Infinity, max = -Infinity, sum = 0, weight = 0;
+    for (let i = lo; i < d.ts.length && d.ts[i] <= toMs; i++) {
+      const p = d.points[i];
+      if (p.w === null) continue;
+      min = Math.min(min, p.lo === undefined ? p.w : p.lo);
+      max = Math.max(max, p.hi === undefined ? p.w : p.hi);
+      const ms = i + 1 < d.ts.length && !d.gaps[i + 1] ? d.ts[i + 1] - d.ts[i] : LAST_POINT_MS;
+      sum += p.w * ms;
+      weight += ms;
+    }
+    return weight ? { min: min, avg: sum / weight, max: max } : null;
+  }
+
+  function kw(w) {
+    return (w / 1000).toLocaleString(document.documentElement.lang || "ru", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // Chart.js вызывает при каждом обновлении, в том числе при сдвиге и масштабе.
+  function legendLabels(chart) {
+    const items = Chart.defaults.plugins.legend.labels.generateLabels(chart);
+    // Из options, а не из scales.x: легенда размечается раньше, чем шкала
+    // пересчитает границы, и там ещё прежний масштаб.
+    const x = chart.options.scales.x;
+    const fromMs = x.min === undefined ? -Infinity : x.min, toMs = x.max === undefined ? Infinity : x.max;
+    items.forEach(function (item) {
+      const id = chart.data.datasets[item.datasetIndex].deviceId;
+      const stats = visibleStats(lastData.devices.find(function (d) { return d.id === id; }), fromMs, toMs);
+      if (stats) item.text += ": {{ _('мин') }} " + kw(stats.min) + " · {{ _('сред') }} " + kw(stats.avg) + " · {{ _('макс') }} " + kw(stats.max) + " {{ _('кВт') }}";
+    });
+    return items;
+  }
+
+  function linePoints(d) {
+    const points = d.points, ts = d.ts;
     const out = [];
     let prevT = null, prevY = null;
     points.forEach(function (p, i) {
       const t = ts[i];
       const y = p.w === null ? null : p.w / 1000;
       if (prevT !== null) {
-        const gapped = isGap(i);
+        const gapped = d.gaps[i];
         if (prevY !== null && (y === null || gapped)) out.push({ x: prevT + 1, y: 0 });
         if (y !== null && (prevY === null || gapped)) out.push({ x: t - 1, y: 0 });
       }
@@ -516,10 +564,11 @@
         if (d.points.length) anyPoints = true;
         return Object.assign({
           label: d.label,
+          deviceId: d.id,
           // Линия: пропуски — в ноль (см. linePoints). Столбцы: офлайн — просто
           // нет столбца (null), нули-заглушки там дали бы лишние столбики.
           data: chartType === "line"
-            ? linePoints(d.points)
+            ? linePoints(d)
             : d.points.map(function (p) { return { x: p.t, y: p.w === null ? null : p.w / 1000 }; }),
         }, datasetStyle(colors[i % colors.length]));
       });
@@ -592,6 +641,7 @@
           // Границы запроса включительные: точка ровно на стыке приходит дважды.
           if (older.length && d.points.length && older[older.length - 1].t === d.points[0].t) older.pop();
           d.points = older.concat(d.points);
+          prepare(d);
         });
         loadedFromMs = sinceMs;
         olderBusy = false;
@@ -629,6 +679,7 @@
     fetchHistory(sinceMs, untilMs)
       .then(function (data) {
         if (seq !== loadSeq) return;
+        data.devices.forEach(prepare);
         lastData = data;
         loadedFromMs = sinceMs;
         olderBusy = false;

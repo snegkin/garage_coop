@@ -690,6 +690,21 @@ def test_downsample_keeps_max_points_and_endpoints():
     assert _downsample(small, 100) == small
 
 
+def test_chart_points_keep_extremes_of_dropped_rows():
+    """Пик между оставшимися точками не теряется: он в hi соседней точки."""
+    from app.electricity_monitor import _chart_points
+
+    start = dt.datetime(2026, 1, 1)
+    power = [100, 100, 3000, 100, 50, None]
+    rows = [(start + dt.timedelta(minutes=i), None if w is None else Decimal(w)) for i, w in enumerate(power)]
+    points = _chart_points(rows, 2)
+    assert [(p["w"], p["lo"], p["hi"]) for p in points] == [(100, 100, 3000), (100, 50, 100)]
+
+    # без прореживания — только сами значения
+    assert _chart_points(rows, 100)[0] == {"t": "2026-01-01T00:00:00Z", "w": 100.0}
+    assert _chart_points([], 100) == []
+
+
 # ---------------------------------------------------------------------------
 # test-connection: refresh при протухшем токене, ожидаемые состояния
 # ---------------------------------------------------------------------------

@@ -92,6 +92,26 @@ def _downsample(rows: list, max_points: int) -> list:
     return [rows[int(i * step)] for i in range(max_points)]
 
 
+def _chart_points(rows: list, max_points: int) -> list[dict]:
+    """Точки графика из строк (ts, power_w), прореженные _downsample. Если за
+    точкой стоит несколько снимков, к ней добавлены lo/hi — минимум и максимум
+    среди них: прореживание выбрасывает короткие пики, а легенда графика
+    показывает настоящие мин/макс (см. visibleStats в monitor.html)."""
+    kept = _downsample(range(len(rows)), max_points)
+    points = []
+    for start, end in zip(kept, [*kept[1:], len(rows)]):
+        ts, power = rows[start]
+        # "Z" — ts в БД наивный UTC (см. models.py); суффикс делает JS-Date() на
+        # клиенте однозначным (иначе браузер трактует его как локальное время).
+        point = {"t": ts.isoformat() + "Z", "w": None if power is None else float(power)}
+        if end - start > 1:
+            known = [w for _ts, w in rows[start:end] if w is not None]
+            if known:
+                point["lo"], point["hi"] = float(min(known)), float(max(known))
+        points.append(point)
+    return points
+
+
 def reading_from_snapshot(device_id: int, snapshot, ts: dt.datetime) -> PowerPhaseReading:
     """Запись для поллера (scripts/poll_ewelink.py). Пока устройство офлайн,
     облако eWeLink продолжает отдавать его последние известные params — сутками
@@ -494,13 +514,10 @@ def history_data():
             .order_by(PowerPhaseReading.ts.asc())
             .all()
         )
-        rows = _downsample(rows, MAX_CHART_POINTS)
         result.append({
             "id": device.id,
             "label": device.label,
-            # "Z" — ts в БД наивный UTC (см. models.py); суффикс делает JS-Date() на
-            # клиенте однозначным (иначе браузер трактует его как локальное время).
-            "points": [{"t": ts.isoformat() + "Z", "w": None if w is None else float(w)} for ts, w in rows],
+            "points": _chart_points(rows, MAX_CHART_POINTS),
         })
 
     return jsonify(devices=result)

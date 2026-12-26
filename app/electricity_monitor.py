@@ -95,8 +95,9 @@ def _downsample(rows: list, max_points: int) -> list:
 def _chart_points(rows: list, max_points: int) -> list[dict]:
     """Точки графика из строк (ts, power_w), прореженные _downsample. Если за
     точкой стоит несколько снимков, к ней добавлены lo/hi — минимум и максимум
-    среди них: прореживание выбрасывает короткие пики, а легенда графика
-    показывает настоящие мин/макс (см. visibleStats в monitor.html)."""
+    среди них, и lo_s/hi_s — через сколько секунд после точки они были:
+    прореживание выбрасывает короткие пики, а график и его легенда их
+    показывают (см. withExtremes и visibleStats в monitor.html)."""
     kept = _downsample(range(len(rows)), max_points)
     points = []
     for start, end in zip(kept, [*kept[1:], len(rows)]):
@@ -105,9 +106,11 @@ def _chart_points(rows: list, max_points: int) -> list[dict]:
         # клиенте однозначным (иначе браузер трактует его как локальное время).
         point = {"t": ts.isoformat() + "Z", "w": None if power is None else float(power)}
         if end - start > 1:
-            known = [w for _ts, w in rows[start:end] if w is not None]
+            known = [(w, at) for at, w in rows[start:end] if w is not None]
             if known:
-                point["lo"], point["hi"] = float(min(known)), float(max(known))
+                for key, (value, at) in (("lo", min(known)), ("hi", max(known))):
+                    point[key] = float(value)
+                    point[f"{key}_s"] = round((at - ts).total_seconds())
         points.append(point)
     return points
 

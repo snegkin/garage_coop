@@ -699,6 +699,8 @@ def test_chart_points_keep_extremes_of_dropped_rows():
     rows = [(start + dt.timedelta(minutes=i), None if w is None else Decimal(w)) for i, w in enumerate(power)]
     points = _chart_points(rows, 2)
     assert [(p["w"], p["lo"], p["hi"]) for p in points] == [(100, 100, 3000), (100, 50, 100)]
+    # и время — на какой секунде после точки было крайнее значение
+    assert (points[0]["hi_s"], points[1]["lo_s"]) == (120, 60)
 
     # без прореживания — только сами значения
     assert _chart_points(rows, 100)[0] == {"t": "2026-01-01T00:00:00Z", "w": 100.0}

@@ -535,6 +535,20 @@
     return items;
   }
 
+  // Точка i и крайние значения из прореженных за ней снимков (lo/hi) — чтобы
+  // короткие включения были видны. Берём только те, что заметно выходят за
+  // линию между соседними точками: остальные её не меняют, а рисовать дольше.
+  const EXTREME_MIN_W = 10;
+  function withExtremes(d, i) {
+    const p = d.points[i], out = [{ x: d.ts[i], w: p.w }];
+    if (p.w === null || p.hi === undefined) return out;
+    const next = i + 1 < d.points.length ? d.points[i + 1].w : null;
+    const nextW = next === null || d.gaps[i + 1] ? p.w : next;
+    if (p.hi - Math.max(p.w, nextW) >= EXTREME_MIN_W) out.push({ x: d.ts[i] + p.hi_s * 1000, w: p.hi });
+    if (Math.min(p.w, nextW) - p.lo >= EXTREME_MIN_W) out.push({ x: d.ts[i] + p.lo_s * 1000, w: p.lo });
+    return out.sort(function (a, b) { return a.x - b.x; });
+  }
+
   function linePoints(d) {
     const points = d.points, ts = d.ts;
     const out = [];
@@ -547,8 +561,10 @@
         if (prevY !== null && (y === null || gapped)) out.push({ x: prevT + 1, y: 0 });
         if (y !== null && (prevY === null || gapped)) out.push({ x: t - 1, y: 0 });
       }
-      out.push({ x: t, y: y === null ? 0 : y });
-      prevT = t;
+      withExtremes(d, i).forEach(function (q) {
+        out.push({ x: q.x, y: q.w === null ? 0 : q.w / 1000 });
+        prevT = q.x;
+      });
       prevY = y;
     });
     return out;
@@ -569,7 +585,9 @@
           // нет столбца (null), нули-заглушки там дали бы лишние столбики.
           data: chartType === "line"
             ? linePoints(d)
-            : d.points.map(function (p) { return { x: p.t, y: p.w === null ? null : p.w / 1000 }; }),
+            : d.points.flatMap(function (_p, i) {
+              return withExtremes(d, i).map(function (q) { return { x: q.x, y: q.w === null ? null : q.w / 1000 }; });
+            }),
         }, datasetStyle(colors[i % colors.length]));
       });
     chart.config.type = chartType;

@@ -117,6 +117,11 @@ class Cooperative(Base):
     # сама роль в учётной записи не меняется, см. auth.access_role.
     supervisors_full_access: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
+    # Правила начисления, группа «Гаражи старших» (accounting.GARAGE_GROUPS):
+    # гараж старшего — и тот, где старший только указан лицом для связи
+    # (например, гараж отца). По умолчанию — только гаражи, которыми старший владеет.
+    supervisor_contact_garages: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
     # Как принимаются платежи — app/pay_to.py: PAYMENT_METHODS.
     payment_method: Mapped[str] = mapped_column(String(10), default="bank", server_default="bank")
 

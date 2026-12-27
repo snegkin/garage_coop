@@ -114,3 +114,26 @@ def test_migration_keeps_who_is_charged(db_template, tmp_path, outside_skipped):
         assert "outside" in groups and left == [3]
     else:
         assert groups is None and left == [1, 3]
+
+
+def test_supervisor_garages_group(db, client):
+    """Группа «Гаражи старших»: по умолчанию взнос им начисляется; гараж,
+    где старший только лицо для связи, входит в группу лишь с галочкой."""
+    from app.models import Cooperative, GarageContact, GarageSupervisor
+    from tests.conftest import make_ownership, make_person
+    (dues, _tax), garages = _setup(db, client)
+    db.add(Cooperative(full_name="ГСК «Тест»", inn="7610037501", kpp="761001001", ogrn="1027600000000"))
+    senior, father = make_person(db, full_name="Старший Сын"), make_person(db, full_name="Отец Старшего")
+    make_ownership(db, garages["1"], senior)
+    make_ownership(db, garages["2"], father)
+    db.add_all([GarageSupervisor(person_id=senior.id, garage_id=garages["1"].id),
+                GarageContact(garage_id=garages["2"].id, person_id=senior.id, relation="сын")])
+    db.commit()
+    assert _charged(db, dues) == ["1", "2", "3"]
+    keep = {f"on_{dues.id}_{c}": "1" for c in ("not_ours", "outside", "no_meter")}
+    client.post("/charge-rules/", data={f"fee_{dues.id}": "1", "contacts_shown": "1", **keep})
+    assert _charged(db, dues) == ["2", "3"]
+    assert "гараж старшего" in client.get("/charge-rules/").get_data(as_text=True)
+    client.post("/charge-rules/", data={f"fee_{dues.id}": "1", "contacts_shown": "1", "supervisor_contact_garages": "1", **keep})
+    assert _charged(db, dues) == ["3"]
+    assert db.query(Cooperative).one().supervisor_contact_garages is True

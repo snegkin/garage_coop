@@ -1192,7 +1192,25 @@ GARAGE_GROUPS: dict[str, tuple[str, str]] = {
     "outside": ("За территорией", "за территорией"),
     "power_off": ("Отключённые от сети", "отключён от сети"),
     "no_meter": ("Без счётчика", "без счётчика"),
+    "supervisor": ("Гаражи старших", "гараж старшего"),
 }
+
+def supervisor_garage_ids() -> set[int]:
+    """Гаражи старших (группа «Гаражи старших»): которыми старший владеет, а с
+    настройкой Cooperative.supervisor_contact_garages — и где он указан лицом
+    для связи. Кэш на запрос — group_exclusion зовут на каждый гараж."""
+    from flask import g, has_request_context
+    if has_request_context() and "_supervisor_garage_ids" in g:
+        return g._supervisor_garage_ids
+    from .models import Cooperative, GarageContact, GarageOwnership, GarageSupervisor
+    session = database.db_session
+    people = select(GarageSupervisor.person_id)
+    ids = {gid for (gid,) in session.query(GarageOwnership.garage_id).filter(GarageOwnership.person_id.in_(people))}
+    if session.query(Cooperative.id).filter(Cooperative.supervisor_contact_garages.is_(True)).first() is not None:
+        ids |= {gid for (gid,) in session.query(GarageContact.garage_id).filter(GarageContact.person_id.in_(people))}
+    if has_request_context():
+        g._supervisor_garage_ids = ids
+    return ids
 
 
 def no_charge_groups(fee_type: FeeType | None) -> set[str]:
@@ -1213,6 +1231,7 @@ def group_exclusion(garage: Garage, fee_type: FeeType | None) -> str | None:
         "abandoned": lambda: garage.abandoned, "not_ours": lambda: garage.not_ours,
         "outside": lambda: garage.outside_territory, "power_off": lambda: garage.power_off,
         "no_meter": lambda: not garage.meters,
+        "supervisor": lambda: garage.id in supervisor_garage_ids(),
     }
     for code, (_label, reason) in GARAGE_GROUPS.items():
         if code in off and belongs[code]():

@@ -18,7 +18,7 @@ from .accounting import GARAGE_GROUPS, fee_exclusion_reason, group_exclusion, no
 from .auth import roles_required
 from .garages import chargeable_fee_types
 from .i18n import translate as _
-from .models import FeeType, Garage, GarageFeeExclusion, GarageOwnership, RoleEnum, garage_sort_key
+from .models import Cooperative, FeeType, Garage, GarageFeeExclusion, GarageOwnership, RoleEnum, garage_sort_key
 
 bp = Blueprint("charge_rules", __name__, url_prefix="/charge-rules")
 
@@ -98,6 +98,7 @@ def page():
     return render_template(
         "charge_rules/page.html", rules=rules, groups=GARAGE_GROUPS, total=len(garages), fee_types=fee_types,
         exceptions=exception_groups(garages, fee_types), preselect=request.args.get("garage", ""),
+        coop=database.db_session.query(Cooperative).first(),
     )
 
 
@@ -116,6 +117,12 @@ def save():
         fee_type.no_charge_groups = ",".join(code for code in GARAGE_GROUPS if code in after)
         off = ", ".join(GARAGE_GROUPS[code][0].lower() for code in GARAGE_GROUPS if code in after)
         changes.append(f"«{fee_type.name}» — " + (f"не начисляется: {off}" if off else "начисляется всем гаражам"))
+    coop = database.db_session.query(Cooperative).first()
+    if coop is not None and request.form.get("contacts_shown") == "1":
+        on = request.form.get("supervisor_contact_garages") == "1"
+        if bool(coop.supervisor_contact_garages) != on:
+            coop.supervisor_contact_garages = on
+            changes.append("гаражи старших — " + ("и где старший указан лицом для связи" if on else "только которыми старший владеет"))
     if changes:
         audit.record("charge_rules.edit", "Правила начисления: " + "; ".join(changes))
         database.db_session.commit()

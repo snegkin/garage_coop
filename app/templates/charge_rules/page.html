@@ -33,6 +33,15 @@
       </tbody>
     </table>
   </div>
+  {% if coop %}
+  <input type="hidden" name="contacts_shown" value="1">
+  <div class="form-check mt-3">
+    <input class="form-check-input" type="checkbox" name="supervisor_contact_garages" value="1" id="supContactGarages"
+           {{ "checked" if coop.supervisor_contact_garages }} onchange="this.form.requestSubmit()">
+    <label class="form-check-label" for="supContactGarages">{{ _("Гаражи старших — и те, где старший указан лицом для связи") }}</label>
+    <div class="form-text">{{ _("Без галочки гараж старшего — только тот, которым он владеет.") }}</div>
+  </div>
+  {% endif %}
 </form>
 
 <h5>{{ _("Кому не начисляется") }}</h5>

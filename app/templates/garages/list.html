@@ -62,7 +62,8 @@
       <td data-sort-value="{{ g.area_sqm }}">{{ fmt2(g.area_sqm) }}</td>
       <td>{{ _("да") if g.land_privatized else _("нет") }}</td>
       <td>{{ g.ownerships|map(attribute="person.full_name")|join(", ") or "—" }}</td>
-      <td class="{{ 'text-danger' if balances[g.id] is not none and balances[g.id] < 0 else 'text-success' }}" data-sort-value="{{ balances[g.id] if balances[g.id] is not none else '' }}">
+      {% set parts = balance_parts[g.id] %}
+      <td class="{{ 'text-danger' if balances[g.id] is not none and balances[g.id] < 0 else 'text-success' }}" data-sort-value="{{ balances[g.id] if balances[g.id] is not none else '' }}"{% if parts|length > 1 or (parts and parts[0][0] != _("Электроэнергия")) %} title="{% for name, amount in parts %}{{ name }}: {{ fmt2(amount) }} ₽{% if not loop.last %}&#10;{% endif %}{% endfor %}"{% endif %}>
         {{ (fmt2(balances[g.id]) ~ " ₽") if balances[g.id] is not none else "—" }}
       </td>
     </tr>

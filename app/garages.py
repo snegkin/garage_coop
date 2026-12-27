@@ -161,6 +161,35 @@ def _archive_owner_accounts_and_reuse(garage: Garage, new_person_id: int) -> Non
             ))
 
 
+def _list_balances(garages):
+    """
+    Итоговый баланс гаража для списка: начисления на сам гараж (электроэнергия)
+    плюс действующие лицевые счета членов, привязанные к гаражу (взносы, налог,
+    пеня). Возвращает (итог, расшифровка {гараж: [(вид, сумма), …]}) —
+    в расшифровке только ненулевые суммы, для подсказки при наведении.
+    """
+    from .accounting import account_balances, garage_balances
+    ids = [garage.id for garage in garages]
+    totals = garage_balances(ids)
+    parts = {i: ([(_("Электроэнергия"), totals[i])] if totals[i] else []) for i in ids}
+    accounts = (
+        database.db_session.query(MemberAccount.id, MemberAccount.garage_id, FeeType.name)
+        .join(FeeType, MemberAccount.fee_type_id == FeeType.id)
+        .filter(MemberAccount.is_archived.is_(False), MemberAccount.garage_id.in_(ids))
+        .order_by(FeeType.id)
+        .all()
+    ) if ids else []
+    sums = account_balances(row.id for row in accounts)
+    by_kind = {}
+    for row in accounts:
+        totals[row.garage_id] += sums[row.id]
+        by_kind[(row.garage_id, row.name)] = by_kind.get((row.garage_id, row.name), Decimal("0")) + sums[row.id]
+    for (garage_id, name), amount in by_kind.items():
+        if amount:
+            parts[garage_id].append((name, amount))
+    return totals, parts
+
+
 @bp.route("/")
 @roles_required(RoleEnum.BOARD)
 def list_garages():
@@ -179,7 +208,7 @@ def list_garages():
         garages = [x for x in garages if x.id in mine]
     all_persons = database.db_session.query(Person).order_by(Person.full_name).all()
     preselect_person_id = request.args.get("new_person_id", type=int)
-    balances = {garage.id: (balance(garage) if garage else None) for garage in garages}
+    balances, balance_parts = _list_balances(garages)
     # Подсветка строки в списке (см. garages/list.html) — не отдельная
     # колонка, чтобы не занимать место под то, что нужно только иногда.
     has_meter = {garage.id: (_current_meter(garage) is not None and not garage.power_off) for garage in garages}
@@ -199,7 +228,7 @@ def list_garages():
     stats["land_not_privatized"] = stats["total"] - stats["land_privatized"]
     return render_template(
         "garages/list.html", garages=garages, all_persons=all_persons,
-        preselect_person_id=preselect_person_id, balances=balances,
+        preselect_person_id=preselect_person_id, balances=balances, balance_parts=balance_parts,
         has_meter=has_meter, any_no_meter=(False in has_meter.values()), stats=stats,
         group=request.args.get("group", ""), scopes=scopes, scope=scope,
     )

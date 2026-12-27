@@ -62,13 +62,33 @@ def list_persons():
     accounts_by_person = {}
     for account in database.db_session.query(MemberAccount).all():
         accounts_by_person.setdefault(account.person_id, []).append(account)
-    balances = {
-        person.id: (
-            sum((balance(a) for a in accounts_by_person[person.id]), Decimal("0"))
-            if person.id in accounts_by_person else None
-        )
-        for person in persons
-    }
+    # Баланс человека — его лицевые счета (взносы, налог, пеня) плюс
+    # электроэнергия по гаражам, которыми он сейчас владеет; расшифровка
+    # по видам — подсказкой при наведении.
+    from .accounting import account_balances, garage_balances
+    sums = account_balances(a.id for accs in accounts_by_person.values() for a in accs)
+    garages_by_person = {}
+    for ownership in database.db_session.query(GarageOwnership).all():
+        garages_by_person.setdefault(ownership.person_id, []).append(ownership.garage_id)
+    power = garage_balances({gid for gids in garages_by_person.values() for gid in gids})
+
+    def person_balance(person_id, garage_ids=None):
+        own = [a for a in accounts_by_person.get(person_id, [])
+               if garage_ids is None or a.garage_id is None or a.garage_id in garage_ids]
+        owned = [gid for gid in garages_by_person.get(person_id, []) if garage_ids is None or gid in garage_ids]
+        if not own and not owned:
+            return None, []
+        by_kind = {}
+        electricity = sum((power[gid] for gid in owned), Decimal("0"))
+        if electricity:
+            by_kind[_("Электроэнергия")] = electricity
+        for a in own:
+            by_kind[a.fee_type.name] = by_kind.get(a.fee_type.name, Decimal("0")) + sums[a.id]
+        return sum(by_kind.values(), Decimal("0")), [(k, v) for k, v in by_kind.items() if v]
+
+    balances, balance_parts = {}, {}
+    for person in persons:
+        balances[person.id], balance_parts[person.id] = person_balance(person.id)
 
     # Если фильтр — только pending (не применяется вместе с «архивные» —
     # архивный человек pending-ревизий не подаёт)
@@ -97,14 +117,13 @@ def list_persons():
             # человека бывают гаражи и в рядах других старших.
             own_ids = supervised_garage_ids(g.user.person_id)
             for p in persons:
-                own = [a for a in accounts_by_person.get(p.id, []) if a.garage_id is None or a.garage_id in own_ids]
-                balances[p.id] = sum((balance(a) for a in own), Decimal("0")) if own else None
+                balances[p.id], balance_parts[p.id] = person_balance(p.id, own_ids)
     stats, person_groups = _person_stats(len(only) if only is not None else active_count, only)
 
     return render_template(
         "persons/list.html",
         persons=persons,
-        balances=balances,
+        balances=balances, balance_parts=balance_parts,
         # Поиск в списке и по номеру лицевого счёта (из выписки/квитанции).
         account_numbers={pid: " ".join(a.account_number for a in accs) for pid, accs in accounts_by_person.items()},
         notify_channels=_notify_channels_by_person(persons),

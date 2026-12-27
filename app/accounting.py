@@ -182,6 +182,29 @@ def balance(account) -> Decimal:
     return paid - charged  # отрицательное = долг, положительное = переплата
 
 
+def _sums_by(column_charge, column_payment, ids) -> dict:
+    from sqlalchemy import func
+    ids = list(ids)
+    if not ids:
+        return {}
+    charged = dict(database.db_session.query(column_charge, func.sum(Charge.amount))
+                   .filter(column_charge.in_(ids)).group_by(column_charge).all())
+    paid = dict(database.db_session.query(column_payment, func.sum(Payment.amount))
+                .filter(column_payment.in_(ids)).group_by(column_payment).all())
+    return {i: Decimal(paid.get(i) or 0) - Decimal(charged.get(i) or 0) for i in ids}
+
+
+def account_balances(account_ids) -> dict[int, Decimal]:
+    """balance() для многих лицевых счетов членов разом — двумя агрегатными
+    запросами, для списков (гаражи, люди)."""
+    return _sums_by(Charge.account_id, Payment.account_id, account_ids)
+
+
+def garage_balances(garage_ids) -> dict[int, Decimal]:
+    """balance() для многих гаражей разом (начисления на гараж — электроэнергия)."""
+    return _sums_by(Charge.garage_id, Payment.garage_id, garage_ids)
+
+
 def charge_sort_date(charge: Charge) -> dt.date:
     """Дата начисления для сортировки/закрытия долгов: дата снятия показаний,
     если начисление связано со счётчиком, иначе 1 января года начисления (для

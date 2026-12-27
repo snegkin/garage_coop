@@ -26,7 +26,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_UP
 
-from sqlalchemy import func
+from sqlalchemy import delete, func, or_, select
 
 from . import database
 from .i18n import translate as _
@@ -191,19 +191,48 @@ def charge_sort_date(charge: Charge) -> dt.date:
     return dt.date(charge.year, 1, 1)
 
 
+def _clear_allocations(allocation, target, payment, owner_column: str, owner) -> None:
+    """
+    Убирает всё прежнее разнесение владельца (гаража, счёта члена,
+    контрагента) перед пересчётом: allocation — ChargeAllocation или
+    ExpenseAllocation, target/payment — что и чем закрывается.
+
+    Удаляет одним запросом по владельцу, а не по прочитанным заранее
+    строкам: если параллельный запрос (двойное нажатие, выписка по cron)
+    успел пересчитать то же самое, его строк в прочитанном списке нет — они
+    пережили бы удаление, и разнесение задвоилось бы. DELETE заодно берёт
+    блокировку записи SQLite, поэтому начисления и платежи перечитываются
+    уже после него и до конца транзакции не изменятся.
+    """
+    session = database.db_session
+    session.flush()
+    target_column = allocation.charge_id if allocation is ChargeAllocation else allocation.expense_id
+    session.execute(
+        delete(allocation).where(or_(
+            target_column.in_(select(target.id).where(getattr(target, owner_column) == owner.id)),
+            allocation.payment_id.in_(select(payment.id).where(getattr(payment, owner_column) == owner.id)),
+        )),
+        execution_options={"synchronize_session": "fetch"},
+    )
+    targets = "charges" if allocation is ChargeAllocation else "expenses"
+    session.expire(owner, [targets, "payments"])
+    for item in [*getattr(owner, targets), *owner.payments]:
+        # Прочитанные раньше строки уже удалены (нами или параллельным
+        # запросом), а их id SQLite выдаст новым — в сессии им не место.
+        for row in item.__dict__.get("allocations", ()):
+            if row in session:
+                session.expunge(row)
+        session.expire(item, ["allocations"])
+
+
 def _reallocate_fifo(charges: list[Charge], payments: list[Payment]) -> None:
     """
     Общая механика FIFO-разнесения: старые начисления закрываются старыми
-    платежами. `charges`/`payments` должны быть уже отсортированы по дате.
+    платежами. `charges`/`payments` должны быть уже отсортированы по дате,
+    прежнее разнесение — убрано (_clear_allocations).
     Используется и для гаражей (электричество), и для лицевых счетов членов
     (взносы/налоги/пеня) — см. reallocate_garage_charges/reallocate_member_charges.
     """
-    for charge in charges:
-        charge.allocations.clear()
-    for payment in payments:
-        payment.allocations.clear()
-    database.db_session.flush()
-
     payments_iter = iter(payments)
     current_payment = next(payments_iter, None)
     payment_left = current_payment.amount if current_payment else Decimal("0")
@@ -233,7 +262,7 @@ def reallocate_garage_charges(garage: Garage) -> None:
     или платежа на гараж — идемпотентна, ничего не портит при повторном вызове,
     и на первом же вызове сама «доразносит» всю уже существующую историю.
 
-    expire() в начале — на случай, если garage.charges/.payments уже были
+    expire() внутри _clear_allocations — на случай, если garage.charges/.payments уже были
     прочитаны (и закэшированы в identity map) РАНЬШЕ в этом же запросе,
     например balance() в обработчике «пустая сумма = закрыть весь долг» —
     до того, как сюда добавили новый Charge/Payment через присвоение
@@ -244,7 +273,7 @@ def reallocate_garage_charges(garage: Garage) -> None:
     relationship-коллекция), только зеркальный случай: после add()+flush(),
     а не delete()+flush().
     """
-    database.db_session.expire(garage, ["charges", "payments"])
+    _clear_allocations(ChargeAllocation, Charge, Payment, "garage_id", garage)
     charges = sorted(garage.charges, key=charge_sort_date)
     payments = sorted(garage.payments, key=lambda p: p.date)
     _reallocate_fifo(charges, payments)
@@ -264,7 +293,7 @@ def reallocate_member_charges(account: MemberAccount) -> None:
     (в частности finance.add_member_payment тоже читает balance() раньше в
     том же запросе, если сумма платежа не указана явно).
     """
-    database.db_session.expire(account, ["charges", "payments"])
+    _clear_allocations(ChargeAllocation, Charge, Payment, "account_id", account)
     charges = sorted(account.charges, key=charge_sort_date)
     payments = sorted(account.payments, key=lambda p: p.date)
     _reallocate_fifo(charges, payments)
@@ -514,11 +543,8 @@ def reallocate_counterparty_expenses(counterparty: Counterparty) -> None:
     остальных — по начислениям, как и раньше. Разнесение строк другого
     вида просто очищается.
     """
-    database.db_session.expire(counterparty, ["payments", "expenses"])
+    _clear_allocations(ExpenseAllocation, Expense, CounterpartyPayment, "counterparty_id", counterparty)
     target_kind = ExpenseKind.INVOICE if counterparty.prepaid else ExpenseKind.CHARGE
-    for expense in counterparty.expenses:
-        if expense.kind != target_kind:
-            expense.allocations.clear()
     expenses = sorted((e for e in counterparty.expenses if e.kind == target_kind), key=lambda e: e.date)
 
     reversal_totals: dict[int, Decimal] = {}
@@ -531,12 +557,6 @@ def reallocate_counterparty_expenses(counterparty: Counterparty) -> None:
         (p for p in counterparty.payments if p.reverses_payment_id is None),
         key=lambda p: p.date,
     )
-
-    for expense in expenses:
-        expense.allocations.clear()
-    for payment in counterparty.payments:
-        payment.allocations.clear()
-    database.db_session.flush()
 
     def _effective(payment):
         return payment.amount + reversal_totals.get(payment.id, Decimal("0"))

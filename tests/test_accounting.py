@@ -123,3 +123,73 @@ def test_member_account_fifo_same_as_garage(app, db):
     assert charge_paid_amount(charge_old) == Decimal("200.00")
     assert charge_paid_amount(charge_new) == Decimal("50.00")
     assert balance(account) == Decimal("-150.00")
+
+
+def _rewritten_elsewhere(table, column):
+    """Параллельный запрос пересчитал разнесение: те же пары, но другие id."""
+    import sqlite3
+    con = sqlite3.connect(database.db_session.get_bind().url.database, timeout=5)
+    rows = con.execute(f"select {column}, payment_id, amount from {table}").fetchall()
+    assert rows
+    con.execute(f"delete from {table}")
+    con.executemany(f"insert into {table} (id, {column}, payment_id, amount) values (?, ?, ?, ?)",
+                    [(1000 + i, *row) for i, row in enumerate(rows)])
+    con.commit()
+    con.close()
+
+
+def test_reallocation_after_parallel_one_makes_no_duplicates(app, db):
+    from sqlalchemy import event
+    from app.accounting import reallocate_counterparty_expenses, reallocate_garage_charges
+    from app.models import (
+        Charge, ChargeAllocation, Counterparty, CounterpartyPayment, Expense, ExpenseAllocation, ExpenseKind,
+        FeeType, Garage, Payment,
+    )
+    day = dt.date(2026, 5, 1)
+    garage, cp = Garage(number="1", area_sqm=Decimal("24")), Counterparty(name="Наличные")
+    db.add_all([garage, cp])
+    db.flush()
+    fee = db.query(FeeType).first()
+    db.add_all([
+        Charge(garage_id=garage.id, fee_type_id=fee.id, year=2026, amount=Decimal("100")),
+        Payment(garage_id=garage.id, date=day, amount=Decimal("100")),
+        Expense(counterparty_id=cp.id, date=day, amount=Decimal("70"), category="Прочее", kind=ExpenseKind.CHARGE),
+        CounterpartyPayment(counterparty_id=cp.id, date=day, amount=Decimal("70")),
+    ])
+    db.commit()
+    with app.test_request_context():
+        reallocate_garage_charges(garage)
+        reallocate_counterparty_expenses(cp)
+        db.commit()
+        for owner, targets, model, table, column, recalc in (
+                (garage, "charges", ChargeAllocation, "charge_allocation", "charge_id", reallocate_garage_charges),
+                (cp, "expenses", ExpenseAllocation, "expense_allocation", "expense_id", reallocate_counterparty_expenses)):
+            # Параллельный пересчёт вклинивается перед самым удалением: наш
+            # запрос прежние строки уже прочитал и ждал блокировку записи.
+            pending = [table]
+
+            def parallel(conn, cursor, statement, *args):
+                if pending and statement.startswith(f"DELETE FROM {table}"):
+                    _rewritten_elsewhere(pending.pop(), column)
+
+            event.listen(db.get_bind(), "before_cursor_execute", parallel)
+            recalc(owner)
+            db.commit()
+            event.remove(db.get_bind(), "before_cursor_execute", parallel)
+            assert not pending
+            assert db.query(model).count() == 1
+            assert [a.amount for t in getattr(owner, targets) for a in t.allocations] == \
+                [getattr(owner, targets)[0].amount]
+
+
+def test_allocation_pair_is_unique_in_database(app, db):
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    db.execute(text("PRAGMA foreign_keys=OFF"))
+    for table, column in (("charge_allocation", "charge_id"), ("expense_allocation", "expense_id")):
+        insert = text(f"insert into {table} ({column}, payment_id, amount) values (1, 1, 5)")
+        with pytest.raises(IntegrityError):
+            db.execute(insert)
+            db.execute(insert)
+        db.rollback()

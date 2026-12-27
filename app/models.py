@@ -827,6 +827,7 @@ class ExpenseAllocation(Base):
     или платеже по контрагенту — не редактируется вручную.
     """
     __tablename__ = "expense_allocation"
+    __table_args__ = (Index("uq_expense_allocation_pair", "expense_id", "payment_id", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     expense_id: Mapped[int] = mapped_column(ForeignKey("expense.id", ondelete="CASCADE"), index=True)
@@ -3342,6 +3343,7 @@ class ChargeAllocation(Base):
     при каждом новом начислении/платеже по гаражу — не редактируется вручную.
     """
     __tablename__ = "charge_allocation"
+    __table_args__ = (Index("uq_charge_allocation_pair", "charge_id", "payment_id", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     charge_id: Mapped[int] = mapped_column(ForeignKey("charge.id", ondelete="CASCADE"), index=True)

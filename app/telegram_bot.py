@@ -339,17 +339,29 @@ def _image_file_id(message: dict) -> str | None:
     return None
 
 
+def _is_news_forward(message: dict) -> bool:
+    """Пост канала новостей, который Telegram сам переслал в привязанную к
+    каналу группу обсуждения (отправитель — служебный «Telegram»). Новость
+    уже есть на сайте и отдельным постом в MAX — вторая копия не нужна."""
+    if not message.get("is_automatic_forward"):
+        return False
+    settings = get_settings()
+    news_chat = str(settings.news_chat_id or "").strip().lower() if settings else ""
+    channel = message.get("sender_chat") or {}
+    return bool(news_chat) and news_chat in (str(channel.get("id")), f"@{channel.get('username') or ''}".lower())
+
+
 def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     """Сообщение из группы правления (TelegramSettings.board_chat_id) -> чат
     правления на сайте (app/board_chat.py: ingest_external; edited — правка,
     ingest_external_edit). True — это была группа правления (сообщение
-    обработано, дальше не разбирать). Команды боту и сообщения других ботов
-    в чат не попадают."""
+    обработано, дальше не разбирать). Команды боту, сообщения других ботов и
+    автопересылка новостей из канала (_is_news_forward) в чат не попадают."""
     from . import board_chat, chat_markup
     if not board_chat.is_board_chat(board_chat.SOURCE_TELEGRAM, message["chat"]["id"]):
         return False
     sender = message.get("from") or {}
-    if sender.get("is_bot") or text.startswith("/"):
+    if sender.get("is_bot") or text.startswith("/") or _is_news_forward(message):
         return True
     # Картинку переносим на сайт; от остальных вложений (и если картинка не
     # скачалась) — подпись и пометка, чтобы было видно, что что-то прислали.

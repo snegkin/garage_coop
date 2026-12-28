@@ -162,6 +162,30 @@ def test_telegram_duplicate_and_foreign_and_bot_messages_skipped(app, db, monkey
         "раз", "[вложение в Telegram] смотрите"]
 
 
+def test_news_channel_autoforward_skipped(app, db, monkeypatch):
+    """Группа правления привязана к каналу новостей: Telegram сам пересылает
+    туда посты канала — в чат и в MAX они не идут, посты других каналов идут."""
+    _bridges(db)
+    settings = db.query(TelegramSettings).one()
+
+    def forward(message_id, username="Coop_News", channel_id=-100777):
+        return _tg_message("новость", message_id=message_id, is_automatic_forward=True,
+                           sender_chat={"id": channel_id, "type": "channel", "username": username},
+                           **{"from": {"id": 777000, "is_bot": False, "first_name": "Telegram"}})
+
+    for news_chat in ("@coop_news", "-100777"):
+        settings.news_chat_id = news_chat
+        settings.last_update_id = None
+        db.commit()
+        _tg_updates(monkeypatch, [forward(1)])
+        telegram_bot.poll_and_link_accounts()
+        assert db.query(BoardChatMessage).count() == 0 and _outbox(db) == []
+
+    _tg_updates(monkeypatch, [forward(2, username="other", channel_id=-100888)])
+    telegram_bot.poll_and_link_accounts()
+    assert db.query(BoardChatMessage).count() == 1
+
+
 def test_unread_badge_counts_external_messages(app, db, monkeypatch, client):
     _bridges(db)
     _board_user(db)

@@ -97,7 +97,7 @@ def report_data(report: AnnualReport) -> dict:
     многое из приложения."""
     from .accounting import compute_land_tax
     from .cooperative_money import money_data
-    from .budget_plan import _accounts_count, retro_approval_list, year_sections
+    from .budget_plan import garage_units, per_garage, retro_approval_list, year_sections
     from .finance import _collection_progress, account_stats_now, collection_rate_at_due
     from .models import Cooperative
     from .year_report import (
@@ -123,20 +123,15 @@ def report_data(report: AnnualReport) -> dict:
     land = sum((s["amount"] for s in sections if s["is_land_tax"]), Decimal("0"))
     membership = sum((s["amount"] for s in sections if not s["is_target"] and not s["is_land_tax"]), Decimal("0"))
     target = sum((s["amount"] for s in sections if s["is_target"] and not s["is_land_tax"]), Decimal("0"))
-    membership_accounts, target_accounts = _accounts_count(False), _accounts_count(True)
-
-    def _per_garage(amount: Decimal, accounts: int) -> Decimal | None:
-        return (amount / accounts).quantize(Decimal("0.01")) if amount and accounts else None
+    membership_units, target_units = garage_units(False), garage_units(True)
 
     # Минимум с гаража — по ненулевым суммам: гаражи с нулевым
     # коэффициентом налог не платят, «от 0 ₽» только путало бы.
     land_amounts = {k: v for k, v in (compute_land_tax(next_year) or {}).items() if v > 0}
     fees = {
-        "membership": {"budget": membership, "accounts": membership_accounts,
-                       "per_garage": _per_garage(membership if target_accounts else membership + target,
-                                                 membership_accounts)},
-        "target": {"budget": target, "accounts": target_accounts,
-                   "per_garage": _per_garage(target, target_accounts) if target_accounts else None},
+        "membership": {"budget": membership,
+                       "per_garage": per_garage(membership if target_units else membership + target, membership_units)},
+        "target": {"budget": target, "per_garage": per_garage(target, target_units)},
         "land_tax": {"budget": land,
                      "computed": sum(land_amounts.values(), Decimal("0")).quantize(Decimal("0.01"))
                      if land_amounts else None,

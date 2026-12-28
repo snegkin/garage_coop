@@ -14,14 +14,14 @@
     <tr>
       <td>{{ _("Членский взнос") }}</td>
       <td class="{{ 'num' if fees_print else 'text-end' }}">{{ fmt2(f.membership.budget) if f.membership.budget else "—" }}</td>
-      <td>{% if f.membership.per_garage %}{{ _("≈ {amount} ₽ (счетов: {count})", amount=fmt2(f.membership.per_garage), count=f.membership.accounts) }}{% if not f.target.accounts and f.target.budget %}, {{ _("вместе с целевыми разделами") }}{% endif %}{% else %}—{% endif %}</td>
+      <td>{% if f.membership.per_garage %}{{ _("≈ {amount} ₽", amount=fmt2(f.membership.per_garage)) }}{% if not f.target.per_garage and f.target.budget %}, {{ _("вместе с целевыми разделами") }}{% endif %}{% else %}—{% endif %}</td>
       <td>{{ approved_cell("membership") }}</td>
     </tr>
     {% if f.target.budget or approved.get("target") %}
     <tr>
       <td>{{ _("Целевой взнос") }}</td>
       <td class="{{ 'num' if fees_print else 'text-end' }}">{{ fmt2(f.target.budget) if f.target.budget else "—" }}</td>
-      <td>{% if f.target.per_garage %}{{ _("≈ {amount} ₽ (счетов: {count})", amount=fmt2(f.target.per_garage), count=f.target.accounts) }}{% elif f.target.budget %}{{ _("целевых счетов нет — входит в членский") }}{% else %}—{% endif %}</td>
+      <td>{% if f.target.per_garage %}{{ _("≈ {amount} ₽", amount=fmt2(f.target.per_garage)) }}{% elif f.target.budget %}{{ _("входит в членский") }}{% else %}—{% endif %}</td>
       <td>{{ approved_cell("target") }}</td>
     </tr>
     {% endif %}
@@ -33,4 +33,4 @@
     </tr>
   </tbody>
 </table>
-<p class="{{ 'print-note' if fees_print else 'small text-muted mb-0 mt-2' }}">{{ _("Расчёт с гаража — сумма членских разделов сметы, делённая на число членских счетов; целевой взнос — так же по целевым разделам. Фактическое начисление учитывает коэффициент гаража и долю владения. Земельный налог начисляется отдельно, по кадастровой стоимости и ставке налога. «Утверждено» — ставки, внесённые в отчёт после решения собрания.") }}</p>
+<p class="{{ 'print-note' if fees_print else 'small text-muted mb-0 mt-2' }}">{{ _("Расчёт с гаража — сколько придётся на гараж обычного размера, чтобы собрать сумму по смете. Считаются только гаражи, которым этот взнос начисляется. С большого гаража взнос выше, с маленького ниже; если собственников несколько, он делится по их долям. Земельный налог начисляется отдельно, по кадастровой стоимости и ставке налога. «Утверждено» — ставки, внесённые в отчёт после решения собрания.") }}</p>

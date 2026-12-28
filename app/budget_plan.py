@@ -23,12 +23,13 @@ import datetime as dt
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, flash, redirect, render_template, request, url_for
+from sqlalchemy.orm import selectinload
 
 from . import audit, database
-from .accounting import cooperative_balance
+from .accounting import cooperative_balance, garage_fee_excluded
 from .auth import roles_required
 from .i18n import translate as _
-from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, Expense, FeeType, MemberAccount, Person, RoleEnum
+from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, Expense, FeeType, Garage, MemberAccount, Person, RoleEnum
 from .year_report import (
     _plan_fact, _redirect_back, bp, cap, guess_section_target, is_land_tax_section, is_target_fee, owed_people,
     parse_money,
@@ -61,13 +62,26 @@ def year_sections(year: int) -> list[dict]:
     return result
 
 
-def _accounts_count(target: bool) -> int:
-    """Сколько открытых лицевых счетов членского (target=False) или
-    целевого взноса — на сколько гаражей делится смета."""
-    accounts = (database.db_session.query(MemberAccount).join(FeeType)
-                .filter(MemberAccount.is_archived.is_(False)).all())
-    return sum(1 for a in accounts
-               if (is_target_fee(a.fee_type) if target else a.fee_type.code == "membership"))
+def garage_units(target: bool) -> Decimal:
+    """На сколько обычных гаражей делится смета: сумма коэффициентов гаражей,
+    которым начисляется членский (target=False) или целевой взнос, — так же
+    считает массовое начисление, поэтому взнос «с гаража» собирает ровно
+    сумму сметы. Гаражи за территорией, заброшенные и прочие исключённые
+    правилами начисления не входят. 0 — такого взноса у кооператива нет
+    (ни одного открытого счёта)."""
+    fee_type = next((
+        ft for ft in database.db_session.query(FeeType).join(MemberAccount)
+        .filter(MemberAccount.is_archived.is_(False)).distinct().order_by(FeeType.id)
+        if (is_target_fee(ft) if target else ft.code == "membership")), None)
+    if fee_type is None:
+        return Decimal("0")
+    garages = database.db_session.query(Garage).options(
+        selectinload(Garage.ownerships), selectinload(Garage.meters), selectinload(Garage.fee_exceptions))
+    return sum((g.coefficient for g in garages if g.ownerships and not garage_fee_excluded(g, fee_type)), Decimal("0"))
+
+
+def per_garage(amount: Decimal, units: Decimal) -> Decimal | None:
+    return (amount / units).quantize(Decimal("0.01")) if amount and units else None
 
 
 def _previous_budgets(year: int) -> list[dict]:
@@ -169,16 +183,16 @@ def plan_view():
     membership = sum((s["amount"] for s in sections
                       if not s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
     target = sum((s["amount"] for s in sections if s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
-    membership_accounts, target_accounts = _accounts_count(False), _accounts_count(True)
+    membership_units, target_units = garage_units(False), garage_units(True)
     balance_dates = [d for (d,) in database.db_session.query(BankAccount.balance_updated_at)
                      .filter(BankAccount.is_archived.is_(False)) if d]
     return render_template(
         "year_report/plan.html",
         year=year, years=years, sections=sections,
         total=membership + target + land, membership=membership, target=target, land=land,
-        membership_accounts=membership_accounts, target_accounts=target_accounts,
-        per_garage_membership=(membership / membership_accounts).quantize(Decimal("0.01")) if membership_accounts else None,
-        per_garage_target=(target / target_accounts).quantize(Decimal("0.01")) if target_accounts else None,
+        per_garage_membership=per_garage(membership, membership_units),
+        per_garage_target=per_garage(target, target_units),
+        per_garage_together=per_garage(membership + target, membership_units),
         previous=_previous_budgets(year),
         reimbursements=_reimbursements(year),
         bank_balance=cooperative_balance(), bank_balance_date=max(balance_dates) if balance_dates else None,

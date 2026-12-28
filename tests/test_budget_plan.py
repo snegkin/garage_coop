@@ -249,3 +249,29 @@ def test_quantity_shown_as_plain_number(app, db, client):
     db.commit()
     body = client.get("/year-report/plan?year=2027").get_data(as_text=True)
     assert 'value="20" aria-label="Кол-во"' in body and 'value="2,5" aria-label="Кол-во"' in body
+
+
+def test_fee_per_garage_counts_only_charged_garages(app, db, client):
+    """Взнос «с гаража» делится на гаражи, которым он начисляется (с учётом
+    размера), а не на все счета; числа счетов в смете нет."""
+    from app.budget_plan import garage_units
+    from app.models import FeeType, Garage, GarageOwnership, MemberAccount
+    _chairman(db, client)
+    person = make_person(db)
+    fee = FeeType(code="membership", name="Членский взнос", type_code="1")
+    db.add(fee)
+    db.flush()
+    for number, coefficient, abandoned in (("1", "1", False), ("2", "1", False), ("3", "0.5", False), ("4", "1", True)):
+        garage = Garage(number=number, area_sqm=Decimal("24"), coefficient=Decimal(coefficient), abandoned=abandoned)
+        db.add(garage)
+        db.flush()
+        db.add(GarageOwnership(garage_id=garage.id, person_id=person.id, share=Decimal("1")))
+        db.add(MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee.id, account_number=f"1{number}"))
+    db.add(BudgetSection(year=2027, name="Содержание", is_target=False))
+    db.add(BudgetItem(year=2027, section="Содержание", name="Покос", amount=Decimal("5000"), position=1))
+    db.commit()
+    with app.test_request_context():
+        assert garage_units(False) == Decimal("2.5") and garage_units(True) == 0
+    for url in ("/year-report/plan?year=2027", "/year-report/plan/print?year=2027"):
+        html = client.get(url).get_data(as_text=True)
+        assert "≈ 2000,00 ₽" in html and "счетов:" not in html

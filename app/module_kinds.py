@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from . import boiler_history
+from . import boiler_drawings, boiler_history, weather_history
 from .i18n import parse_decimal, translate as _
 
 
@@ -40,14 +40,16 @@ class Kind:
     groups: tuple                                   # ((заголовок, (Field, …)), …)
     check: Callable[[dict], str | None]             # перекрёстная проверка, текст ошибки
     clean_state: Callable[[dict], dict]             # что оставить из присланного модулем
-    clean_manual: Callable[[dict, dict], dict]      # форма ручного режима -> команда
     is_idle: Callable[[dict], bool]                 # простой: перезагрузка для обновления ничему не помешает
+    alarm_text: Callable[[dict], str]               # состояние -> пояснение в уведомлении о тревоге
+    clean_manual: Callable[[dict, dict], dict] | None = None  # форма ручного режима -> команда; None — режима нет
     alarms: dict = field(default_factory=dict)      # код -> текст
     rare_alarms: frozenset = frozenset()            # не срочные: уведомление не чаще раза в 12 часов
     places: dict = field(default_factory=dict)      # место датчика -> подпись
     pressure_places: dict = field(default_factory=dict)
     history: object = None                          # что писать в графики и журнал (app/boiler_history.py)
     has_guide: bool = False                         # есть _build_<вид>.html — «Схема и сборка»
+    drawings: object = None                         # чертежи по вариантам для неё (app/boiler_drawings.py)
 
     def rows(self, count: Field) -> list[list[Field]]:
         """Строки списка count, все до предела."""
@@ -255,10 +257,15 @@ def _clean_boiler_manual(form, config: dict) -> dict:
     return {"fan": pick("fan", config["speeds"] if config["heating"] != "radiators" else -1), "pump": pick("pump", 1), **extra}
 
 
+def _boiler_alarm_text(state: dict) -> str:
+    t = "неизвестна" if state.get("t") is None else f"{state['t']:.1f} °C".replace(".", ",")
+    return f"Температура теплоносителя: {t}."
+
+
 BOILER = Kind(
     code="boiler", label="Твердотопливный котёл", icon="fire", alarms=_BOILER_ALARMS, rare_alarms=frozenset({"no_flow", "filter"}),
-    check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual, is_idle=_boiler_idle,
-    places=_BOILER_PLACES, pressure_places=_PRESSURE_PLACES, history=boiler_history, has_guide=True,
+    check=_check_boiler, clean_state=_clean_boiler_state, clean_manual=_clean_boiler_manual, is_idle=_boiler_idle, alarm_text=_boiler_alarm_text,
+    places=_BOILER_PLACES, pressure_places=_PRESSURE_PLACES, history=boiler_history, has_guide=True, drawings=boiler_drawings,
     groups=(
         ("Отопление", (
             Field("heating", "Что греет котёл", "heater", "choice",
@@ -388,4 +395,69 @@ BOILER = Kind(
     ),
 )
 
-KINDS: dict[str, Kind] = {kind.code: kind for kind in (BOILER,)}
+
+# ---------------------------------------------------------------------------
+# Погода: BMP280 или BME280 (firmware/modules/weather)
+# ---------------------------------------------------------------------------
+
+_WEATHER_ALARMS = {"sensor": "Датчик погоды не отвечает"}
+_NARODMON = "narodmon:1"
+
+
+def _printable(value, limit: int) -> str:
+    return "".join(c for c in value if c.isprintable())[:limit] if isinstance(value, str) else ""
+
+
+def _clean_weather_state(raw: dict) -> dict:
+    alarms, nm = raw.get("alarms"), raw.get("nm")
+    if isinstance(nm, dict):
+        nm = {
+            "every": int(_number(nm.get("every"), 1, 60) or 0),
+            "result": nm.get("result") if nm.get("result") in ("ok", "interval", "error", "net") else "",
+            "ago": int(_number(nm.get("ago"), 0, 5_000_000) or 0),       # с
+            "text": _printable(nm.get("text"), 60),                      # ответ сервера narodmon
+            "command": _printable(nm.get("command"), 60),
+            "commands": int(_number(nm.get("commands"), 0, 1_000_000) or 0),
+        }
+    else:
+        nm = None
+    return {
+        "t": _number(raw.get("t"), -65, 110),
+        "h": _number(raw.get("h"), 0, 100),
+        "p": _number(raw.get("p"), 200, 1200),      # гПа
+        "chip": raw.get("chip") if raw.get("chip") in ("BMP280", "BME280") else "",
+        "alarms": [code for code in _WEATHER_ALARMS if isinstance(alarms, list) and code in alarms],
+        "nm": nm,
+    }
+
+
+WEATHER = Kind(
+    code="weather", label="Погода", icon="cloud-sun", alarms=_WEATHER_ALARMS, rare_alarms=frozenset(_WEATHER_ALARMS),
+    check=lambda values: None, clean_state=_clean_weather_state, is_idle=lambda state: True,
+    alarm_text=lambda state: "Проверьте питание и провода датчика.", history=weather_history, has_guide=True,
+    groups=(
+        ("Поправки", (
+            Field("t_zero", "Температура: поправка", 0.0, min=-20, max=20, unit="°C",
+                  hint="Прибавляется к показаниям: сверить с точным термометром."),
+            Field("h_zero", "Влажность: поправка", 0.0, min=-50, max=50, unit="%", hint="Только BME280."),
+            Field("p_zero", "Давление: поправка", 0.0, min=-50, max=50, unit="мм рт. ст."),
+        )),
+        ("Народный мониторинг", (
+            Field("narodmon", "Передавать показания на narodmon.ru", False, "bool", col="col-12",
+                  hint="Модуль отправляет их сам, минуя сайт кооператива. На narodmon.ru добавьте устройство с ID, "
+                       "который появится на странице модуля. Показания и место на карте там видны всем."),
+            Field("nm_name", "Название на narodmon.ru", "", "text", show_if=_NARODMON),
+            Field("nm_every", "Отправлять раз в", 10, "int", min=5, max=60, unit="мин", show_if=_NARODMON,
+                  hint="Чаще пяти минут narodmon.ru не принимает."),
+            Field("nm_commands", "Выполнять команды с narodmon.ru", False, "bool", show_if=_NARODMON, col="col-12",
+                  hint="interval=600 — отправлять раз в столько секунд, от 300 до 3600, до перезагрузки или смены настроек; "
+                       "reboot=1 — перезагрузить модуль. Связь с narodmon.ru не шифруется."),
+        )),
+        ("Обновление прошивки", (
+            Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
+                  hint="Показания прервутся меньше чем на минуту. Не вышло — повтор только кнопкой или со следующей версией."),
+        )),
+    ),
+)
+
+KINDS: dict[str, Kind] = {kind.code: kind for kind in (BOILER, WEATHER)}

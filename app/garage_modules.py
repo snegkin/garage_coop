@@ -26,7 +26,7 @@ import secrets
 
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
-from . import audit, boiler_drawings, database, features, module_history, module_wifi
+from . import audit, database, features, module_history, module_wifi
 from .auth import admin_required, login_required
 from .chat_markup import display_url
 from .i18n import get_locale, translate as _
@@ -109,7 +109,7 @@ def card_context(module: GarageModule) -> dict:
         "pair_code": _pair_code(module), "module": module, "kind": kind, "config": config, "state": state, "temps": temps,
         "online": module.seen_at is not None and now - module.seen_at < ONLINE_TTL,
         "can_save_filter": can_save_filter(config, state),
-        "networks": module_wifi.networks(module), "wifi_errors": module_wifi.ERRORS,
+        "timedelta": dt.timedelta, "networks": module_wifi.networks(module), "wifi_errors": module_wifi.ERRORS,
         "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,
         "pending": module.token_hash is not None and module.device_rev != module.config_rev,
         "firmware": firmware if firmware and version_key(firmware.version) > version_key(module.version) else None,
@@ -239,7 +239,7 @@ def history(module_id):
     return jsonify({
         "first": first * 1000, "now": now * 1000,
         "empty": not samples and module_history.is_empty(module.id), "times": [at * 1000 for at in times],
-        "charts": [{"unit": chart["unit"], "lines": [{"name": name, "color": color, "values": next(values)}
+        "charts": [{"unit": chart["unit"], "from_zero": chart.get("from_zero", True), "lines": [{"name": name, "color": color, "values": next(values)}
                                                       for name, color, _get in chart["lines"]]} for chart in charts],
         "events": [{"at": at * 1000, "text": text, "kind": look} for at, text, look in labels],
     })
@@ -260,7 +260,8 @@ def save_settings(module_id):
         module.config = json.dumps(values, ensure_ascii=False)
         module.config_rev += 1
     database.db_session.commit()
-    manual_html = render_template(f"garage_modules/_manual_{module.kind}.html", **card_context(module))
+    manual_html = (render_template(f"garage_modules/_manual_{module.kind}.html", **card_context(module))
+                   if KINDS[module.kind].clean_manual else "")
     return jsonify(message=_("Сохранено"), name=module.name, html=_status_html(module), manual_html=manual_html)
 
 
@@ -294,6 +295,8 @@ def remove_network(module_id):
 @login_required
 def set_manual(module_id):
     module = _module(module_id)
+    if KINDS[module.kind].clean_manual is None:
+        abort(404)
     command = KINDS[module.kind].clean_manual(request.form, config_of(module))
     hours = request.form.get("hours", type=int)
     if hours not in MANUAL_HOURS or all(value < 0 for value in command.values()):
@@ -355,19 +358,21 @@ def _guide_kind(code: str):
 @login_required
 def build_guide(code):
     kind = _guide_kind(code)
-    build = boiler_drawings.parse(request.args)
-    drawings = ["low", "mains", *(["loop"] if build.pressure or build.flow != "none" else [])]
-    return render_template("garage_modules/build.html", kind=kind, firmware=latest_firmware(kind.code), build=build,
-                           heating_names=boiler_drawings.HEATING, hole=boiler_drawings.hole, schemes=drawings)
+    variant = {}
+    if kind.drawings:
+        build = kind.drawings.parse(request.args)
+        variant = {"build": build, "heating_names": kind.drawings.HEATING, "hole": kind.drawings.hole,
+                   "schemes": ["low", "mains", *(["loop"] if build.pressure or build.flow != "none" else [])]}
+    return render_template("garage_modules/build.html", kind=kind, firmware=latest_firmware(kind.code), **variant)
 
 
 @bp.route("/build/<code>/<name>.svg")
 @login_required
 def build_drawing(code, name):
-    _guide_kind(code)
-    if name not in boiler_drawings.DRAWINGS:
+    drawings = _guide_kind(code).drawings
+    if drawings is None or name not in drawings.DRAWINGS:
         abort(404)
-    return Response(boiler_drawings.draw(name, boiler_drawings.parse(request.args)), mimetype="image/svg+xml")
+    return Response(drawings.draw(name, drawings.parse(request.args)), mimetype="image/svg+xml")
 
 
 @bp.route("/build/<code>/firmware.bin")

@@ -173,17 +173,7 @@
 </div>
 
 <h4>7. Прошивка</h4>
-{% if firmware %}
-<p><a class="btn btn-primary" href="{{ url_for('garage_modules.build_image', code=kind.code) }}" data-no-ajax><i class="bi bi-download" aria-hidden="true"></i> Скачать для новой платы, {{ firmware.version }}</a></p>
-<ol>
-  <li>Подключить WeMos к компьютеру по USB. Удерживая «0», нажать «RST» и отпустить обе.</li>
-  <li>В Chrome или Edge на компьютере открыть <a href="https://espressif.github.io/esptool-js/" target="_blank" rel="noopener">esptool-js</a>, нажать Connect и выбрать ESP32-S2.</li>
-  <li>Адрес — <code>0x0</code>, файл — скачанный, Program. После записи нажать «RST»: светодиод часто замигает.</li>
-</ol>
-<p>То же из командной строки: <code>esptool.py --chip esp32s2 write_flash 0x0 {{ firmware.kind }}-{{ firmware.version }}-full.bin</code>. На уже подключённую плату этот файл не писать: сотрёт Wi-Fi и привязку. Она обновляется кнопкой на странице гаража.</p>
-{% else %}
-<p>Прошивку ещё не загрузил администратор сайта.</p>
-{% endif %}
+{% include "garage_modules/_build_firmware.html" %}
 
 <h4>8. Подключение и проверка без 230 В</h4>
 <ol>

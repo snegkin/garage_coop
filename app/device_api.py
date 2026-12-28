@@ -82,8 +82,7 @@ def _notify_alarms(module: GarageModule, state: dict, now: dt.datetime) -> None:
     module.alarms_sent = json.dumps({**sent, **{code: now.isoformat() for code in fresh}})
     kind = KINDS[module.kind]
     subject = f"Гараж №{module.garage.number}, {module.name}: " + ", ".join(kind.alarms[c].lower() for c in fresh)
-    body = "Температура теплоносителя: " + (f"{state['t']:.1f} °C".replace(".", ",") if state.get("t") is not None
-                                            else "неизвестна") + "."
+    body = kind.alarm_text(state)
     url = notifications.path_for("garages.detail", garage_id=module.garage_id, tab="modules")
     person_ids = [o.person_id for o in module.garage.ownerships]
     for (user_id,) in database.db_session.query(User.id).filter(User.person_id.in_(person_ids),

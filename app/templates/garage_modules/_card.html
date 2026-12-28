@@ -21,6 +21,7 @@
     {% endif %}
     <div data-module-status>{% include "garage_modules/_status.html" %}</div>
     {% if module.token_hash is not none %}
+    {% if kind.clean_manual %}
     <form method="post" action="{{ url_for('garage_modules.set_manual', module_id=module.id) }}" data-module-form data-no-ajax class="mt-3">
       <div class="row g-2 align-items-end">
         <div class="col-auto"><div class="row g-2" data-module-manual>{% include "garage_modules/_manual_" ~ kind.code ~ ".html" %}</div></div>
@@ -34,6 +35,7 @@
         <div class="col-auto small" data-module-message role="status"></div>
       </div>
     </form>
+    {% endif %}
     {% if kind.history %}{% include "garage_modules/_history.html" %}{% endif %}
     {% endif %}
   </div>

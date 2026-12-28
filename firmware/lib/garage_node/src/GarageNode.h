@@ -31,6 +31,7 @@ class GarageNode {
   void handleButton();                 // кнопка «0»: удержание 5 с — режим настройки
   void publish(JsonDocument& state);   // состояние для сайта (уйдёт с ближайшим обменом)
   bool takeConfig(JsonDocument& out);  // true — пришли новые настройки (и один раз при старте)
+  const String& uid() const { return uid_; }  // MAC платы, 12 цифр
   bool takeManual(JsonDocument& out);  // true — пришла новая команда ручного режима
 
  private:

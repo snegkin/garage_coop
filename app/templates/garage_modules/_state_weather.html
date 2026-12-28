@@ -1,0 +1,34 @@
+{# Показания погодного модуля: config, state — garage_modules.card_context #}
+{% macro num(value, format) %}{{ (format|format(value))|replace(".", "," if current_locale == "ru" else ".") }}{% endmacro %}
+<div class="d-flex flex-wrap align-items-end gap-4">
+  <div>
+    <div class="text-muted small">{{ _("Температура") }}</div>
+    <div class="fs-2 lh-1">{% if state.t is not none %}{{ num(state.t, "%.1f") }} °C{% else %}—{% endif %}</div>
+  </div>
+  {% if state.chip != "BMP280" %}
+  <div>
+    <div class="text-muted small">{{ _("Влажность") }}</div>
+    <div class="fs-5">{% if state.h is not none %}{{ num(state.h, "%.0f") }} %{% else %}—{% endif %}</div>
+  </div>
+  {% endif %}
+  <div>
+    <div class="text-muted small">{{ _("Давление") }}</div>
+    <div class="fs-5">{% if state.p is not none %}{{ num(state.p / 1.33322, "%.0f") }} {{ _("мм рт. ст.") }}{% else %}—{% endif %}</div>
+  </div>
+</div>
+{% if config.narodmon %}
+<div class="small mt-2 d-flex flex-wrap gap-3">
+  <span>narodmon.ru, ID <span class="font-monospace user-select-all">{{ (module.uid or "")|upper }}</span></span>
+  {% set nm = state.nm %}
+  {% if not nm or not nm.result %}
+  <span class="text-muted">{{ _("ещё не отправлялось") }}</span>
+  {% else %}
+  {% set sent = (module.seen_at - timedelta(seconds=nm.ago)) %}
+  <span class="{{ 'text-muted' if nm.result == 'ok' else 'text-danger' }}">
+    {{ {"ok": _("показания приняты"), "interval": _("отправлено слишком рано, будет повтор"), "net": _("нет ответа, будет повтор"),
+        "error": _("показания не приняты")}[nm.result] }}{% if nm.result == "error" and nm.text %}: {{ nm.text }}{% endif %},
+    <time data-utc-datetime="{{ sent.isoformat() }}Z">{{ sent.strftime("%d.%m.%Y %H:%M") }}</time></span>
+  <span class="text-muted">{{ _("раз в {n} мин", n=nm.every) }}</span>
+  {% endif %}
+</div>
+{% endif %}

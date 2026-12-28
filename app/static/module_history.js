@@ -106,7 +106,7 @@
       timer = setTimeout(load, 300);   // для нового масштаба — свои точки, подробнее или реже
     }
 
-    function options(unit, first, data, inertia) {
+    function options(info, first, data, inertia) {
       var muted = css("--bs-secondary-color");
       return {
         responsive: true, maintainAspectRatio: false, animation: false, normalized: true,
@@ -115,8 +115,8 @@
           x: {type: "time", offset: false, min: view.min, max: view.max,
               time: {unit: view.max - view.min > 48 * HOUR ? "day" : undefined, displayFormats: FORMATS, tooltipFormat: "dd.MM HH:mm"},
               ticks: {maxRotation: 0, autoSkipPadding: 16, color: muted}, grid: {display: false}},
-          y: {title: {display: true, text: unit, color: muted}, ticks: {color: muted, maxTicksLimit: 6},
-              grid: {color: css("--bs-border-color-translucent")}, beginAtZero: true,
+          y: {title: {display: true, text: info.unit, color: muted}, ticks: {color: muted, maxTicksLimit: 6},
+              grid: {color: css("--bs-border-color-translucent")}, beginAtZero: info.from_zero,
               // над кривыми — место для подписей событий
               afterDataLimits: function (scale) { if (first && data.events.length) scale.max += (scale.max - scale.min) * .35; }}
         },
@@ -162,7 +162,7 @@
         place.appendChild(wrap);
         var inertia = chartInertia(canvas, function () { return chart; });
         // Плагин масштаба подключает жесты при создании — настройки нужны сразу.
-        chart = new Chart(canvas, {type: type, data: {datasets: []}, options: options(info.unit, i === 0, data, inertia), plugins: [eventLines]});
+        chart = new Chart(canvas, {type: type, data: {datasets: []}, options: options(info, i === 0, data, inertia), plugins: [eventLines]});
         chart.inertia = inertia;
         canvas.style.setProperty("touch-action", "pan-y", "important");   // страница под пальцем прокручивается
         return chart;
@@ -219,7 +219,7 @@
           .map(function (d) { return d.label; });
         chart.canvas.setAttribute("aria-label", info.lines.map(function (l) { return l.name; }).join(", ") + ", " + info.unit);
         chart.config.type = type;
-        chart.options = options(info.unit, i === 0, data, chart.inertia);
+        chart.options = options(info, i === 0, data, chart.inertia);
         chart.data.datasets = info.lines.map(function (line) {
           return Object.assign({label: line.name, hidden: hidden.indexOf(line.name) >= 0,
             data: points(line, info.lines.length)}, style(colors[line.color - 1]));

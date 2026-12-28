@@ -1,5 +1,6 @@
 // Плеер роликов камеры (surveillance/timelapse.html). Ролики суточные,
-// играют подряд: «Неделя» — просто начать с первого дня.
+// играют подряд. День выбирается в календаре: зелёные — есть ролик, синий —
+// тот, что открыт сейчас; при переходе в следующие сутки синий переезжает.
 // Покадрово — кнопки [data-step] и клавиши «,» и «.» (на русской раскладке
 // те же «б» и «ю»); на краю суток шаг переходит в соседние.
 (function () {
@@ -7,9 +8,53 @@
   if (!block) return;
   var video = block.querySelector("video");
   var fps = Number(video.dataset.fps);
-  var days = Array.prototype.slice.call(block.querySelectorAll("[data-src]"));  // старые первыми
+  var calendar = block.querySelector(".js-timelapse-calendar");
+  var days = Array.prototype.map.call(calendar.querySelectorAll("[data-src]"), function (el) {  // старые первыми
+    return { day: el.dataset.day, src: el.dataset.src, button: null };
+  });
   var current = days.length - 1;
-  var title = block.querySelector(".js-timelapse-day");
+  var lang = document.documentElement.lang || "ru";
+
+  function add(parent, tag, className, text) {
+    var el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+
+  // Один месяц. Ролики хранятся неделю, поэтому в начале месяца они ещё и в
+  // прошлом — тогда месяцев на странице два.
+  function renderMonth(month) {
+    var box = add(calendar, "div", "border rounded p-2 mb-2", "");
+    var first = new Date(month + "-01T00:00");
+    var name = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(first);
+    add(box, "div", "fw-semibold text-center mb-1", name.charAt(0).toUpperCase() + name.slice(1));
+    var grid = add(box, "div", "archive-cal-grid", "");
+    var weekday = new Intl.DateTimeFormat(lang, { weekday: "short" });
+    for (var i = 0; i < 7; i++) add(grid, "div", "cal-head", weekday.format(new Date(2026, 0, 5 + i)));  // 05.01.2026 — понедельник
+    for (i = 0; i < (first.getDay() + 6) % 7; i++) add(grid, "div", "", "");
+    var count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    for (var n = 1; n <= count; n++) {
+      var key = month + "-" + String(n).padStart(2, "0");
+      var index = days.findIndex(function (d) { return d.day === key; });
+      var button = add(grid, "button", "btn btn-sm " + (index < 0 ? "cal-off" : "cal-rec"), n);
+      button.type = "button";
+      button.disabled = index < 0;
+      if (index >= 0) {
+        days[index].button = button;
+        button.addEventListener("click", open.bind(null, index, true, false));
+      }
+    }
+  }
+
+  function mark() {
+    days.forEach(function (d, i) {
+      d.button.classList.toggle("cal-playing", i === current);
+      if (i === current) d.button.setAttribute("aria-current", "date");
+      else d.button.removeAttribute("aria-current");
+    });
+  }
 
   function lastFrame() { return Math.round(video.duration * fps) - 1; }
 
@@ -18,9 +63,8 @@
 
   function open(index, play, fromEnd) {
     current = index;
-    days.forEach(function (button, i) { button.classList.toggle("active", i === index); });
-    title.textContent = days[index].textContent;
-    video.src = days[index].dataset.src;
+    mark();
+    video.src = days[index].src;
     if (fromEnd) {
       video.addEventListener("loadedmetadata", function () { show(lastFrame()); }, { once: true });
     }
@@ -50,14 +94,10 @@
     }
   }
 
-  days.forEach(function (button, i) {
-    button.addEventListener("click", function () { open(i, true); });
-  });
-  block.querySelectorAll("[data-days]").forEach(function (button) {
-    button.addEventListener("click", function () {
-      open(Math.max(0, days.length - Number(button.dataset.days)), true);
-    });
-  });
+  days.map(function (d) { return d.day.slice(0, 7); })
+    .filter(function (month, i, all) { return all.indexOf(month) === i; })
+    .forEach(renderMonth);
+  mark();
   block.querySelectorAll("[data-step]").forEach(function (button) {
     button.addEventListener("click", function () { step(Number(button.dataset.step)); });
   });

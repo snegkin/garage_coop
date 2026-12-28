@@ -10,24 +10,24 @@
 <p class="text-muted">{{ _("Роликов пока нет: они собираются ночью.") }}</p>
 {% else %}
 {% macro src(name) %}{{ url_for('surveillance.timelapse_video', camera_id=camera.id, filename=name) }}{% endmacro %}
-<div class="js-timelapse">
-  <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-    <button type="button" class="btn btn-outline-primary btn-sm" data-days="1">{{ _("Сутки") }}</button>
-    {% if days|length > 1 %}<button type="button" class="btn btn-outline-primary btn-sm" data-days="7">{{ _("Неделя") }}</button>{% endif %}
-    <span class="js-timelapse-day ms-auto">{{ fmt_date(days[-1][1]) }}</span>
+<div class="js-timelapse row g-3">
+  <div class="col-lg">
+    <video class="w-100 rounded" style="background:#000; max-height:80vh" controls muted playsinline preload="metadata"
+           data-fps="{{ fps }}" src="{{ src(days[-1][0]) }}"></video>
+    <div class="d-flex justify-content-center gap-2 mt-1">
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-step="-1" title="{{ _('Предыдущий кадр') }} (,)" aria-label="{{ _('Предыдущий кадр') }}"><i class="bi bi-skip-start-fill" aria-hidden="true"></i></button>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-step="1" title="{{ _('Следующий кадр') }} (.)" aria-label="{{ _('Следующий кадр') }}"><i class="bi bi-skip-end-fill" aria-hidden="true"></i></button>
+    </div>
   </div>
-  <video class="w-100 rounded" style="background:#000; max-height:80vh" controls muted playsinline preload="metadata"
-         data-fps="{{ fps }}" src="{{ src(days[-1][0]) }}"></video>
-  <div class="d-flex justify-content-center gap-2 mt-1 mb-3">
-    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="-1" title="{{ _('Предыдущий кадр') }} (,)" aria-label="{{ _('Предыдущий кадр') }}"><i class="bi bi-skip-start-fill" aria-hidden="true"></i></button>
-    <button type="button" class="btn btn-outline-secondary btn-sm" data-step="1" title="{{ _('Следующий кадр') }} (.)" aria-label="{{ _('Следующий кадр') }}"><i class="bi bi-skip-end-fill" aria-hidden="true"></i></button>
-  </div>
-  <div class="d-flex flex-wrap gap-2">
-    {% for name, day in days %}
-    <button type="button" class="btn btn-sm btn-outline-secondary{% if loop.last %} active{% endif %}" data-src="{{ src(name) }}">{{ fmt_date(day) }}</button>
-    {% endfor %}
+  {# Календарь рисует timelapse.js: зелёные дни — есть ролик, синий — играет. #}
+  <div class="col-lg-auto">
+    <div class="js-timelapse-calendar mx-auto" style="width:17rem; max-width:100%">
+      {% for name, day in days %}<span hidden data-day="{{ day.isoformat() }}" data-src="{{ src(name) }}"></span>
+      {% endfor %}
+    </div>
   </div>
 </div>
+{% include "surveillance/_calendar_style.html" %}
 <script src="{{ url_for('static', filename='timelapse.js') }}"></script>
 {% endif %}
 {% endblock %}

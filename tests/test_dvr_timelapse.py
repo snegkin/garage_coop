@@ -149,7 +149,7 @@ def test_pages_only_for_logged_in(app, db, client):
     html = client.get(page).get_data(as_text=True)
     assert html.index(f'data-src="{page}/20261219.mp4"') < html.index(f'data-src="{page}/20261220.mp4"')
     assert f'data-fps="4" src="{page}/20261220.mp4"' in html
-    assert 'data-days="7"' in html
+    assert 'data-day="2026-12-20"' in html
     resp = client.get(f"{page}/20261220.mp4", headers={"Range": "bytes=2-4"})  # iPhone без Range видео не играет
     assert resp.status_code == 206 and resp.data == b"234"
     assert "private" in resp.headers["Cache-Control"] and "public" not in resp.headers["Cache-Control"]

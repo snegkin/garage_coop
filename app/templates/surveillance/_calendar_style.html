@@ -1,0 +1,15 @@
+{# Календарь дней с записью: форма запроса видео из архива и ролики камеры. #}
+<style>
+  .archive-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+  .archive-cal-grid .cal-head { font-size: .75rem; color: var(--bs-secondary-color); }
+  .archive-cal-grid button { padding: .2rem 0; font-size: .875rem; }
+  /* цвета — переменными темы: в тёмной теме фон и текст меняются сами */
+  .archive-cal-grid .cal-off, .archive-cal-grid .cal-off:disabled {
+    background: transparent; border-color: transparent; color: var(--bs-tertiary-color); opacity: 1; }
+  .archive-cal-grid .cal-rec { background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle);
+    color: var(--bs-success-text-emphasis); }
+  .archive-cal-grid .cal-rec:hover { border-color: var(--bs-success); color: var(--bs-success-text-emphasis); }
+  .archive-cal-grid .cal-rec.active { background: var(--bs-success); border-color: var(--bs-success); color: #fff; }
+  .archive-cal-grid .cal-rec.cal-playing { background: var(--bs-primary); border-color: var(--bs-primary); color: #fff; }
+  .archive-cal-grid .in-range { box-shadow: inset 0 0 0 2px var(--bs-success); }
+</style>

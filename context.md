@@ -1109,7 +1109,10 @@ used_on); шаблоны зовут `vendor_url("пакет", "файл")` (app/
     просьбе (бейдж переменной ширины дёргал вёрстку строк). Drag/resize
     окна — нативный CSS `resize:both` + свой JS для перетаскивания за
     шапку, геометрия в `localStorage` (`chatWidgetGeometry:<prefix>`),
-    `ResizeObserver` на нативный ресайз, `clampToViewport()`.
+    `ResizeObserver` на нативный ресайз, `clampToViewport()`. Общий чат
+    (`app/member_chat.py`) — отдельные таблицы, тот же виджет; оба чата —
+    переключатели в `features.py` (`board_chat`, `member_chat` в DEFAULT_OFF),
+    у отключённого чата правления `_bridges()` пуст.
 69. Почта правления — доработки санитайзера HTML-письма (`app/mail_html.py`)
     по конкретным багам на реальном письме (SMS Aero): html5lib токенизирует
     `<style>/<script>/<title>` как raw-text НЕЗАВИСИМО от tag whitelist —

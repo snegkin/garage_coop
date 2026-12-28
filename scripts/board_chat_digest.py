@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Уведомление членам правления о непрочитанных сообщениях в чате правления —
+Уведомления о непрочитанных сообщениях в чате правления и в общем чате —
 для запуска по cron КАЖДЫЕ 5 МИНУТ (см. scripts/board_chat_digest.sh и
 docs/deployment.md, раздел «Автоматизация»).
 
@@ -10,6 +10,8 @@ docs/deployment.md, раздел «Автоматизация»).
 подписавшихся (User.notify_board_chat) его ещё не прочитал, ему шлётся
 уведомление; повторно — только когда появляется НОВОЕ непрочитанное
 сообщение (см. User.board_chat_notified_message_id).
+Общий чат — run_member_chat_digest: подписавшимся (User.notify_member_chat),
+один раз до следующего захода в чат.
 
 Запуск вручную:
     cd /path/to/project && python3 scripts/board_chat_digest.py
@@ -21,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import create_app
-from app.notifications import run_board_chat_digest
+from app.notifications import run_board_chat_digest, run_member_chat_digest
 
 
 def main() -> int:
@@ -29,7 +31,8 @@ def main() -> int:
     with app.app_context():
         notified = run_board_chat_digest()
         print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] "
-              f"Уведомлений о непрочитанном чате правления отправлено: {notified}.")
+              f"Уведомлений о непрочитанном чате правления отправлено: {notified}, "
+              f"об общем чате: {run_member_chat_digest()}.")
         return 0
 
 

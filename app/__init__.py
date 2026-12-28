@@ -198,7 +198,7 @@ def create_app(config_class=Config):
         # свои сообщения не считаются непрочитанными; порог "прочитано по"
         # общий на все сообщения, не по каждому (User.board_chat_read_at)
         board_chat_unread = 0
-        if user and is_board():
+        if user and is_board() and _features.enabled("board_chat"):
             since = user.board_chat_read_at or dt.datetime.min
             board_chat_unread = database.db_session.query(BoardChatMessage).filter(
                 BoardChatMessage.created_at > since,
@@ -207,6 +207,9 @@ def create_app(config_class=Config):
                 # без is_(None) SQL-сравнение с NULL такие сообщения отбросило бы
                 or_(BoardChatMessage.author_id.is_(None), BoardChatMessage.author_id != user.id),
             ).count()
+
+        from . import member_chat as _member_chat
+        member_chat_unread = _member_chat.unread_count(user) if user and _features.enabled("member_chat") else 0
 
         # то же самое для чата ревизионной комиссии (app/revision_chat.py)
         # — доступ не по User.role, а по членству в текущей комиссии
@@ -269,6 +272,7 @@ def create_app(config_class=Config):
             "pending_pd_count": attention_counts["pd"],
             "pending_votes_count": attention_counts["votes"],
             "board_chat_unread_count": board_chat_unread,
+            "member_chat_unread_count": member_chat_unread,
             "board_chat_reactions": _board_chat.REACTIONS,
             "is_revision_commission_member": is_revision_member,
             "revision_chat_unread_count": revision_chat_unread,
@@ -324,6 +328,7 @@ def create_app(config_class=Config):
     from .max_settings import bp as max_settings_bp
     from .external_login import bp as external_login_bp
     from .board_chat import bp as board_chat_bp
+    from .member_chat import bp as member_chat_bp
     from .revision_chat import bp as revision_chat_bp
     from .legal_docs import bp as legal_docs_bp
     from .postal_letters import bp as postal_letters_bp, agent_bp as postal_agent_bp
@@ -392,6 +397,7 @@ def create_app(config_class=Config):
     app.register_blueprint(max_settings_bp)
     app.register_blueprint(external_login_bp)
     app.register_blueprint(board_chat_bp)
+    app.register_blueprint(member_chat_bp)
     app.register_blueprint(revision_chat_bp)
     app.register_blueprint(legal_docs_bp)
     app.register_blueprint(postal_letters_bp)

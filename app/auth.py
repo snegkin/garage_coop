@@ -777,6 +777,7 @@ def force_change_password():
             g.user.notify_news = True
             g.user.notify_forum = True
             g.user.notify_board_chat = True
+            g.user.notify_member_chat = True
             session["webpush_prompt"] = True
         database.db_session.commit()
         flash(_("Пароль изменён."), "success")

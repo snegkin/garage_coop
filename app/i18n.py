@@ -796,6 +796,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # board_chat
         "Чат правления": "Board chat",
         "Чат ревизионной комиссии": "Revision commission chat",
+        "Общий чат": "Members chat",
+        "Непрочитанные сообщения в общем чате": "Unread messages in the members chat",
+        "Чат всех, кто входит на сайт: кнопка в углу страницы. Правление может удалить любое сообщение и закрепить важное.":
+            "A chat for everyone who signs in: a button in the page corner. The board can delete any message and pin important ones.",
+        "Закрытый чат правления и бухгалтера: кнопка в углу страницы. Отключённый не обменивается сообщениями и с группами правления в Telegram и MAX.":
+            "A private chat for the board and the accountant: a button in the page corner. When off, it also stops exchanging messages with the board groups in Telegram and MAX.",
         "Написать сообщение…": "Write a message…",
         "вы": "you",
         "чат открыт": "chat open",

@@ -1,0 +1,24 @@
+{# Разметка плавающего чата; поведение — initChatWidget (base.html).
+   Импортировать with context (нужны _ и т. п.). position — класс места:
+   "" (справа), "left", "second" (справа, рядом с чатом правления). #}
+{% macro chat_widget(prefix, title, unread, icon="bi-chat-dots-fill", position="", participants=False) %}
+<div id="{{ prefix }}ChatWidget">
+  <button type="button" id="{{ prefix }}ChatToggle" class="chat-widget-bubble{{ ' chat-widget-bubble--' ~ position if position }}" title="{{ title }}" aria-label="{{ title }}">
+    <i class="bi {{ icon }}" aria-hidden="true"></i>
+    <span id="{{ prefix }}ChatBadge" class="chat-widget-badge {{ 'd-none' if not unread }}">{{ unread if unread < 100 else '99+' }}</span>
+  </button>
+  <div id="{{ prefix }}ChatPanel" class="chat-widget-panel{{ ' chat-widget-panel--' ~ position if position }} d-none">
+    <div class="chat-widget-header">
+      <button type="button" class="chat-widget-back" aria-label="{{ _('Назад') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
+      <span class="chat-widget-title">{{ title }}</span>
+      <button type="button" id="{{ prefix }}ChatClose" class="btn-close btn-close-white" aria-label="{{ _('Закрыть') }}"></button>
+    </div>
+    {% if participants %}<div id="{{ prefix }}ChatParticipants" class="chat-widget-participants"></div>{% endif %}
+    <div id="{{ prefix }}ChatMessages" class="chat-widget-messages"></div>
+    <form id="{{ prefix }}ChatForm" class="chat-widget-form">
+      <div id="{{ prefix }}ChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка, Ctrl+V — вставить скриншот; ↑ — изменить последнее сообщение') }}"></div>
+      <button type="submit" class="btn btn-sm btn-primary chat-widget-send" title="{{ _('Отправить') }}" aria-label="{{ _('Отправить') }}"><i class="bi bi-send-fill" aria-hidden="true"></i></button>
+    </form>
+  </div>
+</div>
+{% endmacro %}

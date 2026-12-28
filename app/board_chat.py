@@ -108,8 +108,10 @@ def author_name(message: BoardChatMessage) -> str:
 
 def _bridges() -> dict[str, str]:
     """{source: board_chat_id} мессенджеров, где мост включён (бот настроен
-    и группа правления задана)."""
-    from . import max_bot, telegram_bot
+    и группа правления задана). Чат отключён в «Разделах сайта» — мостов нет."""
+    from . import features, max_bot, telegram_bot
+    if not features.enabled("board_chat"):
+        return {}
     result = {}
     tg = database.db_session.query(TelegramSettings).first()
     if telegram_bot.is_configured(tg) and tg.board_chat_id:

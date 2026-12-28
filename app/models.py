@@ -1914,6 +1914,8 @@ class User(Base):
     board_chat_read_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     # То же самое, но для чата ревизионной комиссии (app/revision_chat.py).
     revision_chat_read_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    # И для общего чата членов (app/member_chat.py).
+    member_chat_read_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     # «К выплате людям» (Финансы за год, колокольчик) отмечено прочитанным:
     # отпечаток списка долгов на тот момент (year_report.owed_signature).
     # Пока долги те же — блок свёрнут, в колокольчике не считается; новый
@@ -1973,6 +1975,12 @@ class User(Base):
     notify_documents: Mapped[bool] = mapped_column(Boolean, default=True)
     # Только для is_board() — см. scripts/board_chat_digest.py.
     notify_board_chat: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Общий чат (app/member_chat.py) — по желанию: чат всех членов, по
+    # умолчанию достаточно числа на кнопке. member_chat_notified_at — когда
+    # сообщили о непрочитанном; снова — только после того, как человек зашёл
+    # в чат (notifications.run_member_chat_digest).
+    notify_member_chat: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    member_chat_notified_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     # Кому уходят уведомления правления (группы событий журнала аудита,
     # сбои, новая почта) — не личная настройка, а состав групп
     # уведомлений: см. NotificationGroup ниже.
@@ -4337,6 +4345,48 @@ class RevisionChatMessage(Base):
     image_filename: Mapped[str | None] = mapped_column(String(255))  # как у BoardChatMessage
 
     author: Mapped["User"] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# Общий чат членов кооператива — см. app/member_chat.py
+# ---------------------------------------------------------------------------
+
+class MemberChatMessage(Base):
+    """Общий чат — поля как у BoardChatMessage (см. там докстринг), но без
+    моста с мессенджерами; отдельная таблица, чтобы переписка правления не
+    попала к членам."""
+    __tablename__ = "member_chat_message"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    image_filename: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
+    edited_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    # Последняя правка или реакция — по нему опрос отдаёт обновлённые.
+    changed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, index=True)
+    deleted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, index=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
+    pinned_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    pinned_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
+    reply_to_id: Mapped[int | None] = mapped_column(ForeignKey("member_chat_message.id", ondelete="SET NULL"))
+    reply_quote: Mapped[str | None] = mapped_column(Text)
+
+    author: Mapped["User"] = relationship(foreign_keys=[author_id])
+    reply_to: Mapped["MemberChatMessage | None"] = relationship(remote_side=[id], foreign_keys=[reply_to_id])
+
+
+class MemberChatReaction(Base):
+    """Реакция на сообщение общего чата (набор — board_chat.REACTIONS)."""
+    __tablename__ = "member_chat_reaction"
+    __table_args__ = (UniqueConstraint("message_id", "user_id", "emoji", name="uq_member_chat_reaction"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("member_chat_message.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"))
+    emoji: Mapped[str] = mapped_column(String(16))
+
+    user: Mapped["User"] = relationship()
 
 
 # ---------------------------------------------------------------------------

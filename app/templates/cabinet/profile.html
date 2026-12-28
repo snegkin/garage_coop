@@ -206,7 +206,13 @@
             <input class="form-check-input" type="checkbox" name="notify_documents" id="notify_documents" {{ 'checked' if g.user.notify_documents }}>
             <label class="form-check-label" for="notify_documents">{{ _("Новый документ кооператива или страница вики") }}</label>
           </div>
-          {% if is_board() %}
+          {% if feature_on("member_chat") %}
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="notify_member_chat" id="notify_member_chat" {{ 'checked' if g.user.notify_member_chat }}>
+            <label class="form-check-label" for="notify_member_chat">{{ _("Непрочитанные сообщения в общем чате") }}</label>
+          </div>
+          {% endif %}
+          {% if is_board() and feature_on("board_chat") %}
           <div class="form-check">
             <input class="form-check-input" type="checkbox" name="notify_board_chat" id="notify_board_chat" {{ 'checked' if g.user.notify_board_chat }}>
             <label class="form-check-label" for="notify_board_chat">{{ _("Сообщения в чате правления, если не прочитаны 10 минут") }}</label>

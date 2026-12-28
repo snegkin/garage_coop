@@ -371,10 +371,10 @@
   <div class="lightbox-counter"></div>
 </div>
 
-{% if current_user and (is_board() or is_revision_commission_member) %}
+{% if current_user and (is_board() and feature_on("board_chat") or feature_on("member_chat") or is_revision_commission_member) %}
 <script>
-// Общий движок для обоих плавающих чатов — правления (app/board_chat.py)
-// и ревизионной комиссии (app/revision_chat.py), одинаковых по
+// Общий движок для плавающих чатов — правления (app/board_chat.py), общего
+// (app/member_chat.py) и ревизионной комиссии (app/revision_chat.py), одинаковых по
 // устройству, разных только правом доступа. Опрос новых сообщений идёт
 // ТОЛЬКО пока панель открыта (setInterval стартует при открытии,
 // останавливается при закрытии) — закрытый виджет не долбит сервер,
@@ -845,8 +845,8 @@ function initChatWidget(cfg) {
     setTimeout(function () { el.classList.remove("is-highlighted"); }, 1500);
   }
 
-  // Действия с сообщением (только чат правления — cfg.messageUrl; см.
-  // app/board_chat.py): реакции, ответ, правка, закреп, удаление — в меню
+  // Действия с сообщением (чат правления и общий — cfg.messageUrl; см.
+  // app/board_chat.py, app/member_chat.py): реакции, ответ, правка, закреп, удаление — в меню
   // «⋮» (openMessageMenu).
   function messageUrl(id, action) {
     return cfg.messageUrl.replace("/0/", "/" + id + "/").replace(/[^/]+$/, action);
@@ -977,7 +977,9 @@ function initChatWidget(cfg) {
     if (msg.can_edit) {
       menu.appendChild(menuItem("bi-pencil-fill", cfg.editLabel, function () { startCompose("edit", msg); }));
     }
-    if (pinnedId === msg.id) {
+    if (!cfg.canPin) {
+      // закрепляет и открепляет только правление
+    } else if (pinnedId === msg.id) {
       menu.appendChild(menuItem("bi-pin-angle-fill", cfg.unpinLabel, function () {
         postAction(msg.id, "unpin").then(function () { renderPinned(null); }).catch(function () {});
       }));
@@ -1070,7 +1072,7 @@ function initChatWidget(cfg) {
     });
     pinnedEl.appendChild(icon);
     pinnedEl.appendChild(chatEmoji.render(text));
-    pinnedEl.appendChild(unpin);
+    if (cfg.canPin) pinnedEl.appendChild(unpin);
   }
   function applyState(data) {
     removeMessages(data.deleted_ids);
@@ -1810,29 +1812,15 @@ function initChatWidget(cfg) {
 </script>
 {% endif %}
 
-{% if current_user and is_board() and not hide_chat_widgets %}
-<div id="boardChatWidget">
-  <button type="button" id="boardChatToggle" class="chat-widget-bubble" aria-label="{{ _('Чат правления') }}">
-    <i class="bi bi-chat-dots-fill" aria-hidden="true"></i>
-    <span id="boardChatBadge" class="chat-widget-badge {{ 'd-none' if not board_chat_unread_count }}">{{ board_chat_unread_count }}</span>
-  </button>
-  <div id="boardChatPanel" class="chat-widget-panel d-none">
-    <div class="chat-widget-header">
-      <button type="button" class="chat-widget-back" aria-label="{{ _('Назад') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
-      <span class="chat-widget-title">{{ _("Чат правления") }}</span>
-      <button type="button" id="boardChatClose" class="btn-close btn-close-white" aria-label="{{ _('Закрыть') }}"></button>
-    </div>
-    <div id="boardChatParticipants" class="chat-widget-participants"></div>
-    <div id="boardChatMessages" class="chat-widget-messages"></div>
-    <form id="boardChatForm" class="chat-widget-form">
-      <div id="boardChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка, Ctrl+V — вставить скриншот; ↑ — изменить последнее сообщение') }}"></div>
-      <button type="submit" class="btn btn-sm btn-primary chat-widget-send" title="{{ _('Отправить') }}" aria-label="{{ _('Отправить') }}"><i class="bi bi-send-fill" aria-hidden="true"></i></button>
-    </form>
-  </div>
-</div>
+{# hide_chat_widgets — печатные страницы; место второго чата у правления — рядом с первым #}
+{% set show_board_chat = current_user and is_board() and feature_on("board_chat") and not hide_chat_widgets %}
+{% set show_member_chat = current_user and feature_on("member_chat") and not hide_chat_widgets %}
+{% set show_revision_chat = current_user and is_revision_commission_member and not hide_chat_widgets %}
+{% if show_board_chat or show_member_chat or show_revision_chat %}
+{% from "_chat_widget.html" import chat_widget with context %}
 <script>
-  initChatWidget({
-    prefix: "board",
+  // Подписи, общие для всех чатов.
+  var chatWidgetLabels = {
     imageLabel: "{{ _('Фото') }}",
     attachLabel: "{{ _('Прикрепить фото') }}",
     removeImageLabel: "{{ _('Убрать фото') }}",
@@ -1848,11 +1836,6 @@ function initChatWidget(cfg) {
     expandLabel: "{{ _('Развернуть поле ввода') }}",
     collapseLabel: "{{ _('Свернуть поле ввода') }}",
     splitterLabel: "{{ _('Потяните, чтобы изменить высоту поля ввода; двойной клик — по умолчанию') }}",
-    listUrl: "{{ url_for('board_chat.list_messages') }}",
-    sendUrl: "{{ url_for('board_chat.send_message') }}",
-    heartbeatUrl: "{{ url_for('board_chat.heartbeat') }}",
-    participantsUrl: "{{ url_for('board_chat.participants') }}",
-    messageUrl: "{{ url_for('board_chat.pin_message', message_id=0) }}",
     reactLabel: "{{ _('Реакция') }}",
     menuLabel: "{{ _('Действия с сообщением') }}",
     replyLabel: "{{ _('Ответить') }}",
@@ -1865,61 +1848,58 @@ function initChatWidget(cfg) {
     replyToLabel: "{{ _('Ответ пользователю') }}",
     replyDeletedLabel: "{{ _('Сообщение удалено') }}",
     cancelLabel: "{{ _('Отмена') }}",
-    reactions: {{ board_chat_reactions | tojson }},
     pinLabel: "{{ _('Закрепить') }}",
     unpinLabel: "{{ _('Открепить') }}",
     pinnedLabel: "{{ _('Закреплённое сообщение') }}",
     deleteLabel: "{{ _('Удалить') }}",
+    reactions: {{ board_chat_reactions | tojson }},
+  };
+</script>
+{% endif %}
+
+{% if show_board_chat %}
+{{ chat_widget("board", _("Чат правления"), board_chat_unread_count, participants=True) }}
+<script>
+  initChatWidget(Object.assign({}, chatWidgetLabels, {
+    prefix: "board",
+    listUrl: "{{ url_for('board_chat.list_messages') }}",
+    sendUrl: "{{ url_for('board_chat.send_message') }}",
+    heartbeatUrl: "{{ url_for('board_chat.heartbeat') }}",
+    participantsUrl: "{{ url_for('board_chat.participants') }}",
+    messageUrl: "{{ url_for('board_chat.pin_message', message_id=0) }}",
+    canPin: true,
     deleteConfirm: "{{ _('Удалить сообщение? Оно удалится и в группах Telegram и MAX.') }}",
     youLabel: "{{ _('вы') }}",
     chatOpenLabel: "{{ _('чат открыт') }}",
     inChatLabel: "{{ _('Был(а) в чате') }}",
     seenJustNowLabel: "{{ _('только что') }}",
     seenYesterdayLabel: "{{ _('вчера') }}",
-  });
+  }));
 </script>
 {% endif %}
 
-{% if current_user and is_revision_commission_member and not hide_chat_widgets %}
-<div id="revisionChatWidget">
-  <button type="button" id="revisionChatToggle" class="chat-widget-bubble chat-widget-bubble--left" aria-label="{{ _('Чат ревизионной комиссии') }}">
-    <i class="bi bi-chat-dots-fill" aria-hidden="true"></i>
-    <span id="revisionChatBadge" class="chat-widget-badge {{ 'd-none' if not revision_chat_unread_count }}">{{ revision_chat_unread_count }}</span>
-  </button>
-  <div id="revisionChatPanel" class="chat-widget-panel chat-widget-panel--left d-none">
-    <div class="chat-widget-header">
-      <button type="button" class="chat-widget-back" aria-label="{{ _('Назад') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i></button>
-      <span class="chat-widget-title">{{ _("Чат ревизионной комиссии") }}</span>
-      <button type="button" id="revisionChatClose" class="btn-close btn-close-white" aria-label="{{ _('Закрыть') }}"></button>
-    </div>
-    <div id="revisionChatMessages" class="chat-widget-messages"></div>
-    <form id="revisionChatForm" class="chat-widget-form">
-      <div id="revisionChatInput" class="form-control form-control-sm chat-widget-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{ _('Написать сообщение…') }}" aria-label="{{ _('Написать сообщение…') }}" title="{{ _('Ctrl+B жирный, Ctrl+I курсив, Ctrl+U подчёркнутый, Ctrl+Shift+X зачёркнутый, Ctrl+Shift+M моноширинный, Ctrl+K ссылка, Ctrl+V — вставить скриншот; ↑ — изменить последнее сообщение') }}"></div>
-      <button type="submit" class="btn btn-sm btn-primary chat-widget-send" title="{{ _('Отправить') }}" aria-label="{{ _('Отправить') }}"><i class="bi bi-send-fill" aria-hidden="true"></i></button>
-    </form>
-  </div>
-</div>
+{% if show_member_chat %}
+{{ chat_widget("member", _("Общий чат"), member_chat_unread_count, icon="bi-people-fill", position="second" if show_board_chat else "") }}
 <script>
-  initChatWidget({
+  initChatWidget(Object.assign({}, chatWidgetLabels, {
+    prefix: "member",
+    listUrl: "{{ url_for('member_chat.list_messages') }}",
+    sendUrl: "{{ url_for('member_chat.send_message') }}",
+    messageUrl: "{{ url_for('member_chat.pin_message', message_id=0) }}",
+    canPin: {{ is_board() | tojson }},
+    deleteConfirm: "{{ _('Удалить сообщение?') }}",
+  }));
+</script>
+{% endif %}
+
+{% if show_revision_chat %}
+{{ chat_widget("revision", _("Чат ревизионной комиссии"), revision_chat_unread_count, position="left") }}
+<script>
+  initChatWidget(Object.assign({}, chatWidgetLabels, {
     prefix: "revision",
-    imageLabel: "{{ _('Фото') }}",
-    attachLabel: "{{ _('Прикрепить фото') }}",
-    removeImageLabel: "{{ _('Убрать фото') }}",
-    imageEditLabel: "{{ _('При правке сообщения фото не добавить — отправьте его новым сообщением.') }}",
-    closeLabel: "{{ _('Закрыть') }}",
-    sendErrorLabel: "{{ _('Не удалось отправить сообщение.') }}",
-    linkPromptLabel: "{{ _('Адрес ссылки') }}",
-    emojiLabel: "{{ _('Смайлики') }}",
-    emojiStyleLabel: "{{ _('Вид смайликов') }}",
-    emojiStyleSystemLabel: "{{ _('Системные') }}",
-    emojiStyleSystemHint: "{{ _('Как в системе: шрифт вашего устройства') }}",
-    emojiStyleTwitterHint: "Twemoji © Twitter, Inc. {{ _('и другие авторы') }}, CC-BY 4.0",
-    expandLabel: "{{ _('Развернуть поле ввода') }}",
-    collapseLabel: "{{ _('Свернуть поле ввода') }}",
-    splitterLabel: "{{ _('Потяните, чтобы изменить высоту поля ввода; двойной клик — по умолчанию') }}",
     listUrl: "{{ url_for('revision_chat.list_messages') }}",
     sendUrl: "{{ url_for('revision_chat.send_message') }}",
-  });
+  }));
 </script>
 {% endif %}
 
@@ -2264,6 +2244,9 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
   box-shadow: 0 .25rem .75rem rgba(0, 0, 0, .3); cursor: pointer;
 }
 .chat-widget-bubble--left { right: auto; left: 1.25rem; }
+/* Общий чат у правления — левее пузыря чата правления; панель — рядом с
+   его панелью, если на экране есть место. */
+.chat-widget-bubble--second { right: 5.25rem; }
 .chat-widget-badge {
   position: absolute; top: -.25rem; right: -.25rem; background: var(--bs-danger);
   color: #fff; border-radius: 50%; min-width: 1.35rem; height: 1.35rem;
@@ -2284,6 +2267,7 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
   resize: both;
 }
 .chat-widget-panel--left { right: auto; left: 1.25rem; }
+.chat-widget-panel--second { right: clamp(1rem, 100vw - 420px - 1rem, 1.25rem + 430px); }
 /* Перетаскивание — за шапку (см. initChatWidget: drag*); after выбора
    позиции мышью панель переходит на left/top (см. JS), правило right/left
    выше остаётся только начальным положением по умолчанию. */
@@ -2606,7 +2590,8 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
   #mainContent .table { font-size: .875rem; }
   #mainContent .table > :not(caption) > * > * { padding: .4rem .45rem; }
   .chat-widget-bubble { width: 2.75rem; height: 2.75rem; font-size: 1.2rem; right: .75rem; bottom: .75rem; }
-  .chat-widget-bubble--left { left: .75rem; }
+  .chat-widget-bubble--left { right: auto; left: .75rem; }
+  .chat-widget-bubble--second { right: 4rem; }
   /* Чат на телефоне — полноэкранный, как в Telegram: плавающее окошко на
      узком экране закрывало страницу почти целиком, но было неудобно ни
      читать, ни печатать. !important — перебить инлайн-геометрию, которую

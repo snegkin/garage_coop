@@ -4,7 +4,7 @@ app/cabinet.py: notification_settings, шаблон cabinet/profile.html).
 Способы доставки — независимые галочки, можно несколько сразу
 (User.notify_via_email/notify_via_telegram/notify_via_max/notify_via_webpush), и отдельные подписки на
 события (User.notify_charge/notify_payment/notify_news/notify_forum/
-notify_vote/notify_meeting/notify_my_requests/notify_documents/notify_board_chat).
+notify_vote/notify_meeting/notify_my_requests/notify_documents/notify_board_chat/notify_member_chat).
 Правлению, кроме того, — уведомления о действиях на сайте по группам
 событий журнала аудита (User.notify_board_events, см. раздел
 «Уведомления правлению» ниже).
@@ -42,7 +42,7 @@ from .auth import ROLE_LEVEL, access_role
 from .i18n import translate as _
 from .mail_client import MailError, send_message
 from .models import (
-    BoardChatMessage, FailureNotification, MailboxSettings, NotificationChannel, NotificationGroup, RoleEnum, TelegramSettings, WebPushSettings,
+    BoardChatMessage, FailureNotification, MailboxSettings, MemberChatMessage, NotificationChannel, NotificationGroup, RoleEnum, TelegramSettings, WebPushSettings,
     WebPushSubscription, User,
 )
 from . import max_bot
@@ -214,7 +214,7 @@ def notify_persons(person_ids, event: str, subject: str, body_text: str, exclude
 
 
 def notify(user: User | None, event: str, subject: str, body_text: str, url: str | None = None) -> None:
-    """event — один из "charge"/"payment"/"news"/"forum"/"board_chat"/
+    """event — один из "charge"/"payment"/"news"/"forum"/"board_chat"/"member_chat"/
     "vote"/"meeting"/"my_requests"/"documents",
     соответствует колонке notify_<event> на User. Ничего не делает, если
     событие/канал не включены подпиской или канал не готов к отправке —
@@ -396,6 +396,9 @@ def run_board_chat_digest() -> int:
     непрочтении которого уже уведомили — без этого повторный запуск (раз в
     5 минут, см. .sh-обёртку) слал бы письмо заново на каждый прогон, пока
     сообщение остаётся непрочитанным."""
+    from .features import enabled
+    if not enabled("board_chat"):
+        return 0
     last_message = (
         database.db_session.query(BoardChatMessage)
         .filter(BoardChatMessage.deleted_at.is_(None))
@@ -421,6 +424,38 @@ def run_board_chat_digest() -> int:
             url=path_for("main.index", _anchor="board-chat"),
         )
         user.board_chat_notified_message_id = last_message.id
+        notified += 1
+    database.db_session.commit()
+    return notified
+
+
+def run_member_chat_digest() -> int:
+    """То же для общего чата (app/member_chat.py) — подписавшимся в профиле;
+    запускается вместе с run_board_chat_digest. Чат большой, поэтому одно
+    уведомление до следующего захода в чат, а не на каждое новое сообщение."""
+    from .features import enabled
+    if not enabled("member_chat"):
+        return 0
+    now = dt.datetime.utcnow()
+    notified = 0
+    for user in database.db_session.query(User).filter_by(notify_member_chat=True, is_active=True).all():
+        read_at = user.member_chat_read_at or dt.datetime.min
+        if user.member_chat_notified_at and user.member_chat_notified_at > read_at:
+            continue
+        unread = database.db_session.query(MemberChatMessage.id).filter(
+            MemberChatMessage.created_at > read_at,
+            MemberChatMessage.created_at <= now - BOARD_CHAT_UNREAD_THRESHOLD,
+            MemberChatMessage.deleted_at.is_(None),
+            MemberChatMessage.author_id != user.id,
+        ).first()
+        if unread is None:
+            continue
+        notify(
+            user, "member_chat", "Непрочитанные сообщения в общем чате",
+            "В общем чате кооператива есть непрочитанные сообщения.",
+            url=path_for("main.index", _anchor="member-chat"),
+        )
+        user.member_chat_notified_at = now
         notified += 1
     database.db_session.commit()
     return notified
@@ -616,7 +651,7 @@ IGNORED_BOARD_ACTIONS = frozenset({
     "forum.topic_delete", "forum.topic_close", "forum.topic_reopen",
     "mailbox.message_trash", "mailbox.message_delete",
     # Удаление в чате правления — правление и так видит его в самом чате.
-    "board_chat.delete",
+    "board_chat.delete", "member_chat.delete",
     # Каждый член при первом входе после введения галочки — волна однотипных
     # сообщений правлению; сам факт и так в журнале.
     "account.pd_notice",

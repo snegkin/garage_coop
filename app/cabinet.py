@@ -11,6 +11,7 @@ import datetime as dt
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import database
+from . import features
 from . import audit
 from . import notifications
 from . import max_bot
@@ -222,8 +223,13 @@ def notification_settings():
         "notify_meeting": bool(f.get("notify_meeting")),
         "notify_my_requests": bool(f.get("notify_my_requests")),
         "notify_documents": bool(f.get("notify_documents")),
-        "notify_board_chat": bool(f.get("notify_board_chat")) and is_board(),
     }
+    # Галочки чатов есть на странице, только пока чат включён, — у
+    # отключённого прежний выбор не трогаем.
+    if features.enabled("board_chat"):
+        notify_events["notify_board_chat"] = bool(f.get("notify_board_chat")) and is_board()
+    if features.enabled("member_chat"):
+        notify_events["notify_member_chat"] = bool(f.get("notify_member_chat"))
     not_ready = [
         channel for channel, on in channels.items()
         if on and not notifications.channel_is_ready(g.user, channel)

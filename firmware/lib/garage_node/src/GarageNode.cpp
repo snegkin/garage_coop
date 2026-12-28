@@ -134,10 +134,15 @@ void GarageNode::task() {
   for (;;) {
     if (portal_request_) {
       portal_request_ = false;
+      portal_ = true;
       runPortal();
+      portal_ = false;
+      activity_ = millis();
       picker_ = NetPicker();
       next = portal_closed = millis();
     }
+    patience_ = networks_.size() * NetPicker::RETRY_MS + 15000;
+    if (picker_.trial()) activity_ = millis();
     // Привязка не удалась (неверный пароль сети, нет интернета) — снова
     // открыть настройку и сказать почему: по-другому хозяину не узнать.
     if (token_.isEmpty() && !portal_request_ && millis() - portal_closed > PAIR_TIMEOUT_MS) {
@@ -150,7 +155,9 @@ void GarageNode::task() {
     if (unverified_ && millis() > ROLLBACK_AFTER_MS) esp_ota_mark_app_invalid_rollback_and_reboot();
 
     if (picker_.step(millis(), networks_.size(), WiFi.status() == WL_CONNECTED)) {
-      networkFailed(picker_.takeFailed());
+      const int refused = picker_.takeFailed();
+      if (refused >= 0) activity_ = millis();
+      networkFailed(refused);
       connectWifi();
       next = millis();
     }
@@ -437,6 +444,7 @@ bool GarageNode::pair() {
 }
 
 uint32_t GarageNode::sync() {
+  settled_ = false;
   JsonDocument wifi;
   wifi["id"] = wifi_id_;
   wifi["ssid"] = networks_[picker_.current()].ssid;
@@ -459,6 +467,7 @@ uint32_t GarageNode::sync() {
   if (status > 0) networkReached();  // подлинность сайта проверена сертификатом
   JsonDocument answer;
   if (status == 401) {  // модуль удалили на сайте — работаем по своим настройкам
+    settled_ = true;
     led(1000);
     return 10 * 60 * 1000;
   }
@@ -467,6 +476,7 @@ uint32_t GarageNode::sync() {
     return 30000;
   }
   led(0);
+  activity_ = millis();
   update_error_ = "";  // сайт её уже получил
   if (unverified_) {
     esp_ota_mark_app_valid_cancel_rollback();
@@ -491,13 +501,18 @@ uint32_t GarageNode::sync() {
     manual_fresh_ = true;
   }
   if (answer["update"].is<JsonObject>()) {
+    updating_ = true;
     update(answer["update"]);
+    updating_ = false;
+    activity_ = millis();
     return 3000;
   }
   if (answer["wifi"].is<JsonObject>()) {
     changeNetworks(answer["wifi"]);
     return 1000;  // сразу сообщить, что выполнено
   }
+  if (answer["config"].is<JsonObject>()) return 1000;  // подтвердить, что настройки получены
+  settled_ = true;
   const uint32_t poll = answer["poll"] | 0;
   return poll ? constrain(poll, 2u, 600u) * 1000 : DEFAULT_POLL_MS;
 }

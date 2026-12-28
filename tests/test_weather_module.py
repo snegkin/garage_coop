@@ -127,3 +127,45 @@ def test_two_kinds_side_by_side(client, db, garage, token):  # noqa: F811
     assert {m.kind for m in db.query(GarageModule)} == {"weather", "boiler"}
     page = client.get(f"/garages/{garage.id}?tab=modules").get_data(as_text=True)
     assert "/build/weather" in page and "/build/boiler?" in page
+
+
+def test_sleeping_module_is_not_lost(client, db, token):
+    import datetime as dt
+    module = _module(db)
+
+    def silent(minutes):
+        db.expire_all()
+        module.seen_at = dt.datetime.utcnow() - dt.timedelta(minutes=minutes)
+        db.commit()
+
+    _sync(client, token, state=_state(sleep=15, bat=3.92))
+    silent(20)
+    page = _page(client, db)
+    assert "на связи" in page and "просыпается раз в 15 мин" in page and "3,92 В" in page
+    _sync(client, token, state=_state(sleep=15, bat=3.91))
+    silent(40)
+    assert "нет связи" in _page(client, db)
+    _sync(client, token, state=_state())                             # сон выключили
+    silent(3)
+    assert "нет связи" in _page(client, db)
+    _sync(client, token, state=_state(sleep=15, bat=3.9))
+    data = client.get(f"/garage-modules/{module.id}/history").get_json()
+    # после 20 минут сна — ничего; время связи тест двигает назад, поэтому порядок не важен
+    assert sorted(e["text"] for e in data["events"] if "вязь" in e["text"]) == ["Связь появилась"] * 2 + ["Связь пропала"] * 2
+    assert [c["unit"] for c in data["charts"]][-1] == "В"
+
+
+def test_rare_points_are_joined():
+    from app import module_history as mh
+    samples = [(at, {"t": 1}) for at in (0, 900, 1800, 7200)]
+    get = [lambda d: d["t"]]
+    assert mh.thin(samples, get, 7200)[1][0].count(None) == 3
+    assert mh.thin(samples, get, 7200, 33 * 60)[1][0].count(None) == 1
+
+
+def test_low_battery(client, db, token, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notifications, "after_commit", lambda _f, _user, _kind, subject, body, _url: sent.append((subject, body)))
+    _sync(client, token, state=_state(bat=3.35, alarms=["battery"]))
+    assert "батарея садится" in sent[0][0] and sent[0][1] == "Напряжение батареи: 3,35 В."
+    assert not WEATHER.is_idle(WEATHER.clean_state(_state(alarms=["battery"])))

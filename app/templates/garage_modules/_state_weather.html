@@ -15,6 +15,12 @@
     <div class="text-muted small">{{ _("Давление") }}</div>
     <div class="fs-5">{% if state.p is not none %}{{ num(state.p / 1.33322, "%.0f") }} {{ _("мм рт. ст.") }}{% else %}—{% endif %}</div>
   </div>
+  {% if state.bat is not none %}
+  <div>
+    <div class="text-muted small">{{ _("Батарея") }}</div>
+    <div class="fs-5 {{ 'text-danger' if 'battery' in state.alarms }}">{{ num(state.bat, "%.2f") }} {{ _("В") }}</div>
+  </div>
+  {% endif %}
 </div>
 {% if config.narodmon %}
 <div class="small mt-2 d-flex flex-wrap gap-3">

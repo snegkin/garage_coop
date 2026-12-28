@@ -111,16 +111,16 @@ def read(module_id: int, since: int, until: int) -> tuple[list[tuple], list[tupl
     return samples, events[::-1]
 
 
-def thin(samples: list[tuple], lines: list, seconds: int) -> tuple[list[int], list[list]]:
+def thin(samples: list[tuple], lines: list, seconds: int, gap: int = GAP) -> tuple[list[int], list[list]]:
     """Время точек и значения каждой линии; lines — функции «показания -> число».
-    Соседние точки усредняются, где показаний не было — None."""
+    Соседние точки усредняются, где показаний не было дольше gap — None."""
     step = max(SAMPLE_STEP, -(-seconds // MAX_POINTS // SAMPLE_STEP) * SAMPLE_STEP)
     buckets = {}
     for at, data in samples:
         buckets.setdefault(at - at % step, []).append(data)
     times, values = [], [[] for _line in lines]
     for at, group in buckets.items():
-        if times and at - times[-1] > max(GAP, 2 * step):
+        if times and at - times[-1] > max(gap, 2 * step):
             times.append(times[-1] + step)
             for line in values:
                 line.append(None)

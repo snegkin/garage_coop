@@ -95,6 +95,13 @@ def latest_firmware(kind: str) -> ModuleFirmware | None:
     return max(rows, key=lambda fw: version_key(fw.version), default=None)
 
 
+def online_ttl(state: dict | None) -> dt.timedelta:
+    """Сколько модуль может молчать. Спящий от батареи (state["sleep"], мин)
+    выходит на связь редко — одно неудачное пробуждение ещё не потеря связи."""
+    minutes = (state or {}).get("sleep")
+    return dt.timedelta(minutes=2 * minutes + 3) if minutes else ONLINE_TTL
+
+
 def card_context(module: GarageModule) -> dict:
     now = dt.datetime.utcnow()
     kind = KINDS[module.kind]
@@ -107,7 +114,7 @@ def card_context(module: GarageModule) -> dict:
         # кириллический домен — буквами, а не xn--…: его вводят с телефона руками
         "site_host": display_url(f"https://{request.host}").removeprefix("https://"),
         "pair_code": _pair_code(module), "module": module, "kind": kind, "config": config, "state": state, "temps": temps,
-        "online": module.seen_at is not None and now - module.seen_at < ONLINE_TTL,
+        "online": module.seen_at is not None and now - module.seen_at < online_ttl(state),
         "can_save_filter": can_save_filter(config, state),
         "timedelta": dt.timedelta, "networks": module_wifi.networks(module), "wifi_errors": module_wifi.ERRORS,
         "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,
@@ -227,13 +234,15 @@ def history(module_id):
     Чем короче период, тем подробнее: график перезапрашивает его после смены масштаба."""
     module = _module(module_id)
     kind, config = KINDS[module.kind], config_of(module)
+    state = json.loads(module.state) if module.state else None
     now = module_history.epoch(dt.datetime.utcnow())
     first = now - module_history.KEEP
     since = min(max(request.args.get("from", 0, type=int) // 1000, first), now - 60)
     until = max(min(request.args.get("to", now * 1000, type=int) // 1000, now), since + 60)
     samples, events = module_history.read(module.id, since, until)
     charts = kind.history.charts(config, kind.places, kind.pressure_places, samples)
-    times, values = module_history.thin(samples, [get for chart in charts for _name, _color, get in chart["lines"]], until - since)
+    times, values = module_history.thin(samples, [get for chart in charts for _name, _color, get in chart["lines"]], until - since,
+                                          max(module_history.GAP, int(online_ttl(state).total_seconds())))
     values = iter(values)
     labels = [(at, *kind.history.label(code, arg, config, kind.alarms)) for at, code, arg in events]
     return jsonify({

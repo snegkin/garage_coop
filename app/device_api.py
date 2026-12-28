@@ -15,7 +15,7 @@ import secrets
 from flask import Blueprint, Response, abort, jsonify, request
 
 from . import database, module_history, module_wifi, notifications
-from .garage_modules import FAST_POLL, IDLE_POLL, ONLINE_TTL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, version_key
+from .garage_modules import FAST_POLL, IDLE_POLL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, online_ttl, version_key
 from .models import GarageModule, User
 from .module_kinds import KINDS
 from .rate_limit import limiter
@@ -127,13 +127,13 @@ def sync():
     data = _payload()
     now = dt.datetime.utcnow()
     raw_state, state = data.get("state"), None
+    before = json.loads(module.state) if module.state else None
     if isinstance(raw_state, dict) and raw_state:  # пустое — модуль ещё не сделал первое измерение
         state = KINDS[module.kind].clean_state(raw_state)
         _notify_alarms(module, state, now)
-        before = json.loads(module.state) if module.state else None
         module.state = json.dumps(state)
     link = []
-    if module.seen_at is not None and now - module.seen_at > ONLINE_TTL:
+    if module.seen_at is not None and now - module.seen_at > online_ttl(before):
         link += [(module.seen_at, "offline", ""), (now, "online", "")]
     version = _text(data, "version", 20) or module.version
     if version != module.version:

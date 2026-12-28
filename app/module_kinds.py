@@ -400,7 +400,7 @@ BOILER = Kind(
 # Погода: BMP280 или BME280 (firmware/modules/weather)
 # ---------------------------------------------------------------------------
 
-_WEATHER_ALARMS = {"sensor": "Датчик погоды не отвечает"}
+_WEATHER_ALARMS = {"sensor": "Датчик погоды не отвечает", "battery": "Батарея садится — пора зарядить"}
 _NARODMON = "narodmon:1"
 
 
@@ -428,13 +428,22 @@ def _clean_weather_state(raw: dict) -> dict:
         "chip": raw.get("chip") if raw.get("chip") in ("BMP280", "BME280") else "",
         "alarms": [code for code in _WEATHER_ALARMS if isinstance(alarms, list) and code in alarms],
         "nm": nm,
+        "bat": _number(raw.get("bat"), 0, 6),       # В
+        "sleep": int(_number(raw.get("sleep"), 1, 120) or 0),   # мин между пробуждениями, 0 — не спит
     }
+
+
+def _weather_alarm_text(state: dict) -> str:
+    lines = ["Проверьте питание и провода датчика."] if "sensor" in state["alarms"] else []
+    if state["bat"] is not None and "battery" in state["alarms"]:
+        lines.append(f"Напряжение батареи: {state['bat']:.2f} В.".replace(".", ",", 1))
+    return " ".join(lines)
 
 
 WEATHER = Kind(
     code="weather", label="Погода", icon="cloud-sun", alarms=_WEATHER_ALARMS, rare_alarms=frozenset(_WEATHER_ALARMS),
-    check=lambda values: None, clean_state=_clean_weather_state, is_idle=lambda state: True,
-    alarm_text=lambda state: "Проверьте питание и провода датчика.", history=weather_history, has_guide=True,
+    check=lambda values: None, clean_state=_clean_weather_state, is_idle=lambda state: "battery" not in state["alarms"],
+    alarm_text=_weather_alarm_text, history=weather_history, has_guide=True,
     groups=(
         ("Поправки", (
             Field("t_zero", "Температура: поправка", 0.0, min=-20, max=20, unit="°C",
@@ -442,20 +451,30 @@ WEATHER = Kind(
             Field("h_zero", "Влажность: поправка", 0.0, min=-50, max=50, unit="%", hint="Только BME280."),
             Field("p_zero", "Давление: поправка", 0.0, min=-50, max=50, unit="мм рт. ст."),
         )),
+        ("Питание от батареи", (
+            Field("sleep", "Спать между измерениями", False, "bool", col="col-12",
+                  hint="Модуль просыпается, измеряет, отправляет и снова засыпает. Новые настройки, сети и обновления "
+                       "получает, когда проснётся. Разбудить сразу — нажать на нём кнопку «0»."),
+            Field("sleep_every", "Просыпаться раз в", 15, "int", min=5, max=120, unit="мин", show_if="sleep:1",
+                  hint="Чем реже, тем дольше работает батарея."),
+            Field("battery", "Измерять напряжение батареи", False, "bool", col="col-12",
+                  hint="Нужен делитель из двух резисторов, см. «Схему и сборку»."),
+            Field("battery_low", "Предупредить, если ниже", 3.4, min=2.5, max=5, unit="В", show_if="battery:1"),
+        )),
         ("Народный мониторинг", (
             Field("narodmon", "Передавать показания на narodmon.ru", False, "bool", col="col-12",
                   hint="Модуль отправляет их сам, минуя сайт кооператива. На narodmon.ru добавьте устройство с ID, "
                        "который появится на странице модуля. Показания и место на карте там видны всем."),
             Field("nm_name", "Название на narodmon.ru", "", "text", show_if=_NARODMON),
             Field("nm_every", "Отправлять раз в", 10, "int", min=5, max=60, unit="мин", show_if=_NARODMON,
-                  hint="Чаще пяти минут narodmon.ru не принимает."),
+                  hint="Чаще пяти минут narodmon.ru не принимает. Если модуль спит — отправит, когда проснётся."),
             Field("nm_commands", "Выполнять команды с narodmon.ru", False, "bool", show_if=_NARODMON, col="col-12",
                   hint="interval=600 — отправлять раз в столько секунд, от 300 до 3600, до перезагрузки или смены настроек; "
                        "reboot=1 — перезагрузить модуль. Связь с narodmon.ru не шифруется."),
         )),
         ("Обновление прошивки", (
             Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
-                  hint="Показания прервутся меньше чем на минуту. Не вышло — повтор только кнопкой или со следующей версией."),
+                  hint="Показания прервутся меньше чем на минуту. С севшей батареей не обновляется. Не вышло — повтор только кнопкой или со следующей версией."),
         )),
     ),
 )

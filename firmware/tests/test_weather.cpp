@@ -3,6 +3,7 @@
 
 #include "bme280.h"
 #include "narodmon.h"
+#include "sleep_plan.h"
 
 static int failed = 0;
 #define CHECK(cond) \
@@ -67,5 +68,9 @@ int main() {
   CHECK(r.commands[0].first == "reboot" && r.commands[0].second == "1" && r.commands[1].first == "interval" && r.commands[1].second == "300");
   CHECK(parse("#a;b;c;d;e;f;g").commands.size() == 5 && parse("#a;b").commands[0].second.empty());
   CHECK(intervalOf("300") == 300 && !intervalOf("299") && !intervalOf("3601") && !intervalOf("") && !intervalOf("600x"));
+
+  CHECK(sleep_plan::seconds(15, 0) == 15 * 60 + 10 && sleep_plan::seconds(15, 1) == 30 * 60 + 10);
+  CHECK(sleep_plan::seconds(15, 2) == 3610 && sleep_plan::seconds(15, 1000) == 3610 && sleep_plan::seconds(5, 1000) == 3610);
+  CHECK(sleep_plan::seconds(120, 0) == 7210 && sleep_plan::seconds(120, 9) == 7210);
   return failed != 0;
 }

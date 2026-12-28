@@ -4,18 +4,26 @@
 #include <GarageNode.h>
 #include <WiFi.h>
 #include <Wire.h>
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
 #include <esp_task_wdt.h>
+#include <esp_wifi.h>
+#include <time.h>
 
 #include "bme280.h"
 #include "narodmon.h"
+#include "sleep_plan.h"
 
 GARAGE_MODULE("weather", "1.0.0")
 
 namespace {
 constexpr int PIN_SDA = 33, PIN_SCL = 35;
+constexpr int PIN_BATTERY = 7;           // через делитель 1:2, только ADC1
+constexpr int PIN_LED = 15;
+constexpr gpio_num_t PIN_BUTTON = GPIO_NUM_0;
 constexpr uint32_t MEASURE_MS = 10000;  // чаще датчик греет сам себя
 constexpr int MAX_MISSES = 3;           // неудач подряд — датчик пропал
-constexpr uint32_t FIRST_SEND_MS = 60000, RETRY_MS = 60000;
+constexpr uint32_t FIRST_SEND_S = 60, RETRY_S = 60;
 
 GarageNode node;
 bme280::Calibration calibration;
@@ -26,15 +34,35 @@ int misses = MAX_MISSES;
 float t_zero = 0, h_zero = 0, p_zero = 0;
 
 struct {
-  bool on = false, commands = false;
+  bool on = false, commands = false, tried = false;  // tried — уже отправляли после пробуждения
   String name;
-  uint32_t every_ms = 600000, next = FIRST_SEND_MS;
-  uint32_t at = 0;             // когда был последний ответ
-  String result, text;         // ok, interval, error, net — и что ответил сервер
-  String command;              // последняя команда
-  uint32_t command_count = 0;
+  uint32_t every_s = 600;
 } nm;
 uint32_t reboot_at = 0;
+
+// Переживает сон, но не отключение питания и не перезагрузку.
+RTC_DATA_ATTR struct {
+  uint32_t fails;              // пробуждений подряд без связи с сайтом
+  uint32_t nm_next, nm_at;     // narodmon: когда отправлять и когда был последний ответ, с по часам модуля
+  uint32_t nm_interval;        // по команде narodmon, с; 0 — как в настройках
+  uint32_t config_rev;         // настройки, при которых пришла команда
+  uint32_t commands;
+  char result[10], text[64], command[64];  // ok, interval, error, net; что ответил сервер; последняя команда
+} kept;
+
+struct {
+  bool on = false;             // спать между выходами на связь
+  uint32_t every_min = 15;
+  bool measure = false;
+  float low = 3.4f, volts = NAN;
+  bool is_low = false;
+} battery;
+
+// Идут и во сне; отсчёт — от включения питания.
+uint32_t clockNow() { return static_cast<uint32_t>(time(nullptr)); }
+
+template <size_t N>
+void keep(char (&to)[N], const char* from) { strlcpy(to, from, N); }
 
 bool readRegisters(uint8_t reg, uint8_t* out, int count) {
   Wire.beginTransmission(address);
@@ -107,25 +135,29 @@ void updateReading() {
 }
 
 void runCommand(const std::string& name, const std::string& value) {
-  nm.command = (name + (value.empty() ? "" : "=" + value)).c_str();
-  nm.command_count++;
+  keep(kept.command, (name + (value.empty() ? "" : "=" + value)).c_str());
+  kept.commands++;
   if (!nm.commands) return;
   if (name == "interval") {
     const int seconds = narodmon::intervalOf(value);
-    if (seconds) nm.every_ms = seconds * 1000;  // до перезагрузки или новых настроек с сайта
-  } else if (name == "reboot" && value == "1") {
+    if (seconds) kept.nm_interval = seconds;  // до перезагрузки или новых настроек с сайта
+  } else if (name == "reboot" && value == "1" && !battery.on) {  // после сна модуль и так запускается заново
     reboot_at = (millis() + 30000) | 1;  // успеть сообщить сайту
   }
 }
 
+// Запас: часы модуля и сервера идут не вровень.
+uint32_t sendEvery() { return (kept.nm_interval ? kept.nm_interval : nm.every_s) + 5; }
+
 void sendNarodmon() {
-  nm.next = millis() + RETRY_MS;
+  nm.tried = true;
+  kept.nm_next = clockNow() + RETRY_S;
   WiFiClient client;
   std::string raw;
   if (client.connect(narodmon::HOST, narodmon::PORT, 10000)) {
     const std::string body = narodmon::packet(node.uid().c_str(), nm.name.c_str(), reading.t, reading.h, reading.p);
     client.write(reinterpret_cast<const uint8_t*>(body.data()), body.size());
-    nm.next = millis() + nm.every_ms;  // принято или нет — раньше срока не повторять
+    kept.nm_next = clockNow() + sendEvery();  // принято или нет — раньше срока не повторять
     const uint32_t started = millis();
     while (millis() - started < 10000 && raw.size() < 200 && raw.find('\n') == std::string::npos) {
       if (client.available()) raw += static_cast<char>(client.read());
@@ -134,17 +166,40 @@ void sendNarodmon() {
     }
     client.stop();
   }
-  nm.at = millis();
+  kept.nm_at = clockNow();
   if (raw.empty()) {
-    nm.result = "net";
-    nm.text = "";
+    keep(kept.result, "net");
+    keep(kept.text, "");
     return;
   }
   const narodmon::Reply reply = narodmon::parse(raw);
-  nm.result = reply.kind == narodmon::Reply::ok ? "ok" : reply.kind == narodmon::Reply::interval ? "interval" : "error";
-  nm.text = reply.text.c_str();
+  keep(kept.result, reply.kind == narodmon::Reply::ok ? "ok" : reply.kind == narodmon::Reply::interval ? "interval" : "error");
+  keep(kept.text, reply.text.c_str());
   for (const auto& command : reply.commands) runCommand(command.first, command.second);
-  nm.next = millis() + nm.every_ms;
+  kept.nm_next = clockNow() + sendEvery();
+}
+
+void readBattery() {
+  battery.volts = NAN;
+  if (!battery.measure) return;
+  uint32_t mv = 0;
+  for (int i = 0; i < 32; i++) mv += analogReadMilliVolts(PIN_BATTERY);
+  battery.volts = mv / 32.0f * 2 / 1000;
+  // Во время передачи напряжение проседает — тревогу снимать с запасом.
+  battery.is_low = battery.volts < battery.low + (battery.is_low ? 0.1f : 0.0f);
+}
+
+void goToSleep() {
+  kept.fails = node.settled() ? 0 : kept.fails + 1;
+  digitalWrite(PIN_LED, LOW);
+  esp_wifi_stop();
+  // Кнопка «0» будит сразу: короткое нажатие — измерить и отправить, 5 секунд — настройка.
+  rtc_gpio_pulldown_dis(PIN_BUTTON);
+  rtc_gpio_pullup_en(PIN_BUTTON);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+  esp_sleep_enable_ext0_wakeup(PIN_BUTTON, 0);
+  esp_sleep_enable_timer_wakeup(sleep_plan::seconds(battery.every_min, kept.fails) * 1000000ull);
+  esp_deep_sleep_start();
 }
 
 void applyConfig(JsonDocument& doc) {
@@ -152,15 +207,24 @@ void applyConfig(JsonDocument& doc) {
   t_zero = constrain(t0, -20.0f, 20.0f);
   h_zero = constrain(h0, -50.0f, 50.0f);
   p_zero = constrain(p0, -50.0f, 50.0f);
-  const bool on = doc["narodmon"] | false;
-  if (on && !nm.on) nm.next = max(static_cast<uint32_t>(millis()) + 5000, FIRST_SEND_MS);
-  nm.on = on;
+  nm.on = doc["narodmon"] | false;
+  if (nm.on && !kept.nm_next) kept.nm_next = max(clockNow() + 5, FIRST_SEND_S);
   nm.commands = doc["nm_commands"] | false;
   nm.name = doc["nm_name"] | "";
   const int minutes = doc["nm_every"] | 10;
-  // Запас: часы модуля и сервера идут не вровень.
-  nm.every_ms = constrain(minutes, 5, 60) * 60000u + 5000;
-  if (!nm.on) nm.result = "";
+  nm.every_s = constrain(minutes, 5, 60) * 60;
+  if (kept.config_rev != node.configRev()) kept.nm_interval = 0;
+  kept.config_rev = node.configRev();
+  if (!nm.on) {
+    kept.nm_next = 0;
+    keep(kept.result, "");
+  }
+  battery.on = doc["sleep"] | false;
+  const int every = doc["sleep_every"] | 15;
+  battery.every_min = constrain(every, 5, 120);
+  battery.measure = doc["battery"] | false;
+  battery.low = doc["battery_low"] | 3.4f;
+  readBattery();
 }
 
 void publish() {
@@ -171,22 +235,28 @@ void publish() {
   if (address) doc["chip"] = has_humidity ? "BME280" : "BMP280";
   JsonArray alarms = doc["alarms"].to<JsonArray>();
   if (misses >= MAX_MISSES) alarms.add("sensor");
+  if (!isnan(battery.volts)) {
+    doc["bat"] = roundf(battery.volts * 100) / 100;
+    if (battery.is_low) alarms.add("battery");
+  }
+  if (battery.on) doc["sleep"] = battery.every_min;
   if (nm.on) {
     JsonObject info = doc["nm"].to<JsonObject>();
-    info["every"] = nm.every_ms / 60000;
-    if (nm.result.length()) {
-      info["result"] = nm.result;
-      info["ago"] = (millis() - nm.at) / 1000;
-      info["text"] = nm.text;
+    info["every"] = sendEvery() / 60;
+    if (kept.result[0]) {
+      info["result"] = kept.result;
+      info["ago"] = clockNow() - kept.nm_at;
+      info["text"] = kept.text;
     }
-    info["command"] = nm.command;
-    info["commands"] = nm.command_count;
+    info["command"] = kept.command;
+    info["commands"] = kept.commands;
   }
   node.publish(doc);
 }
 }  // namespace
 
 void setup() {
+  rtc_gpio_deinit(PIN_BUTTON);  // после сна вывод занят пробуждением
   Serial.begin(115200);
   node.begin(GARAGE_MODULE_MARK);
   esp_task_wdt_init(60, true);  // с запасом на поиск адреса и ответ narodmon
@@ -202,6 +272,7 @@ void loop() {
   bool changed = false;
   if (node.takeConfig(doc)) {
     applyConfig(doc);
+    publish();  // подтверждение настроек уйдёт уже с новым режимом сна
     changed = true;
   }
   static uint32_t last = 0;
@@ -209,12 +280,16 @@ void loop() {
     if (!last || millis() - last >= 1000) {
       last = millis() | 1;
       updateReading();
+      readBattery();
       publish();
     }
   }
-  if (nm.on && WiFi.status() == WL_CONNECTED && !isnan(reading.t) && static_cast<int32_t>(millis() - nm.next) >= 0) {
+  // Перед сном — не больше одной попытки: не вышло, повтор после пробуждения.
+  if (nm.on && WiFi.status() == WL_CONNECTED && !isnan(reading.t) && !(battery.on && nm.tried) &&
+      static_cast<int32_t>(clockNow() - kept.nm_next) >= 0) {
     sendNarodmon();
     publish();
   }
+  if (battery.on && !reboot_at && digitalRead(PIN_BUTTON) == HIGH && node.readyToSleep()) goToSleep();
   delay(20);
 }

@@ -31,6 +31,13 @@ class GarageNode {
   void handleButton();                 // кнопка «0»: удержание 5 с — режим настройки
   void publish(JsonDocument& state);   // состояние для сайта (уйдёт с ближайшим обменом)
   bool takeConfig(JsonDocument& out);  // true — пришли новые настройки (и один раз при старте)
+  // Для сна между обменами: всё, что нужно было, сделано — или связи нет слишком долго.
+  bool readyToSleep() const {
+    return !portal_ && !portal_request_ && !updating_ && !unverified_ && token_.length() && !picker_.trial() &&
+           (settled_ || millis() - activity_ > patience_);
+  }
+  bool settled() const { return settled_; }   // обмен с сайтом завершён, передавать больше нечего
+  uint32_t configRev() const { return config_rev_; }
   const String& uid() const { return uid_; }  // MAC платы, 12 цифр
   bool takeManual(JsonDocument& out);  // true — пришла новая команда ручного режима
 
@@ -71,6 +78,7 @@ class GarageNode {
   String state_ = "{}", config_, manual_;
   uint32_t config_rev_ = 0;
   bool config_fresh_ = false, manual_fresh_ = false;
-  volatile bool portal_request_ = false;
+  volatile bool portal_request_ = false, portal_ = false, updating_ = false, settled_ = false;
+  volatile uint32_t activity_ = 0, patience_ = 45000;  // мс: последний ответ сайта и сколько ждать следующего
   bool unverified_ = false;            // первая загрузка после обновления
 };

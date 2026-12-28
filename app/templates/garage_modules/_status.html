@@ -16,6 +16,7 @@
   {% else %}
   <span><i class="bi bi-wifi-off" aria-hidden="true"></i> {{ _("нет связи") }}{% if module.seen_at %}, {{ _("последняя") }} <time data-utc-datetime="{{ module.seen_at.isoformat() }}Z">{{ module.seen_at.strftime("%d.%m.%Y %H:%M") }}</time>{% endif %}</span>
   {% endif %}
+  {% if online and state and state.sleep %}<span><i class="bi bi-moon" aria-hidden="true"></i> {{ _("просыпается раз в {n} мин, показания", n=state.sleep) }} <time data-utc-datetime="{{ module.seen_at.isoformat() }}Z">{{ module.seen_at.strftime("%d.%m.%Y %H:%M") }}</time></span>{% endif %}
   {% if manual %}<span><i class="bi bi-hand-index" aria-hidden="true"></i> {{ _("ручной режим, ещё {h} ч {m} мин", h=manual_left // 3600, m=manual_left % 3600 // 60) }}</span>{% endif %}
   {% if pending %}<span><i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ _("настройки ещё не дошли до модуля") }}</span>{% endif %}
   {% if module.version %}<span>{{ _("прошивка {version}", version=module.version) }}</span>{% endif %}

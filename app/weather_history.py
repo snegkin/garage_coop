@@ -6,7 +6,7 @@ MMHG = 1.33322      # гПа в мм рт. ст.
 
 
 def sample(state: dict) -> dict:
-    return {key: state[key] for key in ("t", "h", "p") if state[key] is not None}
+    return {key: state[key] for key in ("t", "h", "p", "bat") if state[key] is not None}
 
 
 def changes(before: dict, state: dict) -> list[tuple]:
@@ -36,4 +36,6 @@ def charts(_config: dict, _places: dict, _pressure_places: dict, samples: list[t
         result.append({"unit": "%", "lines": [(_("Влажность"), 3, lambda d: d.get("h"))]})
     result.append({"unit": _("мм рт. ст."), "from_zero": False,
                    "lines": [(_("Давление"), 7, lambda d: d["p"] / MMHG if "p" in d else None)]})
+    if any("bat" in data for _at, data in samples):
+        result.append({"unit": _("В"), "from_zero": False, "lines": [(_("Батарея"), 4, lambda d: d.get("bat"))]})
     return result

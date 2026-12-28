@@ -18,12 +18,12 @@ GARAGE_MODULE("weather", "1.0.0")
 
 namespace {
 constexpr int PIN_SDA = 33, PIN_SCL = 35;
-constexpr int PIN_BATTERY = 7;           // через делитель 1:2, только ADC1
+constexpr int PIN_BATTERY = 7;           // через делитель, до 2,5 В, только ADC1
 constexpr int PIN_LED = 15;
 constexpr gpio_num_t PIN_BUTTON = GPIO_NUM_0;
 constexpr uint32_t MEASURE_MS = 10000;  // чаще датчик греет сам себя
 constexpr int MAX_MISSES = 3;           // неудач подряд — датчик пропал
-constexpr uint32_t FIRST_SEND_S = 60, RETRY_S = 60;
+constexpr uint32_t FIRST_SEND_S = 60, RETRY_S = 60, FLAT_SLEEP_S = 3600;
 
 GarageNode node;
 bme280::Calibration calibration;
@@ -47,6 +47,8 @@ RTC_DATA_ATTR struct {
   uint32_t nm_interval;        // по команде narodmon, с; 0 — как в настройках
   uint32_t config_rev;         // настройки, при которых пришла команда
   uint32_t commands;
+  bool flat;                   // батарея разряжена: спать, не включая Wi-Fi
+  float ratio, zero, resume;   // делитель, поправка и напряжение, с которого работать снова
   char result[10], text[64], command[64];  // ok, interval, error, net; что ответил сервер; последняя команда
 } kept;
 
@@ -54,8 +56,9 @@ struct {
   bool on = false;             // спать между выходами на связь
   uint32_t every_min = 15;
   bool measure = false;
-  float low = 3.4f, volts = NAN;
-  bool is_low = false;
+  float low = 0, stop = 0, volts = NAN;
+  float rest_mv = 0;           // на выводе до включения Wi-Fi: во время передачи напряжение проседает
+  bool is_low = false, is_flat = false;
 } battery;
 
 // Идут и во сне; отсчёт — от включения питания.
@@ -179,27 +182,49 @@ void sendNarodmon() {
   kept.nm_next = clockNow() + sendEvery();
 }
 
-void readBattery() {
-  battery.volts = NAN;
-  if (!battery.measure) return;
+float batteryPin() {
   uint32_t mv = 0;
   for (int i = 0; i < 32; i++) mv += analogReadMilliVolts(PIN_BATTERY);
-  battery.volts = mv / 32.0f * 2 / 1000;
-  // Во время передачи напряжение проседает — тревогу снимать с запасом.
-  battery.is_low = battery.volts < battery.low + (battery.is_low ? 0.1f : 0.0f);
+  return mv / 32.0f;
 }
 
-void goToSleep() {
-  kept.fails = node.settled() ? 0 : kept.fails + 1;
-  digitalWrite(PIN_LED, LOW);
-  esp_wifi_stop();
+void readBattery() {
+  battery.volts = NAN;
+  battery.is_low = battery.is_flat = false;
+  if (!battery.measure) return;
+  battery.volts = max((battery.on ? battery.rest_mv : batteryPin()) / 1000 * kept.ratio + kept.zero, 0.0f);
+  battery.is_low = battery.volts < battery.low;
+  // Меньше 2 В плата не работала бы: это не разряд, а неподключённый делитель.
+  battery.is_flat = battery.on && battery.volts > 2 && battery.volts < battery.stop;
+}
+
+void deepSleep(uint32_t seconds) {
   // Кнопка «0» будит сразу: короткое нажатие — измерить и отправить, 5 секунд — настройка.
   rtc_gpio_pulldown_dis(PIN_BUTTON);
   rtc_gpio_pullup_en(PIN_BUTTON);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
   esp_sleep_enable_ext0_wakeup(PIN_BUTTON, 0);
-  esp_sleep_enable_timer_wakeup(sleep_plan::seconds(battery.every_min, kept.fails) * 1000000ull);
+  esp_sleep_enable_timer_wakeup(seconds * 1000000ull);
   esp_deep_sleep_start();
+}
+
+void goToSleep() {
+  kept.fails = node.settled() ? 0 : kept.fails + 1;
+  kept.flat = battery.is_flat;
+  digitalWrite(PIN_LED, LOW);
+  esp_wifi_stop();
+  deepSleep(kept.flat ? FLAT_SLEEP_S : sleep_plan::seconds(battery.every_min, kept.fails));
+}
+
+// До включения Wi-Fi: разряженную батарею не трогать, пока не зарядят или не нажмут кнопку.
+void checkFlat() {
+  battery.rest_mv = batteryPin();
+  if (!kept.flat) return;
+  kept.flat = false;
+  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER) return;
+  if (battery.rest_mv / 1000 * kept.ratio + kept.zero >= kept.resume) return;
+  kept.flat = true;
+  deepSleep(FLAT_SLEEP_S);
 }
 
 void applyConfig(JsonDocument& doc) {
@@ -222,8 +247,13 @@ void applyConfig(JsonDocument& doc) {
   battery.on = doc["sleep"] | false;
   const int every = doc["sleep_every"] | 15;
   battery.every_min = constrain(every, 5, 120);
-  battery.measure = doc["battery"] | false;
-  battery.low = doc["battery_low"] | 3.4f;
+  battery.measure = strcmp(doc["battery"] | "none", "none") != 0;
+  battery.low = doc["battery_low"] | 0.0f;
+  battery.stop = doc["battery_stop"] | 0.0f;
+  const float top = doc["battery_top"] | 220.0f, bottom = doc["battery_bottom"] | 220.0f;
+  kept.ratio = 1 + max(top, 0.0f) / max(bottom, 1.0f);
+  kept.zero = doc["battery_zero"] | 0.0f;
+  kept.resume = battery.stop * 1.05f;
   readBattery();
 }
 
@@ -237,7 +267,8 @@ void publish() {
   if (misses >= MAX_MISSES) alarms.add("sensor");
   if (!isnan(battery.volts)) {
     doc["bat"] = roundf(battery.volts * 100) / 100;
-    if (battery.is_low) alarms.add("battery");
+    if (battery.is_flat) alarms.add("battery_off");
+    else if (battery.is_low) alarms.add("battery");
   }
   if (battery.on) doc["sleep"] = battery.every_min;
   if (nm.on) {
@@ -257,6 +288,7 @@ void publish() {
 
 void setup() {
   rtc_gpio_deinit(PIN_BUTTON);  // после сна вывод занят пробуждением
+  checkFlat();
   Serial.begin(115200);
   node.begin(GARAGE_MODULE_MARK);
   esp_task_wdt_init(60, true);  // с запасом на поиск адреса и ответ narodmon

@@ -24,6 +24,7 @@ class Field:
     unit: str = ""
     hint: str = ""
     choices: tuple = ()          # ((значение, подпись), …)
+    presets: dict = field(default_factory=dict)  # choice: значение -> {ключ: что подставить в другие поля}
     show_if: str = ""            # "ключ:знач,знач" или "ключ>=N", через & — все сразу; когда поле видно
     row: tuple = ()              # (ключ count, номер): строка списка, который растёт кнопкой «+»
     add: str = ""                # count: подпись кнопки «+»
@@ -400,8 +401,30 @@ BOILER = Kind(
 # Погода: BMP280 или BME280 (firmware/modules/weather)
 # ---------------------------------------------------------------------------
 
-_WEATHER_ALARMS = {"sensor": "Датчик погоды не отвечает", "battery": "Батарея садится — пора зарядить"}
+_WEATHER_ALARMS = {"sensor": "Датчик погоды не отвечает", "battery": "Батарея садится — пора зарядить или заменить",
+                   "battery_off": "Батарея разряжена — модуль выключился, пока её не зарядят"}
 _NARODMON = "narodmon:1"
+_SOURCES = (("none", "Не измерять"), ("liion", "Аккумулятор 18650, до 4,2 В"), ("krona", "Крона, 9 В"),
+            ("lead", "Свинцовый аккумулятор, 12 В"), ("other", "Другой источник"))
+_MEASURED = "battery:liion,krona,lead,other"
+# Делитель 1000 + 150 кОм — до 19 В: с запасом на зарядку свинцового (14,8 В)
+_SOURCE_PRESETS = {
+    "liion": {"battery_low": 3.4, "battery_stop": 3.1, "battery_top": 220, "battery_bottom": 220},
+    "krona": {"battery_low": 7, "battery_stop": 6.2, "battery_top": 1000, "battery_bottom": 150},
+    "lead": {"battery_low": 12, "battery_stop": 11.6, "battery_top": 1000, "battery_bottom": 150},
+}
+WEATHER_ADC_MAX = 2.5       # В, предел измерения на выводе платы
+
+
+def _check_weather(v: dict) -> str | None:
+    if v["battery"] == "none":
+        return None
+    if v["battery_stop"] and v["battery_stop"] >= v["battery_low"]:
+        return _("Напряжение выключения должно быть меньше напряжения предупреждения.")
+    limit = WEATHER_ADC_MAX * (1 + v["battery_top"] / v["battery_bottom"])
+    if v["battery_low"] >= limit:
+        return _("С таким делителем измеряется не больше {limit} В — проверьте резисторы.", limit=f"{limit:.1f}")
+    return None
 
 
 def _printable(value, limit: int) -> str:
@@ -428,21 +451,21 @@ def _clean_weather_state(raw: dict) -> dict:
         "chip": raw.get("chip") if raw.get("chip") in ("BMP280", "BME280") else "",
         "alarms": [code for code in _WEATHER_ALARMS if isinstance(alarms, list) and code in alarms],
         "nm": nm,
-        "bat": _number(raw.get("bat"), 0, 6),       # В
+        "bat": _number(raw.get("bat"), 0, 80),      # В
         "sleep": int(_number(raw.get("sleep"), 1, 120) or 0),   # мин между пробуждениями, 0 — не спит
     }
 
 
 def _weather_alarm_text(state: dict) -> str:
     lines = ["Проверьте питание и провода датчика."] if "sensor" in state["alarms"] else []
-    if state["bat"] is not None and "battery" in state["alarms"]:
+    if state["bat"] is not None and {"battery", "battery_off"} & set(state["alarms"]):
         lines.append(f"Напряжение батареи: {state['bat']:.2f} В.".replace(".", ",", 1))
     return " ".join(lines)
 
 
 WEATHER = Kind(
     code="weather", label="Погода", icon="cloud-sun", alarms=_WEATHER_ALARMS, rare_alarms=frozenset(_WEATHER_ALARMS),
-    check=lambda values: None, clean_state=_clean_weather_state, is_idle=lambda state: "battery" not in state["alarms"],
+    check=_check_weather, clean_state=_clean_weather_state, is_idle=lambda state: not {"battery", "battery_off"} & set(state["alarms"]),
     alarm_text=_weather_alarm_text, history=weather_history, has_guide=True,
     groups=(
         ("Поправки", (
@@ -457,9 +480,15 @@ WEATHER = Kind(
                        "получает, когда проснётся. Разбудить сразу — нажать на нём кнопку «0»."),
             Field("sleep_every", "Просыпаться раз в", 15, "int", min=5, max=120, unit="мин", show_if="sleep:1",
                   hint="Чем реже, тем дольше работает батарея."),
-            Field("battery", "Измерять напряжение батареи", False, "bool", col="col-12",
-                  hint="Нужен делитель из двух резисторов, см. «Схему и сборку»."),
-            Field("battery_low", "Предупредить, если ниже", 3.4, min=2.5, max=5, unit="В", show_if="battery:1"),
+            Field("battery", "Измерять напряжение", "none", "choice", col="col-12 col-sm-6", choices=_SOURCES, presets=_SOURCE_PRESETS,
+                  hint="Нужен делитель из двух резисторов, см. «Схему и сборку». Выбор источника подставляет обычные для него значения."),
+            Field("battery_low", "Предупредить, если ниже", 3.4, min=0, max=60, unit="В", show_if=_MEASURED),
+            Field("battery_stop", "Выключиться, если ниже", 3.1, min=0, max=60, unit="В", show_if=f"{_MEASURED}&sleep:1",
+                  hint="Дальше модуль только раз в час проверяет, не зарядили ли батарею. 0 — работать до конца."),
+            Field("battery_top", "Резистор к плюсу", 220.0, min=1, max=10000, unit="кОм", show_if=_MEASURED),
+            Field("battery_bottom", "Резистор к минусу", 220.0, min=1, max=1000, unit="кОм", show_if=_MEASURED),
+            Field("battery_zero", "Напряжение: поправка", 0.0, min=-5, max=5, unit="В", show_if=_MEASURED,
+                  hint="Прибавляется к показаниям: сверить с мультиметром."),
         )),
         ("Народный мониторинг", (
             Field("narodmon", "Передавать показания на narodmon.ru", False, "bool", col="col-12",

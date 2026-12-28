@@ -10,7 +10,7 @@
   {% else %}
   <label class="form-label small mb-1" for="{{ id }}">{{ _(f.label) }}</label>
   {% if f.type == "choice" %}
-  <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}" data-default="{{ f.default }}">
+  <select class="form-select form-select-sm" name="{{ f.key }}" id="{{ id }}" data-default="{{ f.default }}"{% if f.presets %} data-presets="{{ f.presets|tojson|forceescape }}"{% endif %}>
     {% for option, label in f.choices %}<option value="{{ option }}" {{ 'selected' if option == value }}>{{ _(label) }}</option>{% endfor %}
   </select>
   {% elif f.type == "sensor" %}

@@ -191,6 +191,13 @@
         });
       }
       form.addEventListener("input", function (e) { onlyNumber(e); syncFields(form); });
+      form.addEventListener("change", function (e) {   // выбор источника питания подставляет его значения
+        if (!e.target.dataset.presets) return;
+        var values = JSON.parse(e.target.dataset.presets)[e.target.value] || {};
+        Object.keys(values).forEach(function (key) {
+          form.elements[key].value = {{ (current_locale == "ru")|tojson }} ? String(values[key]).replace(".", ",") : values[key];
+        });
+      });
       form.addEventListener("click", function (e) {
         var button = e.target.closest("[data-row-add], [data-row-remove]");
         if (button) changeRows(button);

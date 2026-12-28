@@ -169,3 +169,26 @@ def test_low_battery(client, db, token, monkeypatch):
     _sync(client, token, state=_state(bat=3.35, alarms=["battery"]))
     assert "батарея садится" in sent[0][0] and sent[0][1] == "Напряжение батареи: 3,35 В."
     assert not WEATHER.is_idle(WEATHER.clean_state(_state(alarms=["battery"])))
+
+
+def test_power_sources(client, db, token):
+    from app.module_kinds import WEATHER_ADC_MAX
+    url = f"/garage-modules/{_module(db).id}/settings"
+    source = next(f for f in WEATHER.fields if f.key == "battery")
+    top = {"liion": 5.0, "krona": 9.9, "lead": 14.8}                 # самое большое, что бывает; 5 — от USB
+    for name, values in source.presets.items():
+        assert top[name] / (1 + values["battery_top"] / values["battery_bottom"]) <= WEATHER_ADC_MAX, name
+        form = _form(sleep="1", battery=name, **{k: str(v) for k, v in values.items()})
+        assert client.post(url, data=form).status_code == 200, name
+    assert client.post(url, data=_form(battery="lead", battery_low="12", battery_stop="12")).status_code == 400
+    bad = client.post(url, data=_form(battery="lead", battery_low="12", battery_stop="11"))     # резисторы от 18650
+    assert bad.status_code == 400 and "5.0 В" in bad.get_json()["error"]
+    page = client.get(f"/garages/{_module(db).garage_id}?tab=modules").get_data(as_text=True)
+    assert "data-presets=" in page and "&#34;lead&#34;" in page
+
+
+def test_flat_battery(client, db, token):
+    _sync(client, token, state=_state(sleep=15, bat=11.5, alarms=["battery_off"]))
+    page = _page(client, db)
+    assert "Батарея разряжена" in page and "11,50 В" in page
+    assert not WEATHER.is_idle(WEATHER.clean_state(_state(alarms=["battery_off"])))

@@ -4991,6 +4991,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Сумма в смету": "Amount for the budget",
         "Сумма возмещения": "Reimbursement amount",
         "Удалить позицию «{name}»?": "Delete item “{name}”?",
+        "Вернуть сумму из сметы {year} года: {amount} ₽": "Restore the amount from the {year} budget: {amount} ₽",
+        "Вернуть сумму долга: {amount} ₽": "Restore the amount owed: {amount} ₽",
         "Удалить раздел": "Delete section",
         "Удалить раздел «{name}» со всеми позициями ({count})?": "Delete section “{name}” with all its items ({count})?",
         "Укажите название раздела.": "Enter the section name.",

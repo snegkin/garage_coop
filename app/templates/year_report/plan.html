@@ -10,7 +10,7 @@
   .bp-items .bp-num { width: 7rem; text-align: right; }
   .bp-items .bp-qty { width: 5rem; text-align: right; }
   .bp-items .bp-amount { width: 8rem; text-align: right; white-space: nowrap; }
-  .bp-items .bp-actions { width: 5.5rem; white-space: nowrap; text-align: right; }
+  .bp-items .bp-actions { width: 7rem; white-space: nowrap; text-align: right; }
   .bp-section + .bp-section { margin-top: 1.5rem; }
   .bp-prev td { vertical-align: middle; }
   .bp-prev .bp-take { width: 7.5rem; text-align: right; }
@@ -140,6 +140,12 @@
                          value="{{ fmt2(item.amount) }}" aria-label="{{ _('Сумма') }}"
                          {% if item.quantity is not none and item.price is not none %}readonly title="{{ _('Кол-во × цена') }}"{% endif %}></td>
               <td class="bp-actions">
+                {% set was = initial.get(item.id) %}
+                {% if was %}
+                {% set was_label = _("Вернуть сумму из сметы {year} года: {amount} ₽", year=was.year, amount=fmt2(was.amount)) if was.year else _("Вернуть сумму долга: {amount} ₽", amount=fmt2(was.amount)) %}
+                <form class="d-inline" method="post" action="{{ url_for('year_report.plan_reset_item', item_id=item.id) }}" data-ajax
+                      onsubmit="return confirm({{ (was_label ~ '?')|tojson }})">
+                  <button class="btn btn-sm btn-link p-0 text-secondary me-1" title="{{ was_label }}" aria-label="{{ was_label }}"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button></form>{% endif %}
                 {% if not loop.first %}<form class="d-inline" method="post" action="{{ url_for('year_report.plan_move_item', item_id=item.id) }}" data-ajax>
                   <input type="hidden" name="direction" value="up"><button class="btn btn-sm btn-link p-0 text-secondary" title="{{ _('Выше') }}" aria-label="{{ _('Выше') }}"><i class="bi bi-arrow-up" aria-hidden="true"></i></button></form>{% endif %}
                 {% if not loop.last %}<form class="d-inline" method="post" action="{{ url_for('year_report.plan_move_item', item_id=item.id) }}" data-ajax>

@@ -275,3 +275,53 @@ def test_fee_per_garage_counts_only_charged_garages(app, db, client):
     for url in ("/year-report/plan?year=2027", "/year-report/plan/print?year=2027"):
         html = client.get(url).get_data(as_text=True)
         assert "≈ 2000,00 ₽" in html and "счетов:" not in html
+
+
+def _reset_shown(client, year):
+    return client.get(f"/year-report/plan?year={year}").get_data(as_text=True).count('/reset"')
+
+
+def test_reset_item_to_previous_budget(app, db, client):
+    _chairman(db, client)
+    db.add_all([
+        BudgetItem(year=2026, section="Земельный налог", name="Земельный налог", amount=Decimal("56278.92"), position=0),
+        BudgetItem(year=2026, section="Взыскание (3 чел.)", name="Госпошлина", quantity=3, price=450, amount=1350, position=1),
+        BudgetItem(year=2026, section="Проводка", name="Оплата труда", amount=100, position=2),
+        BudgetItem(year=2026, section="Опоры", name="Оплата труда", amount=200, position=3),
+        BudgetItem(year=2027, section="Земельный налог", name="Земельный налог", amount=Decimal("56278.92"), position=0),
+        BudgetItem(year=2027, section="Взыскание (5 чел.)", name="Госпошлина", quantity=5, price=4000, amount=20000, position=1),
+        # Раздел новый, а таких названий в прошлой смете два — исходное неизвестно.
+        BudgetItem(year=2027, section="Ворота", name="Оплата труда", amount=300, position=2),
+    ])
+    db.commit()
+    tax, duty, wage = _items(db, 2027)
+    assert _reset_shown(client, 2027) == 1  # только госпошлина: налог ещё не правили
+
+    client.post(f"/year-report/plan/items/{tax.id}/edit", data={"name": tax.name, "amount": "56000"})
+    assert _reset_shown(client, 2027) == 2
+    for item in (tax, duty, wage):
+        client.post(f"/year-report/plan/items/{item.id}/reset")
+    db.expire_all()
+    assert tax.amount == Decimal("56278.92")
+    assert (duty.quantity, duty.price, duty.amount) == (3, 450, 1350)
+    assert wage.amount == 300
+    assert _reset_shown(client, 2027) == 0
+
+
+def test_reset_reimbursement_to_debt(app, db, client):
+    from app.year_report import _person_counterparty
+    _chairman(db, client)
+    year = dt.date.today().year + 1
+    person = make_person(db, full_name="Егоров Станислав Николаевич")
+    with app.test_request_context():
+        cp = _person_counterparty(person)
+    db.add(Expense(counterparty_id=cp.id, date=dt.date(year - 1, 1, 5), amount=Decimal("905"), category="Прочее",
+                   description="Детали — за свой счёт, к возмещению", kind=ExpenseKind.CHARGE, person_id=person.id))
+    db.commit()
+    client.post("/year-report/plan/reimburse", data={"year": str(year), "person_id": str(person.id), "amount": "700"})
+    item = _items(db, year)[0]
+    assert _reset_shown(client, year) == 1
+    client.post(f"/year-report/plan/items/{item.id}/reset")
+    db.expire_all()
+    assert item.amount == Decimal("905")
+    assert _reset_shown(client, year) == 0

@@ -4,7 +4,8 @@
 Смета года — позиции BudgetItem по разделам (BudgetSection — членский или
 целевой). Здесь её можно составить и поправить без CSV:
 - разделы: добавить, переименовать, членский/целевой, удалить;
-- позиции: добавить, изменить (кол-во × цена или сумма), удалить, сдвинуть;
+- позиции: добавить, изменить (кол-во × цена или сумма), вернуть исходное
+  значение после правки, удалить, сдвинуть;
 - взять позиции из смет прошлых лет — рядом их план и факт (сколько
   реально потрачено), чтобы заложить реальную сумму;
 - заложить возмещение людям: долг кооператива человеку за траты прошлых
@@ -20,6 +21,7 @@
 председателю. Действия — AJAX-формы (data-ajax), ответ — та же страница.
 """
 import datetime as dt
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, flash, redirect, render_template, request, url_for
@@ -132,6 +134,43 @@ def _reimbursements(year: int) -> list[dict]:
     return rows
 
 
+def initial_values(year: int, reimbursements: list[dict]) -> dict[int, dict]:
+    """К чему можно вернуть позиции сметы года после ручной правки:
+    {id позиции: {"quantity", "price", "amount", "year"}} — только для тех,
+    чьё значение отличается. Возмещение человеку — долг ему за прошлые годы
+    (year=None); остальные — такая же позиция ближайшей прошлой сметы. Раздел
+    могли переименовать («… (3 чел.)» → «… (5 чел.)») — тогда подходит
+    позиция с тем же названием, если она в той смете одна."""
+    items = database.db_session.query(BudgetItem).filter(BudgetItem.year == year).all()
+    # Год сметы начался — возмещение уже могли выплачивать, и остаток долга
+    # не равен тому, что закладывали.
+    owed = {r["person"].id: r["owed"] for r in reimbursements} if year > dt.date.today().year else {}
+    # Возмещение одному человеку может быть разбито на несколько позиций —
+    # какая доля долга в какой, неизвестно.
+    per_person = Counter(i.person_id for i in items)
+    by_year: dict[int, list[BudgetItem]] = {}
+    for prev in database.db_session.query(BudgetItem).filter(
+            BudgetItem.year < year, BudgetItem.person_id.is_(None), BudgetItem.amount > 0):
+        by_year.setdefault(prev.year, []).append(prev)
+    result = {}
+    for item in items:
+        initial = None
+        if item.person_id is not None:
+            if owed.get(item.person_id) and per_person[item.person_id] == 1:
+                initial = {"quantity": None, "price": None, "amount": owed[item.person_id], "year": None}
+        else:
+            for prev_year in sorted(by_year, reverse=True):
+                same_name = [p for p in by_year[prev_year] if p.name == item.name]
+                matches = [p for p in same_name if p.section == item.section] or same_name
+                if len(matches) == 1:
+                    prev = matches[0]
+                    initial = {"quantity": prev.quantity, "price": prev.price, "amount": prev.amount, "year": prev_year}
+                    break
+        if initial and any(getattr(item, key) != initial[key] for key in ("quantity", "price", "amount")):
+            result[item.id] = initial
+    return result
+
+
 def retro_candidates(year: int, plan_fact: dict | None = None) -> list[dict]:
     """Траты года, сделанные вне сметы, — кандидаты на последующее
     одобрение общим собранием следующего года. Группы: позиции «не было в
@@ -184,6 +223,7 @@ def plan_view():
                       if not s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
     target = sum((s["amount"] for s in sections if s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
     membership_units, target_units = garage_units(False), garage_units(True)
+    reimbursements = _reimbursements(year)
     balance_dates = [d for (d,) in database.db_session.query(BankAccount.balance_updated_at)
                      .filter(BankAccount.is_archived.is_(False)) if d]
     return render_template(
@@ -194,7 +234,7 @@ def plan_view():
         per_garage_target=per_garage(target, target_units),
         per_garage_together=per_garage(membership + target, membership_units),
         previous=_previous_budgets(year),
-        reimbursements=_reimbursements(year),
+        reimbursements=reimbursements, initial=initial_values(year, reimbursements),
         bank_balance=cooperative_balance(), bank_balance_date=max(balance_dates) if balance_dates else None,
         reimburse_section=REIMBURSE_SECTION,
         retro=retro_candidates(year - 1),
@@ -327,6 +367,20 @@ def plan_edit_item(item_id):
         return _plan_redirect(item.year)
     item.name, item.quantity, item.price, item.amount = name, quantity, price, amount
     database.db_session.commit()
+    return _plan_redirect(item.year)
+
+
+@bp.route("/plan/items/<int:item_id>/reset", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def plan_reset_item(item_id):
+    """Вернуть кол-во, цену и сумму позиции к исходным (см. initial_values)."""
+    item = database.db_session.get(BudgetItem, item_id)
+    if item is None:
+        abort(404)
+    initial = initial_values(item.year, _reimbursements(item.year)).get(item.id)
+    if initial is not None:
+        item.quantity, item.price, item.amount = initial["quantity"], initial["price"], initial["amount"]
+        database.db_session.commit()
     return _plan_redirect(item.year)
 
 

@@ -281,30 +281,34 @@ def _reset_shown(client, year):
     return client.get(f"/year-report/plan?year={year}").get_data(as_text=True).count('/reset"')
 
 
-def test_reset_item_to_previous_budget(app, db, client):
+def test_reset_land_tax_to_cadastral(app, db, client):
+    from app.models import Cooperative
     _chairman(db, client)
     db.add_all([
-        BudgetItem(year=2026, section="Земельный налог", name="Земельный налог", amount=Decimal("56278.92"), position=0),
-        BudgetItem(year=2026, section="Взыскание (3 чел.)", name="Госпошлина", quantity=3, price=450, amount=1350, position=1),
-        BudgetItem(year=2026, section="Проводка", name="Оплата труда", amount=100, position=2),
-        BudgetItem(year=2026, section="Опоры", name="Оплата труда", amount=200, position=3),
-        BudgetItem(year=2027, section="Земельный налог", name="Земельный налог", amount=Decimal("56278.92"), position=0),
-        BudgetItem(year=2027, section="Взыскание (5 чел.)", name="Госпошлина", quantity=5, price=4000, amount=20000, position=1),
-        # Раздел новый, а таких названий в прошлой смете два — исходное неизвестно.
-        BudgetItem(year=2027, section="Ворота", name="Оплата труда", amount=300, position=2),
+        BudgetItem(year=2026, section="Содержание", name="Покос", amount=3000, position=0),
+        BudgetItem(year=2027, section="Содержание", name="Покос", amount=5000, position=0),
+        BudgetItem(year=2027, section="Земельный налог", name="Земельный налог", quantity=1, price=56000,
+                   amount=56000, position=1),
     ])
+    coop = db.query(Cooperative).first()
+    if coop is None:
+        coop = Cooperative(full_name="ГСК Тест", inn="7610037501", kpp="761001001", ogrn="1027600000000")
+        db.add(coop)
+    coop.cadastral_value = None
     db.commit()
-    tax, duty, wage = _items(db, 2027)
-    assert _reset_shown(client, 2027) == 1  # только госпошлина: налог ещё не правили
+    assert _reset_shown(client, 2027) == 0  # считать не из чего
 
-    client.post(f"/year-report/plan/items/{tax.id}/edit", data={"name": tax.name, "amount": "56000"})
-    assert _reset_shown(client, 2027) == 2
-    for item in (tax, duty, wage):
+    coop.cadastral_value, coop.land_tax_rate_percent = Decimal("3892792.20"), Decimal("1.5")
+    db.commit()
+    body = client.get("/year-report/plan?year=2027").get_data(as_text=True)
+    assert _reset_shown(client, 2027) == 1 and "Подставить налог по кадастровой стоимости" in body
+
+    mowing, tax = _items(db, 2027)
+    for item in (mowing, tax):
         client.post(f"/year-report/plan/items/{item.id}/reset")
     db.expire_all()
-    assert tax.amount == Decimal("56278.92")
-    assert (duty.quantity, duty.price, duty.amount) == (3, 450, 1350)
-    assert wage.amount == 300
+    assert (tax.quantity, tax.price, tax.amount) == (None, None, Decimal("58391.88"))
+    assert mowing.amount == 5000  # обычная позиция — как ввели
     assert _reset_shown(client, 2027) == 0
 
 

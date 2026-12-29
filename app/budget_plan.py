@@ -4,8 +4,8 @@
 Смета года — позиции BudgetItem по разделам (BudgetSection — членский или
 целевой). Здесь её можно составить и поправить без CSV:
 - разделы: добавить, переименовать, членский/целевой, удалить;
-- позиции: добавить, изменить (кол-во × цена или сумма), вернуть исходное
-  значение после правки, удалить, сдвинуть;
+- позиции: добавить, изменить (кол-во × цена или сумма), вернуть
+  рассчитанную сумму (земельный налог, возмещение), удалить, сдвинуть;
 - взять позиции из смет прошлых лет — рядом их план и факт (сколько
   реально потрачено), чтобы заложить реальную сумму;
 - заложить возмещение людям: долг кооператива человеку за траты прошлых
@@ -21,17 +21,16 @@
 председателю. Действия — AJAX-формы (data-ajax), ответ — та же страница.
 """
 import datetime as dt
-from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, flash, redirect, render_template, request, url_for
 from sqlalchemy.orm import selectinload
 
 from . import audit, database
-from .accounting import cooperative_balance, garage_fee_excluded
+from .accounting import cooperative_balance, garage_fee_excluded, land_tax_total
 from .auth import roles_required
 from .i18n import translate as _
-from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, Expense, FeeType, Garage, MemberAccount, Person, RoleEnum
+from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, Cooperative, Expense, FeeType, Garage, MemberAccount, Person, RoleEnum
 from .year_report import (
     _plan_fact, _redirect_back, bp, cap, guess_section_target, is_land_tax_section, is_target_fee, owed_people,
     parse_money,
@@ -134,40 +133,26 @@ def _reimbursements(year: int) -> list[dict]:
     return rows
 
 
-def initial_values(year: int, reimbursements: list[dict]) -> dict[int, dict]:
-    """К чему можно вернуть позиции сметы года после ручной правки:
-    {id позиции: {"quantity", "price", "amount", "year"}} — только для тех,
-    чьё значение отличается. Возмещение человеку — долг ему за прошлые годы
-    (year=None); остальные — такая же позиция ближайшей прошлой сметы. Раздел
-    могли переименовать («… (3 чел.)» → «… (5 чел.)») — тогда подходит
-    позиция с тем же названием, если она в той смете одна."""
+def computed_amounts(year: int, reimbursements: list[dict]) -> dict[int, dict]:
+    """Позиции сметы года, сумму которых сайт знает сам, а в смете стоит
+    другая: {id позиции: {"amount", "source"}}. Земельный налог ("land_tax")
+    — к уплате по кадастровой стоимости (accounting.land_tax_total),
+    возмещение человеку ("debt") — долг ему за прошлые годы. Если налог или
+    долг разбит на несколько позиций, доля каждой неизвестна — не предлагаем."""
     items = database.db_session.query(BudgetItem).filter(BudgetItem.year == year).all()
+    result = {}
+
+    def offer(candidates, amount, source):
+        if amount and len(candidates) == 1 and candidates[0].amount != amount:
+            result[candidates[0].id] = {"amount": amount, "source": source}
+
+    offer([i for i in items if i.person_id is None and is_land_tax_section(i.section)],
+          land_tax_total(database.db_session.query(Cooperative).first()), "land_tax")
     # Год сметы начался — возмещение уже могли выплачивать, и остаток долга
     # не равен тому, что закладывали.
-    owed = {r["person"].id: r["owed"] for r in reimbursements} if year > dt.date.today().year else {}
-    # Возмещение одному человеку может быть разбито на несколько позиций —
-    # какая доля долга в какой, неизвестно.
-    per_person = Counter(i.person_id for i in items)
-    by_year: dict[int, list[BudgetItem]] = {}
-    for prev in database.db_session.query(BudgetItem).filter(
-            BudgetItem.year < year, BudgetItem.person_id.is_(None), BudgetItem.amount > 0):
-        by_year.setdefault(prev.year, []).append(prev)
-    result = {}
-    for item in items:
-        initial = None
-        if item.person_id is not None:
-            if owed.get(item.person_id) and per_person[item.person_id] == 1:
-                initial = {"quantity": None, "price": None, "amount": owed[item.person_id], "year": None}
-        else:
-            for prev_year in sorted(by_year, reverse=True):
-                same_name = [p for p in by_year[prev_year] if p.name == item.name]
-                matches = [p for p in same_name if p.section == item.section] or same_name
-                if len(matches) == 1:
-                    prev = matches[0]
-                    initial = {"quantity": prev.quantity, "price": prev.price, "amount": prev.amount, "year": prev_year}
-                    break
-        if initial and any(getattr(item, key) != initial[key] for key in ("quantity", "price", "amount")):
-            result[item.id] = initial
+    if year > dt.date.today().year:
+        for row in reimbursements:
+            offer([i for i in items if i.person_id == row["person"].id], row["owed"], "debt")
     return result
 
 
@@ -234,7 +219,7 @@ def plan_view():
         per_garage_target=per_garage(target, target_units),
         per_garage_together=per_garage(membership + target, membership_units),
         previous=_previous_budgets(year),
-        reimbursements=reimbursements, initial=initial_values(year, reimbursements),
+        reimbursements=reimbursements, computed=computed_amounts(year, reimbursements),
         bank_balance=cooperative_balance(), bank_balance_date=max(balance_dates) if balance_dates else None,
         reimburse_section=REIMBURSE_SECTION,
         retro=retro_candidates(year - 1),
@@ -373,13 +358,13 @@ def plan_edit_item(item_id):
 @bp.route("/plan/items/<int:item_id>/reset", methods=["POST"])
 @roles_required(RoleEnum.CHAIRMAN)
 def plan_reset_item(item_id):
-    """Вернуть кол-во, цену и сумму позиции к исходным (см. initial_values)."""
+    """Вернуть позиции рассчитанную сайтом сумму (см. computed_amounts)."""
     item = database.db_session.get(BudgetItem, item_id)
     if item is None:
         abort(404)
-    initial = initial_values(item.year, _reimbursements(item.year)).get(item.id)
-    if initial is not None:
-        item.quantity, item.price, item.amount = initial["quantity"], initial["price"], initial["amount"]
+    computed = computed_amounts(item.year, _reimbursements(item.year)).get(item.id)
+    if computed is not None:
+        item.quantity, item.price, item.amount = None, None, computed["amount"]
         database.db_session.commit()
     return _plan_redirect(item.year)
 

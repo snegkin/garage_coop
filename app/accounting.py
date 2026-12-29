@@ -1298,6 +1298,15 @@ def amount_without_bank_fee(amount: Decimal, bank_account) -> Decimal:
     return amount - fee
 
 
+def land_tax_total(coop: Cooperative | None) -> Decimal | None:
+    """Земельный налог кооператива к уплате за год: кадастровая стоимость ×
+    ставка. Это расход кооператива; начисления членам (compute_land_tax)
+    в сумме другие — с % банка и вычетами за приватизированные участки."""
+    if coop is None or coop.cadastral_value is None or coop.land_tax_rate_percent is None:
+        return None
+    return (coop.cadastral_value * coop.land_tax_rate_percent / Decimal("100")).quantize(Decimal("0.01"))
+
+
 def compute_land_tax(year: int) -> dict[int, Decimal] | None:
     """
     Автоматический расчёт земельного налога на гараж.

@@ -140,9 +140,9 @@
                          value="{{ fmt2(item.amount) }}" aria-label="{{ _('Сумма') }}"
                          {% if item.quantity is not none and item.price is not none %}readonly title="{{ _('Кол-во × цена') }}"{% endif %}></td>
               <td class="bp-actions">
-                {% set was = initial.get(item.id) %}
+                {% set was = computed.get(item.id) %}
                 {% if was %}
-                {% set was_label = _("Вернуть сумму из сметы {year} года: {amount} ₽", year=was.year, amount=fmt2(was.amount)) if was.year else _("Вернуть сумму долга: {amount} ₽", amount=fmt2(was.amount)) %}
+                {% set was_label = _("Подставить налог по кадастровой стоимости: {amount} ₽", amount=fmt2(was.amount)) if was.source == "land_tax" else _("Вернуть сумму долга: {amount} ₽", amount=fmt2(was.amount)) %}
                 <form class="d-inline" method="post" action="{{ url_for('year_report.plan_reset_item', item_id=item.id) }}" data-ajax
                       onsubmit="return confirm({{ (was_label ~ '?')|tojson }})">
                   <button class="btn btn-sm btn-link p-0 text-secondary me-1" title="{{ was_label }}" aria-label="{{ was_label }}"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></button></form>{% endif %}

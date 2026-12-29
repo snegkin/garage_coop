@@ -6,6 +6,7 @@
   .bp-items td { vertical-align: top; }
   .bp-items .bp-actions .btn-link { margin-top: .25rem; }
   .bp-items .form-control { min-width: 0; }
+  .bp-items .form-control[readonly] { background-color: var(--bs-tertiary-bg); }
   .bp-items .bp-num { width: 7rem; text-align: right; }
   .bp-items .bp-qty { width: 5rem; text-align: right; }
   .bp-items .bp-amount { width: 8rem; text-align: right; white-space: nowrap; }
@@ -14,11 +15,23 @@
   .bp-prev td { vertical-align: middle; }
   .bp-prev .bp-take { width: 7.5rem; text-align: right; }
   @media (max-width: 767.98px) {
-    .bp-items .bp-qty, .bp-items .bp-num { width: 4.5rem; }
-    .bp-items .bp-hide-sm { display: none; }
-    .bp-items .bp-amount { width: 6rem; }
-    .bp-items .bp-actions { width: 3.75rem; }
-    .bp-items td, .bp-items th { padding-left: .15rem; padding-right: .15rem; }
+    /* Телефон: позиция в две строки — название с кнопками, под ним кол-во, цена и сумма.
+       Прятать кол-во и цену нельзя: при них сумма считается сама и её поле только для чтения. */
+    .bp-items, .bp-items tbody { display: block; }
+    .bp-items thead { display: none; }
+    .bp-items tr { display: grid; grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: .25rem;
+                   padding: .5rem 0; border-bottom: 1px solid var(--bs-border-color); }
+    #mainContent .bp-items > tbody > tr > td { display: block; width: auto; padding: 0; border: 0; }
+    .bp-items tr > td:first-child { grid-area: 1 / 1 / 2 / 4; }
+    .bp-items tr > .bp-actions { grid-area: 1 / 4; }
+    .bp-items tr > .bp-qty { grid-area: 2 / 1; }
+    .bp-items tr > .bp-num { grid-area: 2 / 2; }
+    .bp-items tr > .bp-amount { grid-area: 2 / 3 / 3 / 5; }
+    .bp-items td[data-label]::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--bs-secondary-color); }
+    /* Новая позиция: «+» после суммы, последним по ходу заполнения. */
+    .bp-items .bp-new > td:first-child { grid-area: 1 / 1 / 2 / 5; }
+    .bp-items .bp-new > .bp-amount { grid-area: 2 / 3; }
+    .bp-items .bp-new > .bp-actions { grid-area: 2 / 4; align-self: end; }
   }
 </style>
 
@@ -107,7 +120,7 @@
         <div class="table-responsive">
         <table class="table table-sm bp-items mb-1">
           <thead class="small text-muted"><tr>
-            <th>{{ _("Наименование") }}</th><th class="bp-qty bp-hide-sm">{{ _("Кол-во") }}</th><th class="bp-num bp-hide-sm">{{ _("Цена") }}</th>
+            <th>{{ _("Наименование") }}</th><th class="bp-qty">{{ _("Кол-во") }}</th><th class="bp-num">{{ _("Цена") }}</th>
             <th class="bp-amount">{{ _("Сумма") }}</th><th class="bp-actions"></th>
           </tr></thead>
           <tbody>
@@ -119,11 +132,11 @@
                 {% if item.person %}<div class="small text-muted mt-1"><i class="bi bi-person" aria-hidden="true"></i> {{ _("возмещение человеку — факт: выплаты ему за год") }}</div>{% endif %}
                 {% if not item.amount and not item.person %}<div class="small text-muted mt-1"><span class="badge bg-body-tertiary text-body border fw-normal">{{ _("не было в смете") }}</span> {{ _("заведена по факту траты; план 0") }}</div>{% endif %}
               </td>
-              <td class="bp-qty bp-hide-sm"><input class="form-control form-control-sm text-end js-autosave" name="quantity" form="bpItem{{ item.id }}" inputmode="decimal"
+              <td class="bp-qty" data-label="{{ _('Кол-во') }}"><input class="form-control form-control-sm text-end js-autosave" name="quantity" form="bpItem{{ item.id }}" inputmode="decimal"
                          value="{{ "{:f}".format(item.quantity.normalize())|replace(".", ",") if item.quantity is not none else '' }}" aria-label="{{ _('Кол-во') }}"></td>
-              <td class="bp-num bp-hide-sm"><input class="form-control form-control-sm text-end js-autosave" name="price" form="bpItem{{ item.id }}" inputmode="decimal"
+              <td class="bp-num" data-label="{{ _('Цена') }}"><input class="form-control form-control-sm text-end js-autosave" name="price" form="bpItem{{ item.id }}" inputmode="decimal"
                          value="{{ fmt2(item.price) if item.price is not none else '' }}" aria-label="{{ _('Цена') }}"></td>
-              <td class="bp-amount"><input class="form-control form-control-sm text-end js-autosave" name="amount" form="bpItem{{ item.id }}" inputmode="decimal"
+              <td class="bp-amount" data-label="{{ _('Сумма') }}"><input class="form-control form-control-sm text-end js-autosave" name="amount" form="bpItem{{ item.id }}" inputmode="decimal"
                          value="{{ fmt2(item.amount) }}" aria-label="{{ _('Сумма') }}"
                          {% if item.quantity is not none and item.price is not none %}readonly title="{{ _('Кол-во × цена') }}"{% endif %}></td>
               <td class="bp-actions">
@@ -137,16 +150,16 @@
               </td>
             </tr>
             {% endfor %}
-            <tr>
+            <tr class="bp-new">
               <td>
                 <form id="bpNew{{ loop.index }}" method="post" action="{{ url_for('year_report.plan_add_item') }}" data-ajax>
                   <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="section" value="{{ sec.name }}">
                 </form>
                 <input class="form-control form-control-sm" name="name" form="bpNew{{ loop.index }}" placeholder="{{ _('Новая позиция') }}" aria-label="{{ _('Новая позиция') }}">
               </td>
-              <td class="bp-qty bp-hide-sm"><input class="form-control form-control-sm text-end" name="quantity" form="bpNew{{ loop.index }}" inputmode="decimal" placeholder="{{ _('кол-во') }}"></td>
-              <td class="bp-num bp-hide-sm"><input class="form-control form-control-sm text-end" name="price" form="bpNew{{ loop.index }}" inputmode="decimal" placeholder="{{ _('цена') }}"></td>
-              <td class="bp-amount"><input class="form-control form-control-sm text-end" name="amount" form="bpNew{{ loop.index }}" inputmode="decimal" placeholder="{{ _('сумма') }}"></td>
+              <td class="bp-qty" data-label="{{ _('Кол-во') }}"><input class="form-control form-control-sm text-end" name="quantity" form="bpNew{{ loop.index }}" inputmode="decimal" placeholder="{{ _('кол-во') }}"></td>
+              <td class="bp-num" data-label="{{ _('Цена') }}"><input class="form-control form-control-sm text-end" name="price" form="bpNew{{ loop.index }}" inputmode="decimal" placeholder="{{ _('цена') }}"></td>
+              <td class="bp-amount" data-label="{{ _('Сумма') }}"><input class="form-control form-control-sm text-end" name="amount" form="bpNew{{ loop.index }}" inputmode="decimal" placeholder="{{ _('сумма') }}"></td>
               <td class="bp-actions"><button class="btn btn-sm btn-outline-primary" form="bpNew{{ loop.index }}" title="{{ _('Добавить позицию') }}" aria-label="{{ _('Добавить позицию') }}"><i class="bi bi-plus-lg" aria-hidden="true"></i></button></td>
             </tr>
           </tbody>

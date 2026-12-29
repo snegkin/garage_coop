@@ -4291,8 +4291,9 @@ class BoardChatMessage(Base):
     # (BoardChatReaction): опрос виджета по нему отдаёт обновлённые
     # сообщения, которые виджет уже показывает.
     changed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, index=True)
-    # Картинка (файл в UPLOAD_FOLDER), с сайта или из группы мессенджера; body тогда может быть пустым.
+    # Картинка или PDF (файл в UPLOAD_FOLDER, app/chat_files.py), с сайта или из группы мессенджера; body тогда может быть пустым.
     image_filename: Mapped[str | None] = mapped_column(String(255))
+    file_name: Mapped[str | None] = mapped_column(String(255))  # исходное имя PDF; у картинок пусто
 
     author: Mapped["User | None"] = relationship(foreign_keys=[author_id])
     reply_to: Mapped["BoardChatMessage | None"] = relationship(remote_side=[id], foreign_keys=[reply_to_id])
@@ -4343,6 +4344,7 @@ class RevisionChatMessage(Base):
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
     image_filename: Mapped[str | None] = mapped_column(String(255))  # как у BoardChatMessage
+    file_name: Mapped[str | None] = mapped_column(String(255))  # исходное имя PDF; у картинок пусто
 
     author: Mapped["User"] = relationship()
 
@@ -4361,6 +4363,7 @@ class MemberChatMessage(Base):
     author_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
     body: Mapped[str] = mapped_column(Text)
     image_filename: Mapped[str | None] = mapped_column(String(255))
+    file_name: Mapped[str | None] = mapped_column(String(255))  # исходное имя PDF; у картинок пусто
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
     edited_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     # Последняя правка или реакция — по нему опрос отдаёт обновлённые.

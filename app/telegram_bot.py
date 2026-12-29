@@ -36,7 +36,8 @@ from .api_log import mask_secrets_in_text
 from .bank_api import crypto
 from .messenger_errors import MessengerError, MessengerUncertain, is_connect_stage
 from .models import News, Person, TelegramSettings
-from .uploads import download_image
+from .chat_files import clean_file_name
+from .uploads import download_image, download_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +81,8 @@ def _api(settings: TelegramSettings, token: str, method: str) -> str:
     return f"{base}/bot{token}/{method}"
 
 
-def download_photo(settings: TelegramSettings, file_id: str, upload_folder: str) -> str | None:
-    """Картинка из сообщения -> имя файла в upload_folder или None. Файлы
+def download_photo(settings: TelegramSettings, file_id: str, upload_folder: str, pdf: bool = False) -> str | None:
+    """Картинка (или PDF) из сообщения -> имя файла в upload_folder или None. Файлы
     отдаёт не /bot…, а /file/bot… — ретранслятор должен пропускать и его."""
     try:
         token = _token(settings)
@@ -94,7 +95,8 @@ def download_photo(settings: TelegramSettings, file_id: str, upload_folder: str)
         logger.warning("Telegram: файл не получен: %s", mask_secrets_in_text(str(exc)))
         return None
     base = (settings.api_base_url or API_BASE).rstrip("/")
-    return download_image(f"{base}/file/bot{token}/{file_path}", upload_folder, **_net(settings))
+    download = download_pdf if pdf else download_image
+    return download(f"{base}/file/bot{token}/{file_path}", upload_folder, **_net(settings))
 
 
 def _net(settings: TelegramSettings) -> dict:
@@ -189,19 +191,26 @@ def send_notification(settings: TelegramSettings, chat_id: int | str, text: str)
 
 def send_group_message(settings: TelegramSettings, chat_id: int | str, text: str,
                        reply_to: str | None = None, quote: str | None = None,
-                       photo: str | None = None) -> str | None:
+                       photo: str | None = None, document: tuple[str, str] | None = None) -> str | None:
     """Сообщение в группу (мост чата правления, очередь kind="group");
     reply_to — id сообщения в группе, на которое это ответ.
     text — HTML (board_chat.copy_text). quote — цитата из сообщения reply_to
     (нативная цитата ответа); Telegram её не принял (не нашёл такого
     куска в сообщении) — та же цитата блоком <blockquote> в тексте.
-    photo — путь к картинке: уходит sendPhoto, text — подписью к ней.
+    photo — путь к картинке: уходит sendPhoto, text — подписью к ней;
+    document — (имя, путь) файла: то же через sendDocument.
     -> id отправленного сообщения (для удаления/закрепа/правки потом)."""
     from markupsafe import escape
     target = _message_id(reply_to) if reply_to is not None else None
+    if document is not None:
+        method, files = "sendDocument", {"document": document}
+    elif photo is not None:
+        method, files = "sendPhoto", {"photo": (os.path.basename(photo), photo)}
+    else:
+        method, files = None, None
 
     def send(text, quote=None):
-        if photo is None:
+        if files is None:
             return send_message(settings, chat_id, text, parse_mode="HTML", reply_to=target, quote=quote)
         data = {"chat_id": chat_id, "caption": text, "parse_mode": "HTML"}
         if target is not None:
@@ -209,19 +218,18 @@ def send_group_message(settings: TelegramSettings, chat_id: int | str, text: str
             if quote:
                 reply["quote"] = quote
             data["reply_parameters"] = json.dumps(reply)
-        files = {"photo": (os.path.basename(photo), photo)}
         if _visible_length(text) <= CAPTION_LIMIT:
-            return _first_message_id(_upload(settings, "sendPhoto", data, files))
-        # Из MAX текст бывает длиннее подписи — фото следом, ответом на текст.
+            return _first_message_id(_upload(settings, method, data, files))
+        # Из MAX текст бывает длиннее подписи — вложение следом, ответом на текст.
         # Его сбой не поднимаем: повтор из очереди задвоил бы текст.
         message_id = send_message(settings, chat_id, text, parse_mode="HTML", reply_to=target, quote=quote)
         data = {"chat_id": chat_id}
         if message_id is not None:
             data["reply_parameters"] = json.dumps({"message_id": message_id, "allow_sending_without_reply": True})
         try:
-            _upload(settings, "sendPhoto", data, files)
+            _upload(settings, method, data, files)
         except TelegramError as exc:
-            logger.warning("Telegram: фото к длинному сообщению не отправлено: %s", exc)
+            logger.warning("Telegram: вложение к длинному сообщению не отправлено: %s", exc)
         return message_id
 
     if quote and target is not None:
@@ -232,7 +240,7 @@ def send_group_message(settings: TelegramSettings, chat_id: int | str, text: str
             if exc.status_code != 400 or "quote" not in str(exc).lower():
                 raise
     if quote:
-        if photo is not None and len(quote) > 100:  # подпись к фото ограничена 1024 знаками
+        if files is not None and len(quote) > 100:  # подпись к вложению ограничена 1024 знаками
             quote = quote[:100] + "…"
         text = f"<blockquote>{escape(quote)}</blockquote>{text}"
     message_id = send(text)
@@ -339,6 +347,11 @@ def _image_file_id(message: dict) -> str | None:
     return None
 
 
+def _pdf_document(message: dict) -> dict | None:
+    document = message.get("document") or {}
+    return document if document.get("mime_type") == "application/pdf" and document.get("file_id") else None
+
+
 def _is_news_forward(message: dict) -> bool:
     """Пост канала новостей, который Telegram сам переслал в привязанную к
     каналу группу обсуждения (отправитель — служебный «Telegram»). Новость
@@ -363,9 +376,9 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     sender = message.get("from") or {}
     if sender.get("is_bot") or text.startswith("/") or _is_news_forward(message):
         return True
-    # Картинку переносим на сайт; от остальных вложений (и если картинка не
-    # скачалась) — подпись и пометка, чтобы было видно, что что-то прислали.
-    mark, fetch_image = "", None
+    # Картинку и PDF переносим на сайт; от остальных вложений (и если картинка не
+    # скачалась, PDF больше 5 МБ) — подпись и пометка, чтобы было видно, что что-то прислали.
+    mark, fetch_image, file_name = "", None, None
     attachment = any(message.get(k) for k in _ATTACHMENT_KEYS)
     # Форматирование (жирный, ссылки текстом и т. п.) — в разметку чата
     # (app/chat_markup.py), иначе на сайте и в MAX оно бы пропало.
@@ -382,6 +395,11 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
         if file_id:
             def fetch_image():
                 return download_photo(get_settings(), file_id, current_app.config["UPLOAD_FOLDER"])
+        elif pdf := _pdf_document(message):
+            file_name = clean_file_name(pdf.get("file_name"))
+
+            def fetch_image():
+                return download_photo(get_settings(), pdf["file_id"], current_app.config["UPLOAD_FOLDER"], pdf=True)
     if not body and not mark:
         return True  # сервисное сообщение (вступил/вышел, закреп и т. п.)
     chat_id = message["chat"]["id"]
@@ -398,7 +416,7 @@ def _ingest_board_chat(message: dict, text: str, edited: bool = False) -> bool:
     board_chat.ingest_external(
         board_chat.SOURCE_TELEGRAM, f"{chat_id}:{message['message_id']}",
         sender.get("id"), _display_name(sender), body, reply_to=reply_to,
-        reply_quote=(message.get("quote") or {}).get("text"), mark=mark, fetch_image=fetch_image,
+        reply_quote=(message.get("quote") or {}).get("text"), mark=mark, fetch_image=fetch_image, file_name=file_name,
     )
     return True
 

@@ -77,20 +77,38 @@ DOWNLOAD_SECONDS = 30
 _IMAGE_FORMAT_EXT = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif"}
 
 
+def _download(url: str, max_bytes: int, **request_kwargs) -> bytes:
+    data = bytearray()
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    with requests.get(url, timeout=10, stream=True, **request_kwargs) as resp:
+        if resp.status_code != 200:
+            raise ValueError(f"HTTP {resp.status_code}")
+        for chunk in resp.iter_content(64 * 1024):
+            data += chunk
+            if len(data) > max_bytes or time.monotonic() > deadline:
+                raise ValueError("файл слишком большой или долго качается")
+    return bytes(data)
+
+
+def download_pdf(url: str, upload_folder: str, **request_kwargs) -> str | None:
+    """Как download_image, но PDF для чата (с превью, до PDF_MAX_BYTES)."""
+    from .chat_files import PDF_MAX_BYTES, save_pdf
+    try:
+        stored_name = save_pdf(_download(url, PDF_MAX_BYTES, **request_kwargs), upload_folder)
+        if stored_name is None:
+            raise ValueError("не PDF")
+    except (requests.RequestException, OSError, ValueError) as exc:
+        log.warning("PDF не скачан: %s", mask_secrets_in_text(str(exc)))
+        return None
+    return stored_name
+
+
 def download_image(url: str, upload_folder: str, **request_kwargs) -> str | None:
     """Скачивает картинку в upload_folder -> имя файла. Не вышло (сеть, не
     картинка, слишком большая) — None и строка в логе: вызывающий обходится
     без картинки. Тип — по содержимому, адресу и заголовкам не верим."""
-    data = bytearray()
-    deadline = time.monotonic() + DOWNLOAD_SECONDS
     try:
-        with requests.get(url, timeout=10, stream=True, **request_kwargs) as resp:
-            if resp.status_code != 200:
-                raise ValueError(f"HTTP {resp.status_code}")
-            for chunk in resp.iter_content(64 * 1024):
-                data += chunk
-                if len(data) > DOWNLOAD_MAX_BYTES or time.monotonic() > deadline:
-                    raise ValueError("слишком большая или долго качается")
+        data = _download(url, DOWNLOAD_MAX_BYTES, **request_kwargs)
         with Image.open(io.BytesIO(data)) as img:
             ext = _IMAGE_FORMAT_EXT.get(img.format)
             img.verify()

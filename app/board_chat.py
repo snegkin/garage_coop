@@ -2,9 +2,9 @@
 Чат правления — общий групповой чат для BOARD/ACCOUNTANT/CHAIRMAN
 (is_board()), доступный плавающим виджетом на любой странице (см.
 base.html). Простой хронологический лог (BoardChatMessage). К сообщению с
-сайта можно приложить картинку (кнопкой или из буфера обмена, image_filename)
-— в группы она уходит фотографией с подписью; картинки из групп так же
-приходят на сайт, от прочих вложений — только пометка. Разметка (ссылки, жирный и т. п.) — app/chat_markup.py: в БД
+сайта можно приложить картинку (кнопкой или из буфера обмена) или PDF
+(app/chat_files.py) — в группы они уходят фотографией или файлом с подписью;
+картинки и PDF из групп так же приходят на сайт, от прочих вложений — только пометка. Разметка (ссылки, жирный и т. п.) — app/chat_markup.py: в БД
 текст как написан, на сайт и в группы — HTML.
 
 Опрос новых сообщений (GET /messages) одновременно и есть "прочтение" —
@@ -60,20 +60,18 @@ Telegram с пометкой.
 """
 import datetime as dt
 
-from flask import Blueprint, current_app, request, jsonify, g, abort, send_from_directory, url_for
+from flask import Blueprint, request, jsonify, g, abort
 
 from . import audit
+from . import chat_files
 from . import chat_markup
 from . import database
 from .auth import roles_required
 from .i18n import translate as _
 from .permissions import is_chairman
 from .models import RoleEnum, BoardChatMessage, BoardChatReaction, User, Person, TelegramSettings, MaxSettings
-from .uploads import save_upload
 
-# Картинка в сообщении; общее для обоих чатов (app/revision_chat.py).
-IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-# Подпись к фото в Telegram — до 1024 знаков вместе с именем автора и цитатой.
+# Подпись к фото или файлу в Telegram — до 1024 знаков вместе с именем автора и цитатой.
 IMAGE_TEXT_MAX = 800
 
 bp = Blueprint("board_chat", __name__, url_prefix="/board-chat")
@@ -122,29 +120,19 @@ def _bridges() -> dict[str, str]:
     return result
 
 
-def save_image() -> tuple[str | None, str | None]:
-    """Картинка из запроса отправки (поле image) -> (имя файла, ошибка)."""
-    file_storage = request.files.get("image")
-    if not file_storage or not file_storage.filename:
-        return None, None
-    stored_name = save_upload(file_storage, current_app.config["UPLOAD_FOLDER"], allowed_ext=IMAGE_EXT)
-    if not stored_name:
-        return None, _("Недопустимый формат файла. Разрешены: jpg, png, webp, gif.")
-    return stored_name, None
-
-
 def _text_too_long(body: str) -> bool:
     return len(chat_markup.to_plain(body)) > IMAGE_TEXT_MAX
 
 
 def _too_long_error():
-    return jsonify(error=_("Подпись к фото — не длиннее {n} знаков. Отправьте текст отдельным сообщением.",
+    return jsonify(error=_("Подпись к вложению — не длиннее {n} знаков. Отправьте текст отдельным сообщением.",
                            n=IMAGE_TEXT_MAX)), 400
 
 
 def plain_text(message: BoardChatMessage) -> str:
-    """Текст без разметки — для цитат, закрепа и очереди; фото без подписи — «[фото]»."""
-    return chat_markup.to_plain(message.body) or ("[фото]" if message.image_filename else "")
+    """Текст без разметки — для цитат, закрепа и очереди; без подписи — «[фото]» или «[имя.pdf]»."""
+    return chat_markup.to_plain(message.body) or (
+        f"[{message.file_name or 'фото'}]" if message.image_filename else "")
 
 
 def copy_text(message: BoardChatMessage) -> str:
@@ -262,10 +250,12 @@ def ingest_external_edit(source: str, external_message_id, text: str,
 
 def ingest_external(source: str, external_message_id, external_user_id, display_name: str | None,
                     text: str, reply_to: BoardChatMessage | None = None,
-                    reply_quote: str | None = None, mark: str = "", fetch_image=None) -> BoardChatMessage | None:
+                    reply_quote: str | None = None, mark: str = "", fetch_image=None,
+                    file_name: str | None = None) -> BoardChatMessage | None:
     """Сообщение из группы правления в мессенджере -> чат правления на сайте
     и пересылка в другие группы. Повторный апдейт (тот же id) и пустой
-    текст пропускаются. fetch_image() -> имя скачанной картинки или None;
+    текст пропускаются. fetch_image() -> имя скачанной картинки или PDF (тогда
+    file_name — его исходное имя) либо None;
     mark — пометка «[вложение в …]», ставится, если картинки нет или она не
     скачалась. Без commit (кроме скачивания, см. ниже) — вызывающий (опрос
     бота) коммитит вместе с курсором апдейтов. -> созданное сообщение или None."""
@@ -291,6 +281,7 @@ def ingest_external(source: str, external_message_id, external_user_id, display_
         author=user,
         body=body,
         image_filename=image_filename,
+        file_name=file_name if image_filename else None,
         source=source,
         external_author=None if user else ((display_name or "").strip()[:128] or None),
         external_message_id=external_message_id,
@@ -414,7 +405,7 @@ def _serialize(message: BoardChatMessage, reactions: dict[int, list[dict]] | Non
         "source": message.source,
         "body": message.body,  # как написан — для правки
         "body_html": chat_markup.to_html(message.body),
-        "image_url": url_for("board_chat.image", message_id=message.id) if message.image_filename else None,
+        **chat_files.serialize(message, "board_chat.image"),
         "body_plain": plain_text(message),  # закреп, плашка ответа
         # "Z" — created_at в БД наивный UTC (см. models.py), суффикс
         # делает JS-Date() на клиенте однозначным (тот же приём, что и в
@@ -501,10 +492,7 @@ def _get_message(message_id: int) -> BoardChatMessage:
 @bp.route("/messages/<int:message_id>/image")
 @roles_required(RoleEnum.BOARD)
 def image(message_id):
-    message = _get_message(message_id)
-    if not message.image_filename:
-        abort(404)
-    return send_from_directory(current_app.config["UPLOAD_FOLDER"], message.image_filename)
+    return chat_files.send(_get_message(message_id))
 
 
 @bp.route("/messages/<int:message_id>/delete", methods=["POST"])
@@ -609,10 +597,10 @@ def send_message():
     body = request.form.get("body", "").strip()
     if request.files.get("image") and _text_too_long(body):
         return _too_long_error()
-    image_filename, error = save_image()
+    attachment, error = chat_files.save_attachment()
     if error:
         return jsonify(error=error), 400
-    if not body and not image_filename:
+    if not body and not attachment:
         return jsonify(error="empty"), 400
     reply_to = None
     reply_to_id = request.form.get("reply_to_id", type=int)
@@ -622,8 +610,7 @@ def send_message():
             reply_to = None  # успели удалить — отправляем обычным сообщением
 
     message = BoardChatMessage(author_id=g.user.id, author=g.user, body=body, source=SOURCE_SITE,
-                               image_filename=image_filename,
-                               reply_to=reply_to,
+                               reply_to=reply_to, **attachment,
                                reply_quote=clean_quote(request.form.get("reply_quote"), reply_to))
     database.db_session.add(message)
     relay_to_messengers(message)

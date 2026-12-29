@@ -183,6 +183,7 @@ def create_app(config_class=Config):
         from . import attention
         from .accounting import balance as _balance
         from . import board_chat as _board_chat
+        from . import chat_files as _chat_files
         from . import external_login as _external_login
         from . import features as _features
         from . import nav_sections as _nav_sections
@@ -273,6 +274,7 @@ def create_app(config_class=Config):
             "pending_votes_count": attention_counts["votes"],
             "board_chat_unread_count": board_chat_unread,
             "member_chat_unread_count": member_chat_unread,
+            "chat_pdf_max_bytes": _chat_files.PDF_MAX_BYTES,
             "board_chat_reactions": _board_chat.REACTIONS,
             "is_revision_commission_member": is_revision_member,
             "revision_chat_unread_count": revision_chat_unread,

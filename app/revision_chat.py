@@ -11,12 +11,12 @@ models.py) — поэтому свой декоратор доступа вме�
 import datetime as dt
 from functools import wraps
 
-from flask import Blueprint, abort, current_app, request, jsonify, g, flash, redirect, send_from_directory, url_for
+from flask import Blueprint, abort, request, jsonify, g, flash, redirect, url_for
 
+from . import chat_files
 from . import chat_markup
 from . import database
 from .auth import login_required
-from .board_chat import save_image
 from .i18n import translate as _
 from .governance import current_revision_commission_member_ids
 from .models import RevisionChatMessage, User
@@ -49,7 +49,7 @@ def _serialize(message: RevisionChatMessage) -> dict:
         "author_name": _author_name(message.author),
         "body": message.body,
         "body_html": chat_markup.to_html(message.body),
-        "image_url": url_for("revision_chat.image", message_id=message.id) if message.image_filename else None,
+        **chat_files.serialize(message, "revision_chat.image"),
         "created_at": message.created_at.isoformat() + "Z",
         "is_mine": message.author_id == g.user.id,
     }
@@ -75,22 +75,22 @@ def list_messages():
 @revision_commission_required
 def image(message_id):
     message = database.db_session.get(RevisionChatMessage, message_id)
-    if message is None or not message.image_filename:
+    if message is None:
         abort(404)
-    return send_from_directory(current_app.config["UPLOAD_FOLDER"], message.image_filename)
+    return chat_files.send(message)
 
 
 @bp.route("/messages", methods=["POST"])
 @revision_commission_required
 def send_message():
     body = request.form.get("body", "").strip()
-    image_filename, error = save_image()
+    attachment, error = chat_files.save_attachment()
     if error:
         return jsonify(error=error), 400
-    if not body and not image_filename:
+    if not body and not attachment:
         return jsonify(error="empty"), 400
 
-    message = RevisionChatMessage(author_id=g.user.id, body=body, image_filename=image_filename)
+    message = RevisionChatMessage(author_id=g.user.id, body=body, **attachment)
     database.db_session.add(message)
     g.user.revision_chat_read_at = dt.datetime.utcnow()
     database.db_session.commit()

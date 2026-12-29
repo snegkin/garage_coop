@@ -16,14 +16,15 @@ BoardChatMessage: забытый где-нибудь фильтр показал
 """
 import datetime as dt
 
-from flask import Blueprint, abort, current_app, g, jsonify, request, send_from_directory, url_for
+from flask import Blueprint, abort, g, jsonify, request
 
 from . import audit
+from . import chat_files
 from . import chat_markup
 from . import database
 from .auth import login_required, roles_required
 from .board_chat import (
-    DELETED_WINDOW, MESSAGES_PAGE_SIZE, REACTIONS, REPLY_EXCERPT, clean_quote, plain_text, save_image,
+    DELETED_WINDOW, MESSAGES_PAGE_SIZE, REACTIONS, REPLY_EXCERPT, clean_quote, plain_text,
 )
 from .models import MemberChatMessage, MemberChatReaction, RoleEnum, User
 from .permissions import is_board
@@ -85,7 +86,7 @@ def _serialize(message: MemberChatMessage, reactions: dict[int, list[dict]] | No
         "author_name": message.author.username,  # логин, как на форуме
         "body": message.body,
         "body_html": chat_markup.to_html(message.body),
-        "image_url": url_for("member_chat.image", message_id=message.id) if message.image_filename else None,
+        **chat_files.serialize(message, "member_chat.image"),
         "body_plain": plain_text(message),
         "created_at": message.created_at.isoformat() + "Z",
         "is_mine": is_mine,
@@ -153,10 +154,10 @@ def list_messages():
 @login_required
 def send_message():
     body = request.form.get("body", "").strip()
-    image_filename, error = save_image()
+    attachment, error = chat_files.save_attachment()
     if error:
         return jsonify(error=error), 400
-    if not body and not image_filename:
+    if not body and not attachment:
         return jsonify(error="empty"), 400
     reply_to = None
     reply_to_id = request.form.get("reply_to_id", type=int)
@@ -164,7 +165,7 @@ def send_message():
         reply_to = database.db_session.get(MemberChatMessage, reply_to_id)
         if reply_to is None or reply_to.deleted_at is not None:
             reply_to = None  # успели удалить — отправляем обычным сообщением
-    message = MemberChatMessage(author=g.user, body=body, image_filename=image_filename, reply_to=reply_to,
+    message = MemberChatMessage(author=g.user, body=body, reply_to=reply_to, **attachment,
                                 reply_quote=clean_quote(request.form.get("reply_quote"), reply_to))
     database.db_session.add(message)
     g.user.member_chat_read_at = dt.datetime.utcnow()
@@ -175,10 +176,7 @@ def send_message():
 @bp.route("/messages/<int:message_id>/image")
 @login_required
 def image(message_id):
-    message = _get_message(message_id)
-    if not message.image_filename:
-        abort(404)
-    return send_from_directory(current_app.config["UPLOAD_FOLDER"], message.image_filename)
+    return chat_files.send(_get_message(message_id))
 
 
 @bp.route("/messages/<int:message_id>/edit", methods=["POST"])

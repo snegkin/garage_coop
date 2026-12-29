@@ -723,6 +723,41 @@ function initChatWidget(cfg) {
       .catch(function () {});
   }
 
+  // PDF: первая страница, имя и размер; по клику открывается во вкладке.
+  function formatSize(bytes) {
+    var mb = bytes >= 1048576;
+    return (mb ? bytes / 1048576 : Math.max(1, Math.round(bytes / 1024)))
+      .toLocaleString([], { maximumFractionDigits: 1 }) + " " + (mb ? cfg.megabyteLabel : cfg.kilobyteLabel);
+  }
+  function buildFile(file) {
+    var link = document.createElement("a");
+    link.className = "chat-widget-file";
+    link.href = file.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    if (file.preview_url) {
+      var page = document.createElement("img");
+      page.alt = "";
+      page.src = file.preview_url;
+      link.appendChild(page);
+    }
+    var caption = document.createElement("span");
+    caption.className = "chat-widget-file-caption";
+    caption.innerHTML = '<i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>';
+    var name = document.createElement("span");
+    name.className = "chat-widget-file-name";
+    name.textContent = name.title = file.name;
+    caption.appendChild(name);
+    if (file.size != null) {
+      var size = document.createElement("span");
+      size.className = "chat-widget-file-size";
+      size.textContent = formatSize(file.size);
+      caption.appendChild(size);
+    }
+    link.appendChild(caption);
+    return link;
+  }
+
   var messageData = {};  // id -> сообщение с сервера (для «↑» — правки последнего)
   function buildMessage(msg) {
     messageData[msg.id] = msg;
@@ -783,6 +818,7 @@ function initChatWidget(cfg) {
       imageLink.appendChild(image);
       el.appendChild(imageLink);
     }
+    if (msg.file) el.appendChild(buildFile(msg.file));
 
     var body = document.createElement("div");
     body.className = "chat-widget-body";
@@ -1307,8 +1343,8 @@ function initChatWidget(cfg) {
     composeBar.innerHTML = "";
   }
 
-  // Картинка из буфера обмена (Ctrl+V, см. insertTransfer) — плашка с
-  // миниатюрой над полем ввода, уходит вместе с текстом. Там же ошибка отправки.
+  // Картинка (кнопкой или Ctrl+V, см. insertTransfer) или PDF — плашка с
+  // миниатюрой или значком над полем ввода, уходит вместе с текстом. Там же ошибка отправки.
   var pendingImage = null, pendingImageUrl = null;
   var attachBar = document.createElement("div");
   attachBar.className = "chat-widget-compose d-none";
@@ -1316,11 +1352,17 @@ function initChatWidget(cfg) {
   function renderAttach(file, error) {
     if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl);
     pendingImage = file || null;
-    pendingImageUrl = file ? URL.createObjectURL(file) : null;
+    var pdf = file && isPdf(file);
+    pendingImageUrl = file && !pdf ? URL.createObjectURL(file) : null;
     attachBar.innerHTML = "";
     attachBar.classList.toggle("d-none", !file && !error);
     if (!file && !error) return;
-    if (file) {
+    if (pdf) {
+      var icon = document.createElement("i");
+      icon.className = "bi bi-file-earmark-pdf fs-4";
+      icon.setAttribute("aria-hidden", "true");
+      attachBar.appendChild(icon);
+    } else if (file) {
       var thumb = document.createElement("img");
       thumb.className = "chat-widget-attach-thumb";
       thumb.src = pendingImageUrl;
@@ -1328,19 +1370,19 @@ function initChatWidget(cfg) {
       attachBar.appendChild(thumb);
     }
     var text = document.createElement("div");
-    text.className = "flex-grow-1" + (error ? " text-danger" : "");
+    text.className = "flex-grow-1 text-break" + (error ? " text-danger" : "");
     text.setAttribute("role", error ? "alert" : "status");
-    text.textContent = error || cfg.imageLabel;
+    text.textContent = error || (pdf ? file.name + ", " + formatSize(file.size) : cfg.imageLabel);
     attachBar.appendChild(text);
     attachBar.appendChild(actionButton("bi-x-lg", file ? cfg.removeImageLabel : cfg.closeLabel, function () {
       renderAttach(null);
       input.focus();
     }));
   }
-  // Кнопка выбора фото — слева от поля ввода (с телефона вставлять неудобно).
+  // Кнопка выбора фото или PDF — слева от поля ввода (с телефона вставлять неудобно).
   var photoInput = document.createElement("input");
   photoInput.type = "file";
-  photoInput.accept = "image/jpeg,image/png,image/webp,image/gif";
+  photoInput.accept = "image/jpeg,image/png,image/webp,image/gif,application/pdf,.pdf";
   photoInput.className = "d-none";
   photoInput.addEventListener("change", function () {
     if (photoInput.files[0]) attachImage(photoInput.files[0]);
@@ -1351,13 +1393,15 @@ function initChatWidget(cfg) {
   photoBtn.className = "btn btn-sm btn-outline-secondary chat-widget-emoji-btn";
   photoBtn.title = cfg.attachLabel;
   photoBtn.setAttribute("aria-label", cfg.attachLabel);
-  photoBtn.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i>';
+  photoBtn.innerHTML = '<i class="bi bi-paperclip" aria-hidden="true"></i>';
   photoBtn.addEventListener("click", function () { photoInput.click(); });
   form.insertBefore(photoBtn, form.firstChild);
   form.appendChild(photoInput);
 
+  function isPdf(file) { return file.type === "application/pdf" || /\.pdf$/i.test(file.name); }
   function attachImage(file) {
     if (compose && compose.mode === "edit") { renderAttach(pendingImage, cfg.imageEditLabel); return; }
+    if (isPdf(file) && file.size > cfg.pdfMaxBytes) { renderAttach(pendingImage, cfg.pdfTooBigLabel); return; }
     renderAttach(file);
   }
 
@@ -1366,7 +1410,7 @@ function initChatWidget(cfg) {
     var body = editorMarkup(), image = pendingImage;
     if (compose && compose.mode === "edit") {
       image = null;
-      if (!body && !compose.msg.image_url) return;
+      if (!body && !compose.msg.image_url && !compose.msg.file) return;
     } else if (!body && !image) return;
     var draft = { html: input.innerHTML, image: image, compose: compose };
     var formData = new FormData();
@@ -1822,9 +1866,13 @@ function initChatWidget(cfg) {
   // Подписи, общие для всех чатов.
   var chatWidgetLabels = {
     imageLabel: "{{ _('Фото') }}",
-    attachLabel: "{{ _('Прикрепить фото') }}",
-    removeImageLabel: "{{ _('Убрать фото') }}",
-    imageEditLabel: "{{ _('При правке сообщения фото не добавить — отправьте его новым сообщением.') }}",
+    attachLabel: "{{ _('Прикрепить фото или PDF') }}",
+    removeImageLabel: "{{ _('Убрать вложение') }}",
+    imageEditLabel: "{{ _('При правке сообщения вложение не добавить — отправьте его новым сообщением.') }}",
+    pdfMaxBytes: {{ chat_pdf_max_bytes }},
+    pdfTooBigLabel: "{{ _('PDF больше {n} МБ — уменьшите файл.', n=chat_pdf_max_bytes // 1048576) }}",
+    megabyteLabel: "{{ _('МБ') }}",
+    kilobyteLabel: "{{ _('КБ') }}",
     closeLabel: "{{ _('Закрыть') }}",
     sendErrorLabel: "{{ _('Не удалось отправить сообщение.') }}",
     linkPromptLabel: "{{ _('Адрес ссылки') }}",
@@ -2303,6 +2351,13 @@ tr.table-info-subtle { --bs-table-bg: var(--bs-info-bg-subtle); --bs-table-borde
 /* Разметка сообщений (app/chat_markup.py) */
 .chat-widget-image { display: block; margin: .15rem 0 .25rem; }
 .chat-widget-image img { display: block; max-width: 100%; max-height: 16rem; }
+.chat-widget-file { display: block; width: 15rem; max-width: 100%; margin: .15rem 0 .25rem; border: 1px solid var(--bs-border-color); background: var(--bs-body-bg); color: var(--bs-body-color); text-decoration: none; white-space: normal; }
+.chat-widget-file:hover { border-color: var(--bs-primary); }
+.chat-widget-file img { display: block; width: 100%; height: 9rem; object-fit: cover; object-position: top; border-bottom: 1px solid var(--bs-border-color); }
+.chat-widget-file-caption { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; font-size: .8rem; }
+.chat-widget-file-caption .bi { flex: none; color: var(--bs-danger); font-size: 1rem; line-height: 1; }
+.chat-widget-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-widget-file-size { flex: none; font-size: .7rem; color: var(--bs-secondary-color); }
 .chat-widget-attach-thumb { height: 3rem; max-width: 6rem; object-fit: cover; }
 .chat-widget-body a { word-break: break-all; }
 .chat-widget-body code, .chat-widget-editor code { font-size: .85em; padding: 0 .2em; border-radius: .2rem; background: rgba(var(--bs-emphasis-color-rgb), .08); color: inherit; }

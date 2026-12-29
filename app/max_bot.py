@@ -43,7 +43,8 @@ from .api_log import mask_secrets_in_text
 from .bank_api import crypto
 from .messenger_errors import MessengerError, MessengerUncertain, is_connect_stage
 from .models import MaxSettings, News, Person
-from .uploads import download_image
+from .chat_files import clean_file_name
+from .uploads import download_image, download_pdf
 
 API_BASE = "https://platform-api2.max.ru"
 REQUEST_TIMEOUT = 10
@@ -282,9 +283,10 @@ def send_notification(settings: MaxSettings, user_id: int | str, text: str) -> N
 
 def send_group_message(settings: MaxSettings, chat_id: int | str, text: str,
                        reply_to: str | None = None, quote: str | None = None,
-                       photo: str | None = None) -> str | None:
+                       photo: str | None = None, document: tuple[str, str] | None = None) -> str | None:
     """Сообщение в группу (мост чата правления, очередь kind="group");
-    reply_to — mid сообщения, на которое это ответ; photo — путь к картинке.
+    reply_to — mid сообщения, на которое это ответ; photo — путь к картинке,
+    document — (имя, путь) файла.
     -> mid отправленного сообщения (для удаления/закрепа/правки потом)."""
     if quote:  # нативной частичной цитаты в Bot API MAX нет — блоком в тексте
         text = f"<blockquote>{escape(quote)}</blockquote>{text}"
@@ -292,6 +294,8 @@ def send_group_message(settings: MaxSettings, chat_id: int | str, text: str,
     if photo is not None:
         attachments = [{"type": "image",
                         "payload": {"token": upload(settings, "image", os.path.basename(photo), photo)}}]
+    elif document is not None:
+        attachments = [{"type": "file", "payload": {"token": upload(settings, "file", *document)}}]
     result = send_message(settings, chat_id, text, attachments=attachments, html=True, reply_to=reply_to) or {}
     return ((result.get("message") or {}).get("body") or {}).get("mid")
 
@@ -409,20 +413,27 @@ def _ingest_board_chat(message: dict, edited: bool = False) -> None:
     if text.startswith("/"):
         return
     attachments = body.get("attachments") or []
-    mark, fetch_image = "", None
+    mark, fetch_image, file_name = "", None, None
     if attachments and all(a.get("type") == "sticker" for a in attachments):
         text = f"[стикер] {text}".strip()
     elif attachments:
         mark = "[вложение в MAX]"
         image_url = next((a["payload"]["url"] for a in attachments
                           if a.get("type") == "image" and (a.get("payload") or {}).get("url")), None)
-        if image_url:
-            # У сообщения на сайте одна картинка — об остальных только пометка.
+        pdf = None if image_url else next(
+            (a for a in attachments if a.get("type") == "file" and (a.get("payload") or {}).get("url")
+             and str(a.get("filename") or "").lower().endswith(".pdf")), None)
+        if image_url or pdf:
+            # У сообщения на сайте одно вложение — об остальных только пометка.
             if len(attachments) > 1:
                 text = f"{text}\n[ещё вложений в MAX: {len(attachments) - 1}]".strip()
 
+            if pdf:
+                file_name = clean_file_name(pdf["filename"])
+
             def fetch_image():
-                return download_image(image_url, current_app.config["UPLOAD_FOLDER"])
+                folder = current_app.config["UPLOAD_FOLDER"]
+                return download_pdf(pdf["payload"]["url"], folder) if pdf else download_image(image_url, folder)
     if not text and not mark:
         return
     name = sender.get("name") or " ".join(
@@ -437,7 +448,7 @@ def _ingest_board_chat(message: dict, edited: bool = False) -> None:
         if mid:
             reply_to = board_chat.find_external(board_chat.SOURCE_MAX, original_id=mid, copy_id=mid)
     board_chat.ingest_external(board_chat.SOURCE_MAX, body.get("mid"), sender.get("user_id"), name, text,
-                               reply_to=reply_to, mark=mark, fetch_image=fetch_image)
+                               reply_to=reply_to, mark=mark, fetch_image=fetch_image, file_name=file_name)
 
 
 def poll_updates() -> tuple[int, int]:

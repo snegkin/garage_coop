@@ -713,7 +713,9 @@ access_token тоже не подтверждён (`SBERBANK_API_TOKEN_URL`).
 сами (`initChatWidget`): миниатюра над полем ввода, поле `image` запроса,
 `image_filename` сообщения. Из чата правления фото уходит в группы Telegram и
 MAX с подписью (до `IMAGE_TEXT_MAX` знаков), фото из групп
-приходят на сайт (`uploads.download_image`).
+приходят на сайт (`uploads.download_image`). PDF (до 5 МБ) — в том же
+`image_filename`, признак — `file_name`; превью первой страницы
+`<имя>-preview.jpg` делает `pdftoppm` при загрузке (`app/chat_files.py`).
 
 ## Inline-картинки в теле новости/вики (`NewsAttachment`/`WikiAttachment`)
 AJAX-загрузка на лету (POST `/news|wiki/attachments/upload`, board-only,

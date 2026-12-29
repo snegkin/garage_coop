@@ -271,7 +271,11 @@ def _send(bot, settings, item: MessengerOutbox, upload_folder: str) -> None:
                 quote = item.board_message.reply_quote
         extra = {}
         if item.board_message is not None and item.board_message.image_filename:
-            extra["photo"] = os.path.join(upload_folder, item.board_message.image_filename)
+            path = os.path.join(upload_folder, item.board_message.image_filename)
+            if item.board_message.file_name:
+                extra["document"] = (item.board_message.file_name, path)
+            else:
+                extra["photo"] = path
         item.external_id = bot.send_group_message(settings, item.chat_id, text, reply_to=reply_to, quote=quote, **extra)
         return
     if item.kind == KIND_GROUP_EDIT:

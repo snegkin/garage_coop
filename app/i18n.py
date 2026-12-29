@@ -1034,13 +1034,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "The camera button uploads an image and inserts it into the text at the cursor position right away.",
         "Скриншот или скопированную картинку можно вставить прямо в текст: Ctrl+V.":
             "You can paste a screenshot or a copied image straight into the text: Ctrl+V.",
-        "Подпись к фото — не длиннее {n} знаков. Отправьте текст отдельным сообщением.":
-            "A photo caption can be up to {n} characters. Send the text as a separate message.",
-        "Прикрепить фото": "Attach a photo",
-        "Убрать фото": "Remove photo",
+        "Подпись к вложению — не длиннее {n} знаков. Отправьте текст отдельным сообщением.":
+            "An attachment caption can be up to {n} characters. Send the text as a separate message.",
+        "Прикрепить фото или PDF": "Attach a photo or PDF",
+        "Убрать вложение": "Remove attachment",
+        "PDF больше {n} МБ — уменьшите файл.": "The PDF is larger than {n} MB — please reduce it.",
+        "Файл не похож на PDF.": "This file does not look like a PDF.",
+        "Недопустимый формат файла. Разрешены: pdf, jpg, png, webp, gif.": "Unsupported file format. Allowed: pdf, jpg, png, webp, gif.",
         "Не удалось отправить сообщение.": "Could not send the message.",
-        "При правке сообщения фото не добавить — отправьте его новым сообщением.":
-            "A photo cannot be added while editing — send it as a new message.",
+        "При правке сообщения вложение не добавить — отправьте его новым сообщением.":
+            "An attachment cannot be added while editing — send it as a new message.",
         "Файл не выбран.": "No file selected.",
         "Недопустимый формат файла. Разрешены: jpg, png, webp, gif.": "Unsupported file format. Allowed: jpg, png, webp, gif.",
         "Не удалось загрузить файл.": "Failed to upload the file.",
@@ -5840,6 +5843,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "записи нет": "no recording",
         "Яндекс Диск": "Yandex Disk",
         "МБ": "MB",
+        "КБ": "KB",
         "до": "until",
         "Запросов пока не было.": "No requests yet.",
         "Запрос видео из архива": "Archive video request",

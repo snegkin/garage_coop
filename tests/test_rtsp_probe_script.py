@@ -120,3 +120,20 @@ def test_auth_failure(probe_module, app, db, monkeypatch, capsys):
         "stream=0": ("auth", 0.5), "stream=1": ("auth", 0.5),
     }, {})
     assert len(verdicts) == 1 and "логин/пароль" in verdicts[0]
+
+
+def test_dead_camera_is_blamed_even_if_archive_looks_fresh(probe_module, app, db, monkeypatch, capsys):
+    """Камера только что пропала: последний кусок архива ещё свежий, но регистратор ни при чём."""
+    from app import garage_map_devices
+    from app.models import DvrCamera, GarageMapObject
+    _setup(db)
+    cam = db.query(DvrCamera).filter_by(label="Камера 4").one()
+    db.add(GarageMapObject(kind="camera", x=0, y=0, title="cam", ip_address="192.168.2.72/24", dvr_camera_id=cam.id))
+    db.commit()
+    monkeypatch.setitem(app.config, "GARAGE_MAP_LAN_SUBNETS", "192.168.2.0/24")
+    monkeypatch.setattr(garage_map_devices, "_ping", lambda ip: False)
+    _, verdicts, _ = _run(probe_module, app, monkeypatch, capsys, {
+        "channel=4_stream=0": ("no_video", 15.0), "channel=4_stream=1": ("no_video", 15.0),
+    }, {4: dt.datetime.now() - dt.timedelta(minutes=2)})
+    assert any("192.168.2.72 не отвечает" in v for v in verdicts)
+    assert not any("перезагрузить регистратор" in v for v in verdicts)

@@ -8,7 +8,9 @@ RTSP-проверка камер для scripts/lan_vpn/diagnose.sh: запус�
 его снимает scripts/dvr_snapshot.py, при сбое — дополнительный (stream=1),
 и время конца последней записи архива канала по DVRIP: архив пишется —
 камера отдаёт поток регистратору, и виновата раздача RTSP самого
-регистратора; не пишется — камера или её связь с регистратором.
+регистратора; не пишется — камера или её связь с регистратором. Если камера привязана к
+объекту схемы с IP и сама не отвечает на ping, виновата она, что бы ни
+показывал архив (последний кусок записи мог закончиться только что).
 
 Вывод: строки для человека ("  ...") и машинные строки RTSP_VERDICT=...
 для раздела «Вывод» diagnose.sh. Только читает, ничего не меняет.
@@ -96,6 +98,16 @@ def archive_end(recorder, password: str, channels: list[int]) -> dict[int, dt.da
     return result
 
 
+def dead_ip(camera) -> str | None:
+    """IP камеры со схемы территории, если сайт её видит, а она не отвечает."""
+    from app import database
+    from app.garage_map_devices import _ping, reachable_ip
+    from app.models import GarageMapObject
+    obj = database.db_session.query(GarageMapObject).filter(GarageMapObject.dvr_camera_id == camera.id).first()
+    ip = reachable_ip(obj) if obj is not None else None
+    return ip if ip and not (_ping(ip) or _ping(ip)) else None
+
+
 def main() -> int:
     from app import create_app, database
     from app.bank_api import crypto
@@ -165,6 +177,12 @@ def main() -> int:
                       f"завис, перезагрузить.")
 
             hung = [c for c, r in failed.items() if r[0] == "no_video"]
+            for c in list(hung):
+                ip = dead_ip(c)
+                if ip:
+                    hung.remove(c)
+                    print(f"RTSP_VERDICT={c.label}: сама камера {ip} не отвечает — её питание или Wi-Fi/кабель, "
+                          f"регистратор ни при чём.")
             if hung:
                 arch = archive_end(rec, password, [c.channel for c in hung])
                 if isinstance(arch, str):

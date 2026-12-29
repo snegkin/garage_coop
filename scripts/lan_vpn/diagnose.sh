@@ -9,7 +9,8 @@
 #   ROUTER=root@10.77.0.2      роутер кооператива; заходим через сервер (ssh -J), из домашней сети
 #                              председателя можно ROUTER=root@192.168.1.9 DIRECT=1
 #   COOP_DIR=/home/coop/garage_coop   каталог кооператива на сервере (instance/coop.db, logs)
-#   POWCT_AP=192.168.2.150     хотспот, через Wi-Fi которого датчики фаз выходят в облако eWeLink
+#   VPN_IP=10.77.0.2           адрес роутера кооператива в туннеле (по нему — рукопожатие и журналы узлов)
+#   AP_PATTERN='router'        имена хотспотов в DHCP роутера: на каждый заходим через роутер (свой ssh-ключ)
 #   CODE_DIR=/home/coop/garage_coop   код сайта и venv на сервере (для RTSP-проверки)
 #   RTSP_ALL=1                 проверить RTSP всех камер, а не только с устаревшим кадром
 #   CAM_PATTERN='cam|rec|nvr|dvr|ipc'  имена устройств в DHCP роутера, которым слать RTSP OPTIONS
@@ -24,7 +25,8 @@ if [ -z "${SERVER:-}" ]; then
 fi
 ROUTER="${ROUTER:-root@10.77.0.2}"
 COOP_DIR="${COOP_DIR:-/home/coop/garage_coop}"
-POWCT_AP="${POWCT_AP:-192.168.2.150}"
+VPN_IP="${VPN_IP:-10.77.0.2}"
+AP_PATTERN="${AP_PATTERN:-router}"
 CODE_DIR="${CODE_DIR:-/home/coop/garage_coop}"
 RTSP_ALL="${RTSP_ALL:-}"
 CAM_PATTERN="${CAM_PATTERN:-cam|rec|nvr|dvr|ipc}"
@@ -38,15 +40,17 @@ LINK_BAD=
 
 # ---------- сервер ----------
 hr "Сервер $SERVER"
-SRV=$(ssh "${SSH_OPTS[@]}" "$SERVER" COOP_DIR="$COOP_DIR" bash -s 2>&1 <<'EOF' | grep -vE "$QUIET"
+SRV=$(ssh "${SSH_OPTS[@]}" "$SERVER" COOP_DIR="$COOP_DIR" VPN_IP="$VPN_IP" bash -s 2>&1 <<'EOF' | grep -vE "$QUIET"
 db="file:$COOP_DIR/instance/coop.db?mode=ro"
 now=$(date +%s)
-hs=$(wg show wg-coop latest-handshakes 2>/dev/null | awk 'NR==1{print $2}')
-if [ -z "$hs" ]; then echo "WG=нет интерфейса wg-coop"
+# на сервере туннели нескольких кооперативов — нужен узел с адресом VPN_IP
+peer=$(wg show wg-coop allowed-ips 2>/dev/null | awk -v ip="$VPN_IP/32" '{for (i=2;i<=NF;i++) if ($i==ip) print $1}')
+hs=$(wg show wg-coop latest-handshakes 2>/dev/null | awk -v p="$peer" '$1==p{print $2}')
+if [ -z "$hs" ]; then echo "WG=нет узла $VPN_IP в wg-coop"
 elif [ "$hs" = 0 ]; then echo "WG=рукопожатий не было"
 else echo "WG=$((now-hs))"; fi
-wg show wg-coop endpoints 2>/dev/null | awk '{print "ENDPOINT="$2}'
-ping -c2 -W2 10.77.0.2 >/dev/null 2>&1 && echo "TUNNEL=ok" || echo "TUNNEL=fail"
+wg show wg-coop endpoints 2>/dev/null | awk -v p="$peer" '$1==p{print "ENDPOINT="$2}'
+ping -c2 -W2 "$VPN_IP" >/dev/null 2>&1 && echo "TUNNEL=ok" || echo "TUNNEL=fail"
 echo "---- последние живые показания фаз (местное время)"
 sqlite3 "$db" "select d.label, datetime(max(r.ts),'localtime'), cast((julianday('now')-julianday(max(r.ts)))*1440 as int)
   from power_phase_reading r join power_phase_device d on d.id=r.device_id where r.is_online=1 and d.is_active=1 group by d.id order by d.sort_order, d.id;" 2>&1 |
@@ -57,26 +61,45 @@ echo "---- камеры: последний кадр / ошибка"
 sqlite3 "$db" "select label, datetime(last_snapshot_at,'localtime'), cast((julianday('now')-julianday(last_snapshot_at))*1440 as int), coalesce(substr(last_error,1,90),'')
   from dvr_camera order by sort_order, id;" 2>&1 |
   awk -F'|' '{printf "  %-10s %s  (%s мин назад) %s\n",$1,$2,$3,$4; if ($3>30 || $4 != "") print "CAM_STALE=1"}'
-# Журналы роутеров (tasks/lan_vpn.yml): что было перед последней загрузкой.
-# Файлы <кооператив>/<адрес>-<узел>.log; не обновлявшиеся две недели (узел
-# снят, старое имя файла) пропускаются.
-for f in $(find /var/log/coop-routers -maxdepth 2 -name '*.log' -mtime -14 2>/dev/null | sort); do
-    n=$(grep -n 'kernel: \[ *0\.000000\] Linux version' "$f" | tail -1 | cut -d: -f1)
-    if [ -z "$n" ]; then echo "---- журнал $(basename "$f" .log): загрузок не записано"; continue; fi
-    echo "---- журнал $(basename "$f" .log): последние записи перед загрузкой"
-    head -n $((n-1)) "$f" | grep -v 'kernel: \[' | tail -n 8 | cut -c1-160 | sed 's/^/  /'
+# Журналы узлов (tasks/lan_vpn.yml), <кооператив>/<адрес>-<узел>.log; не
+# обновлявшиеся две недели (узел снят) пропускаются. Начало загрузки ядро
+# пишет до запуска сети, на сервер оно не попадает — перезагрузку видно по
+# метке времени ядра, которая пошла заново.
+echo "---- перезагрузки узлов по журналам на сервере"
+for f in $(find /var/log/coop-routers -maxdepth 2 -name "$VPN_IP-*.log" -mtime -14 2>/dev/null | sort); do
+    name=$(basename "$f" .log); name=${name#"$VPN_IP"-}
+    cat "$f.1" "$f" 2>/dev/null | awk -v name="$name" '
+        { line[NR % 400] = $0 }
+        / Logread connected to / { start = NR }
+        / procd: - shutdown -/ { down = NR }
+        match($0, /kernel: \[ *[0-9]+\./) {
+            t = substr($0, RSTART + 9, RLENGTH - 10); gsub(/[^0-9]/, "", t); t += 0
+            if (seen && t < prev) {
+                b = (start > last) ? start : NR
+                when = substr($0, 1, 16); clean = (down > boot); boot = b; n = 0
+                for (i = b - 6; i < b; i++) if (i > 0 && (b - i) < 400) tail[++n] = substr(line[i % 400], 1, 150)
+                found = 1
+            }
+            seen = 1; prev = t; last = NR
+        }
+        END {
+            if (!found) { print "  " name ": не было"; exit }
+            sub("T", " ", when)
+            print "  " name ": последняя " when (clean ? ", штатная (командой или сторожем)" : ", БЕЗ штатного завершения: питание или зависание")
+            if (!clean) for (i = 1; i <= n; i++) print "      " tail[i]
+        }'
 done
 EOF
 )
 echo "$SRV" | grep -vE '^(WG|ENDPOINT|TUNNEL|PHASE_STALE|CAM_STALE)='
 wg=$(echo "$SRV" | sed -n 's/^WG=//p'); tun=$(echo "$SRV" | sed -n 's/^TUNNEL=//p')
 echo "  WireGuard: рукопожатие ${wg:-?} с назад, адрес роутера $(echo "$SRV" | sed -n 's/^ENDPOINT=//p')"
-echo "  ping 10.77.0.2: ${tun:-?}"
+echo "  ping $VPN_IP: ${tun:-?}"
 if [ -z "$SRV" ]; then
     VERDICT+=("Сервер $SERVER не отвечает по ssh — сначала разобраться с ним.")
 elif [ "$tun" != ok ]; then
     if [[ "$wg" =~ ^[0-9]+$ ]] && [ "$wg" -lt 180 ]; then
-        VERDICT+=("Туннель есть, но 10.77.0.2 не пингуется — смотреть wg/файрвол на роутере.")
+        VERDICT+=("Туннель есть, но $VPN_IP не пингуется — смотреть wg/файрвол на роутере.")
     else
         VERDICT+=("Нет VPN до роутера кооператива (рукопожатие: ${wg:-нет}). Кооператив без интернета: радиомост Link0↔Link1, роутер председателя или питание Link1.")
     fi
@@ -95,7 +118,7 @@ if [ -n "$SRV" ] && { [ "$tun" = ok ] || [ -n "$RTSP_ALL" ]; } && { echo "$SRV" 
 fi
 
 # ---------- роутер ----------
-if [ -n "${DIRECT:-}" ]; then JUMP=(); else JUMP=(-J "$SERVER"); fi
+if [ -n "${DIRECT:-}" ]; then JUMP=(); VIA="$ROUTER"; else JUMP=(-J "$SERVER"); VIA="$SERVER,$ROUTER"; fi
 hr "Роутер $ROUTER"
 RT=$(ssh "${SSH_OPTS[@]}" "${JUMP[@]}" "$ROUTER" CAM_PATTERN="'$CAM_PATTERN'" sh -s 2>&1 <<'EOF' | grep -vE "$QUIET"
 up=$(cut -d. -f1 /proc/uptime); echo "UPTIME=$up"
@@ -137,7 +160,7 @@ while uci -q get dhcp.@host[$i] >/dev/null; do
     elif ping -c1 -W1 "$ip" >/dev/null 2>&1 || ping -c1 -W2 "$ip" >/dev/null 2>&1; then st="ok"; res=UP
     else st="не отвечает ($(ip neigh show "$ip" | awk '{print $NF}'))"; res=DOWN; fi
     printf "  %-18s %-15s %s\n" "${name:-?}" "${ip:--}" "$st"
-    echo "HOST=$res $ip"
+    echo "HOST=$res $ip $mac ${name:-?}"
     [ "$res" = UP ] && echo "$name" | grep -qiE "$CAM_PATTERN" && rtsp_hosts="$rtsp_hosts $name=$ip"
     i=$((i+1))
 done
@@ -166,13 +189,51 @@ EOF
 )
 echo "$RT" | grep -vE '^(UPTIME|PORT|HOST|RTSPDOWN|LOGSRC)='
 phases_stale=$(echo "$SRV" | grep -c '^PHASE_STALE=1')
+
+# ---------- хотспоты ----------
+# К какому хотспоту подключено каждое Wi-Fi-устройство и с каким сигналом:
+# датчик или камера могут зацепиться за дальний хотспот и остаться без связи.
+CLIENTS=
+APS=$(echo "$RT" | sed -n 's/^HOST=UP //p' | awk -v p="$AP_PATTERN" 'tolower($3) ~ tolower(p) {print $1" "$3}')
+if [ -n "$APS" ]; then
+    hr "Хотспоты"
+    while read -r ip name; do
+        AP=$(ssh "${SSH_OPTS[@]}" -J "$VIA" "root@$ip" sh -s 2>&1 <<'EOF' | grep -vE "$QUIET"
+up=$(cut -d. -f1 /proc/uptime); echo "UPTIME=$up"
+for i in $(ubus call iwinfo devices | jsonfilter -e '@.devices[*]'); do
+    m=$(readlink "/sys/class/net/$i/master"); m=${m##*/}
+    n=$(iwinfo "$i" assoclist | grep -c 'dBm.*ago')
+    [ "$m" = br-guest ] && guests=$((${guests:-0} + n)) && continue
+    iwinfo "$i" assoclist | awk '/dBm.*ago/ {print "CLIENT="tolower($1)" "$2}'
+done
+echo "GUESTS=${guests:-нет гостевой сети}"
+[ -d /sys/class/net/br-guest/brif ] && for p in $(ls /sys/class/net/br-guest/brif | grep '^gv'); do
+    echo "TUNNEL=$p $(cat "/sys/class/net/$p/statistics/rx_packets") $(cat "/sys/class/net/$p/statistics/tx_packets")"
+done
+EOF
+)
+        up=$(echo "$AP" | sed -n 's/^UPTIME=//p')
+        if [ -z "$up" ]; then
+            echo "  $name ($ip): не зайти по ssh: $(echo "$AP" | tail -1 | cut -c1-120)"
+            continue
+        fi
+        echo "  $name ($ip): работает $((up/3600)) ч $((up%3600/60)) мин; гостей: $(echo "$AP" | sed -n 's/^GUESTS=//p')$(echo "$AP" | sed -n 's/^TUNNEL=\([^ ]*\) \([0-9]*\) \([0-9]*\)$/; туннель \1: принято \2, отправлено \3/p' | tr -d '\n')"
+        [ "$up" -lt 21600 ] && VERDICT+=("Хотспот $name перезагружался $((up/60)) мин назад.")
+        while read -r mac sig; do
+            [ -n "$mac" ] || continue
+            who=$(echo "$RT" | sed -n 's/^HOST=//p' | awk -v m="$mac" '$3==m {print $1" "$4; exit}')
+            printf "    %-20s %s dBm%s\n" "${who#* }" "$sig" "$( [ -z "$who" ] && echo "  ($mac)")"
+            CLIENTS+="$mac $sig $name"$'\n'
+        done < <(echo "$AP" | sed -n 's/^CLIENT=//p')
+    done <<< "$APS"
+fi
 if [ -z "$(echo "$RT" | grep '^UPTIME=')" ]; then
     VERDICT+=("Не зайти на роутер $ROUTER (из дома: ROUTER=root@192.168.1.9 DIRECT=1).")
 else
     up=$(echo "$RT" | sed -n 's/^UPTIME=//p')
     [ "$up" -lt 21600 ] && VERDICT+=("Роутер перезагружался $((up/60)) мин назад — вероятно, пропадало питание.")
     nup=$(echo "$RT" | grep -c '^HOST=UP'); ndown=$(echo "$RT" | grep -c '^HOST=DOWN')
-    ap_down=$(echo "$RT" | grep -c "^HOST=DOWN $POWCT_AP\$")
+    down_names=$(echo "$RT" | sed -n 's/^HOST=DOWN //p' | awk '{print $NF" ("(NF>2 ? $1 : "без адреса")")"}' | paste -sd, - | sed 's/,/, /g')
     logsrc=$(echo "$RT" | sed -n 's/^LOGSRC=//p')
     if [ "${logsrc%% *}" = нет ]; then
         VERDICT+=("Журнал роутера не отправляется на сервер (нет logread -r): /etc/init.d/log restart на роутере.")
@@ -192,16 +253,23 @@ else
     elif [ "$ndown" -gt 0 ] && [ "$nup" -eq 0 ]; then
         VERDICT+=("Кабель есть, но не отвечает ни одно устройство — коммутатор завис (переключить питание).")
     elif [ "$ndown" -gt 0 ]; then
-        VERDICT+=("Не отвечают отдельные устройства ($ndown из $((nup+ndown))) — см. список выше.")
+        VERDICT+=("Не отвечают $ndown из $((nup+ndown)): $down_names.")
     fi
     rtsp_down=$(echo "$RT" | sed -n 's/^RTSPDOWN=//p' | awk '{print $1" ("$2")"}' | paste -sd, - | sed 's/,/, /g')
     [ -n "$rtsp_down" ] && VERDICT+=("Пингуются, но не отвечают по RTSP (порт 554): $rtsp_down — RTSP выключен в настройках или устройство зависло (перезагрузить).")
-    if [ "$ap_down" -gt 0 ] && [ "$phases_stale" -gt 0 ]; then
-        VERDICT+=("Датчики фаз офлайн из-за хотспота $POWCT_AP: они ходят в облако через его Wi-Fi, а он не на связи (его питание, кабель к коммутатору или сам коммутатор).")
-    elif [ "$ap_down" -gt 0 ]; then
-        VERDICT+=("Хотспот $POWCT_AP не отвечает — датчики фаз скоро уйдут в офлайн.")
-    elif [ "$phases_stale" -gt 0 ]; then
-        VERDICT+=("Хотспот $POWCT_AP на связи, а датчики фаз офлайн — их питание у вводного щита, Wi-Fi до хотспота или облако eWeLink.")
+    # не отвечает, хотя к хотспоту подключено — слабый сигнал или нет адреса
+    while read -r mac name; do
+        [ -n "$mac" ] || continue
+        ap=$(echo "$CLIENTS" | awk -v m="$mac" '$1==m {print $3" с сигналом "$2" dBm"; exit}')
+        [ -n "$ap" ] && VERDICT+=("$name подключён к $ap, но не отвечает: слабая связь или не получил адрес. Отключить его от этого хотспота, чтобы ушёл на ближний, или переключить питание.")
+    done < <(echo "$RT" | sed -n 's/^HOST=DOWN //p' | awk '{print $(NF-1)" "$NF}')
+    if [ "$phases_stale" -gt 0 ] && [ -z "$LINK_BAD" ]; then
+        ap_down=$(echo "$RT" | sed -n 's/^HOST=DOWN //p' | awk -v p="$AP_PATTERN" 'tolower($NF) ~ tolower(p) {print $NF}' | paste -sd, -)
+        if [ -n "$ap_down" ]; then
+            VERDICT+=("Датчики фаз офлайн, и не отвечает хотспот $ap_down: датчики ходят в облако eWeLink через Wi-Fi хотспотов (его питание, кабель к коммутатору).")
+        else
+            VERDICT+=("Хотспоты на связи, а датчики фаз офлайн — их питание у вводного щита, Wi-Fi до хотспота или облако eWeLink.")
+        fi
     fi
 fi
 if echo "$SRV" | grep -q '^PHASE_STALE=1\|^CAM_STALE=1' && [ ${#VERDICT[@]} -eq 0 ]; then

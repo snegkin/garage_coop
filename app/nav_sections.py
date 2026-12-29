@@ -105,6 +105,8 @@ SECTIONS: tuple[Section, ...] = (
         Item("Разделы сайта", "features.page", "toggles", "Включить и отключить разделы"),
         Item("Связь на территории", "yadisk_probe.logs", "broadcast",
              "Обмен через Яндекс Диск, логи проверки связи", lambda: feature_on("offline")),
+        Item("Состояние сети", "garage_map.net_monitor_page", "router",
+             "Кто в сети, сигнал Wi-Fi, время работы", lambda: feature_on("garage_map")),
         Item("Копии настроек сети", "garage_map.net_backups_page", "hdd-network",
              "Ежесуточные копии роутеров и точек доступа", lambda: feature_on("garage_map")),
         Item("Прошивки модулей", "garage_modules.firmware_page", "cpu", "Библиотека прошивок для автоматики гаражей",

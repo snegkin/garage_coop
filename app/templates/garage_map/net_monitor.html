@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Состояние сети") }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0 me-auto">{{ _("Состояние сети") }}</h1>
+  <button type="button" class="btn btn-sm btn-outline-secondary" id="nmReload" title="{{ _('Обновить') }}" aria-label="{{ _('Обновить') }}"><i class="bi bi-arrow-clockwise"></i></button>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('garage_map.view') }}"><i class="bi bi-map"></i> {{ _("Схема территории") }}</a>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('garage_map.net_backups_page') }}"><i class="bi bi-hdd-network"></i> {{ _("Копии настроек сети") }}</a>
+</div>
+<div id="nmData" aria-live="polite"><p class="text-muted"><span class="spinner-border spinner-border-sm"></span> {{ _("Опрашиваю устройства…") }}</p></div>
+<script>
+(function () {
+  var box = document.getElementById("nmData"), btn = document.getElementById("nmReload");
+  function load() {
+    btn.disabled = true;
+    fetch({{ url_for('garage_map.net_monitor_data')|tojson }}, { headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (html) { box.innerHTML = html; })
+      .catch(function () {
+        var p = document.createElement("p");
+        p.className = "text-danger";
+        p.textContent = {{ _("Не удалось опросить сеть. Попробуйте обновить.")|tojson }};
+        box.replaceChildren(p);
+      })
+      .finally(function () { btn.disabled = false; });
+  }
+  btn.addEventListener("click", load);
+  load();
+})();
+</script>
+{% endblock %}

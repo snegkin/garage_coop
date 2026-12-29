@@ -11,8 +11,11 @@
   - «Подключить» в карточке: администратор один раз вводит пароль root,
     сайт заходит с ним (через ssh + SSH_ASKPASS, пароль нигде не хранится)
     и дописывает ключ сайта в /etc/dropbear/authorized_keys с ограничением
-    command="sysupgrade -b -": этим ключом можно только снять копию,
-    ни войти, ни что-то поменять нельзя;
+    command="sh /etc/coop-net.sh" (app/net_device.sh): этим ключом можно
+    только снять копию и прочитать состояние устройства для страницы
+    «Состояние сети» (app/net_monitor.py), ни войти, ни что-то поменять
+    нельзя. У подключённых до 30.12.2026 в ограничении сама команда копии:
+    копии идут, состояния нет, пока не подключить заново;
   - устройство вне подсетей, которые видит сайт (GARAGE_MAP_LAN_SUBNETS),
     — например, мост на стороне дома, — копируется через ближайшее по
     схеме Wi-Fi-устройство, которое сайт видит (ssh -W). На этом
@@ -59,6 +62,8 @@ BACKUP_KINDS = ("wifi",)  # OpenWrt-устройства на схеме — Wi-
 KEY_NAME = "net_backup_key"
 # -k — в архив и список пакетов, поставленных сверх прошивки (/etc/backup/installed_packages.txt).
 BACKUP_CMD = "sysupgrade -k -b -"
+DEVICE_SCRIPT = "/etc/coop-net.sh"  # на устройстве; ограничение ключа запускает только его
+STATUS_CMD = "status"
 PACKAGES_FILE = "etc/backup/installed_packages.txt"
 # Сайт дописывает в сохранённый архив скрипт первой загрузки: после
 # восстановления (в том числе на сброшенное устройство) он сам доставит
@@ -187,14 +192,19 @@ def public_key() -> str:
 
 
 def authorized_lines(forward: list[str]) -> list[str]:
-    """Строки для /etc/dropbear/authorized_keys: только копия настроек,
+    """Строки для /etc/dropbear/authorized_keys: только копия настроек и состояние,
     проброс — только к устройствам за этим (ip:22)."""
-    opts = [f'command="{BACKUP_CMD}"', "no-pty", "no-agent-forwarding", "no-X11-forwarding"]
+    opts = [f'command="sh {DEVICE_SCRIPT}"', "no-pty", "no-agent-forwarding", "no-X11-forwarding"]
     if forward:
         opts += [f'permitopen="{ip}:22"' for ip in forward]
     else:
         opts.append("no-port-forwarding")
     return [",".join(opts) + " " + pub for pub in public_keys()]
+
+
+def device_script() -> str:
+    with open(os.path.join(os.path.dirname(__file__), "net_device.sh"), encoding="utf-8") as fh:
+        return fh.read()
 
 
 def authorized_line(forward: list[str]) -> str:
@@ -494,6 +504,10 @@ def backup_object(obj: GarageMapObject, now: dt.datetime | None = None) -> Garag
 
 
 INSTALL_SCRIPT = r"""set -e
+cat > {path} <<'COOP_NET_EOF'
+{device_script}
+COOP_NET_EOF
+grep -qxF {path} /etc/sysupgrade.conf 2>/dev/null || echo {path} >> /etc/sysupgrade.conf
 f=/etc/dropbear/authorized_keys
 touch "$f"
 chmod 600 "$f"
@@ -515,7 +529,8 @@ def install_key(obj: GarageMapObject, password: str, forward: list[str] | None =
     keys = [pub.split()[1] for pub in public_keys()]
     lines = authorized_lines(forward)
     script = INSTALL_SCRIPT.format(drop=" ".join(f"-e {shlex.quote(k)}" for k in keys),
-                                   lines=" ".join(shlex.quote(line) for line in lines))
+                                   lines=" ".join(shlex.quote(line) for line in lines),
+                                   path=DEVICE_SCRIPT, device_script=device_script().rstrip("\n"))
     if not password:
         raise NetBackupError(_("Введите пароль root устройства."))
     # Устройство подключают заново (в том числе после перепрошивки) — прежний отпечаток забываем.

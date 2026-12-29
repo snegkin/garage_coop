@@ -1,0 +1,53 @@
+{# Таблицы страницы «Состояние сети» (app/net_monitor.py). #}
+{% set role_names = {"router": _("Роутер"), "hotspot": _("Раздача Wi-Fi"), "bridge": _("Wi-Fi мост"), "repeater": _("Репитер")} %}
+{% macro dot(row) %}{% set label = _("не проверяется") if row.up is none else (_("в сети") if row.up else _("не в сети")) %}<i class="bi bi-circle-fill small {{ 'text-secondary opacity-50' if row.up is none else ('text-success' if row.up else 'text-danger') }}" title="{{ label }}"></i><span class="visually-hidden">{{ label }}</span>{% endmacro %}
+{% macro signal(value) %}{% if value is none %}<span class="text-muted">—</span>{% else %}{% set lvl = signal_level(value) %}<span class="text-nowrap {{ 'text-danger' if lvl == 0 else ('text-warning-emphasis' if lvl == 1) }}"><i class="bi bi-reception-{{ lvl }}"></i> {{ value }} {{ _("дБм") }}</span>{% endif %}{% endmacro %}
+{% macro title(row) %}<div class="fw-semibold">{{ row.name }}</div>
+  <div class="small text-muted">{{ row.obj.ip_address.split("/")[0] if row.obj.ip_address else row.obj.mac }}{% if row.obj.kind == "wifi" and row.obj.net_role %} · {{ role_names.get(row.obj.net_role) }}{% endif %}</div>
+  {% for w in row.warnings %}<div class="small text-warning-emphasis">{{ w }}</div>{% endfor %}
+  {% if row.error %}<div class="small text-muted">{{ row.error }}</div>{% endif %}{% endmacro %}
+{% if not enabled %}<p class="text-muted">{{ _("Сайт не видит локальную сеть территории: нужен VPN от сервера до роутера кооператива и подсеть в настройке GARAGE_MAP_LAN_SUBNETS.") }}</p>{% endif %}
+{% if not boxes and not devices %}<p class="text-muted">{{ _("На схеме нет устройств с IP или MAC-адресом.") }}</p>{% endif %}
+{% if boxes %}
+<h2 class="h6">{{ _("Роутеры и точки доступа") }}</h2>
+<div class="table-responsive mb-4">
+<table class="table table-sm align-middle mb-0">
+  <thead><tr class="small text-muted"><th></th><th>{{ _("Устройство") }}</th><th>{{ _("Время работы") }}</th><th>{{ _("Сигнал") }}</th><th>{{ _("Клиенты Wi-Fi") }}</th><th class="text-end">{{ _("Память") }}</th></tr></thead>
+  <tbody>
+  {% for row in boxes %}{% set st = row.status %}
+  <tr>
+    <td>{{ dot(row) }}</td>
+    <td>{{ title(row) }}</td>
+    <td class="text-nowrap">{{ duration(st.uptime if st else none) }}</td>
+    <td>{{ signal(st.uplink_signal if st else none) }}</td>
+    <td>{% if st and st.is_ap %}{{ st.clients|length }}{% if row.guests %} <span class="small text-muted">({{ _("гостей: {n}", n=row.guests) }})</span>{% endif %}
+      {% if row.others %}<details class="small"><summary class="text-muted">{{ _("не со схемы: {n}", n=row.others|length) }}</summary>
+        {% for name, c in row.others %}<div>{{ name }} {{ signal(c.signal) }}</div>{% endfor %}</details>{% endif %}
+      {% else %}<span class="text-muted">—</span>{% endif %}</td>
+    <td class="text-end">{% if st and st.memory is not none %}{{ st.memory }} %{% else %}<span class="text-muted">—</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if devices %}
+<h2 class="h6">{{ _("Камеры, счётчики и другие устройства") }}</h2>
+<div class="table-responsive mb-2">
+<table class="table table-sm align-middle mb-0">
+  <thead><tr class="small text-muted"><th></th><th>{{ _("Устройство") }}</th><th>{{ _("Подключено к") }}</th><th>{{ _("Сигнал") }}</th><th>{{ _("На связи") }}</th></tr></thead>
+  <tbody>
+  {% for row in devices %}
+  <tr>
+    <td>{{ dot(row) }}</td>
+    <td>{{ title(row) }}</td>
+    <td>{% if row.via %}{{ row.via.title or row.via.hostname or row.via.ip_address }}{% elif row.obj.uplink %}<span class="text-muted" title="{{ _('По схеме') }}">{{ row.obj.uplink.title or row.obj.uplink.hostname or row.obj.uplink.ip_address }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+    <td>{{ signal(row.signal) }}</td>
+    <td class="text-nowrap">{{ duration(row.seconds) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+<p class="small text-muted">{{ _("Опрошено в {time}", time=now.strftime("%H:%M:%S")) }}</p>

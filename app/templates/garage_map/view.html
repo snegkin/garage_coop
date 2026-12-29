@@ -88,7 +88,7 @@
               aria-expanded="false" title="{{ _('Что показывать на схеме') }}"><i class="bi bi-layers"></i> {{ _("Слои") }}</button>
       <div class="dropdown-menu dropdown-menu-end p-2 small" id="gmLayers" style="min-width: 16rem"></div>
     </div>
-    <span id="gmNetSummary" class="small text-muted"></span>
+    {% if is_admin() %}<a id="gmNetSummary" class="small text-muted" href="{{ url_for('garage_map.net_monitor_page') }}" title="{{ _('Состояние сети') }}"></a>{% else %}<span id="gmNetSummary" class="small text-muted"></span>{% endif %}
     {% if meters and feature_on("control_meters") %}<button type="button" class="btn btn-sm btn-outline-primary" id="gmLinkToggle" title="{{ _('Какие гаражи подключены к контрольному счётчику') }}"><i class="bi bi-plug"></i> {{ _("Подключение") }}</button>{% endif %}
     <button type="button" class="btn btn-sm btn-outline-primary" id="gmEditToggle"><i class="bi bi-pencil"></i> {{ _("Правка") }}</button>
   </div>

@@ -3,6 +3,7 @@
 {% block content %}
 <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
   <h1 class="h4 mb-0 me-auto">{{ _("Копии настроек сети") }}</h1>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('garage_map.net_monitor_page') }}"><i class="bi bi-router"></i> {{ _("Состояние сети") }}</a>
   {% if config.ROUTER_LOG_FOLDER %}{% set logs_section = "network" %}{% include "system_logs/_link.html" %}{% endif %}
 </div>
 <p class="small text-muted mb-3">{{ _("Роутеры, мосты и точки доступа на OpenWrt со схемы территории. Подключённые копируются раз в сутки ночью; новая версия сохраняется, только если настройки изменились.") }}

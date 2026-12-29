@@ -65,7 +65,7 @@ def test_key_and_authorized_line(app):
         pub = net_backup.public_key()
         assert pub.startswith("ssh-ed25519 ") and pub.endswith(net_backup.KEY_COMMENT)
         plain = net_backup.authorized_line([])
-        assert plain.startswith('command="sysupgrade -k -b -",no-pty,') and "no-port-forwarding" in plain
+        assert plain.startswith('command="sh /etc/coop-net.sh",no-pty,') and "no-port-forwarding" in plain
         jump = net_backup.authorized_line(["192.168.1.8"])
         assert 'permitopen="192.168.1.8:22"' in jump and "no-port-forwarding" not in jump
         assert jump.endswith(pub)

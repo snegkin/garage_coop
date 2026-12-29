@@ -347,6 +347,7 @@ def create_app(config_class=Config):
     from .garage_map import bp as garage_map_bp
     from . import garage_map_devices  # noqa: F401 — связь с устройствами сети на том же blueprint
     from . import net_backup  # noqa: F401 — копии настроек OpenWrt, тот же blueprint
+    from . import net_monitor  # noqa: F401 — состояние сети, тот же blueprint
 
     # Разделы, отключённые администратором (app/features.py), — 404.
     from . import features, nav_sections

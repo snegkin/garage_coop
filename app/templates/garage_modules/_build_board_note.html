@@ -1,0 +1,2 @@
+{% if board.note %}<p>{{ board.note }}</p>{% endif %}
+{% if not board.checked %}<div class="alert alert-warning"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Модуль на {{ board.label }} ещё не проверяли на живой плате: выводы взяты из документации. {{ "Проверить всё без 230 В." if kind.code == "boiler" }}</div>{% endif %}

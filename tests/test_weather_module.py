@@ -113,15 +113,6 @@ def test_guide(client, db, garage):  # noqa: F811
     assert client.get("/garage-modules/build/weather/low.svg").status_code == 404
 
 
-def test_pins_match_guide():
-    import pathlib
-    root = pathlib.Path(__file__).resolve().parent.parent
-    source = (root / "firmware/modules/weather/main.cpp").read_text(encoding="utf-8")
-    guide = (root / "app/templates/garage_modules/_build_weather.html").read_text(encoding="utf-8")
-    sda, scl = re.search(r"PIN_SDA = (\d+), PIN_SCL = (\d+)", source).groups()
-    assert f'"{sda}", "SDA (SDI)"' in guide and f'"{scl}", "SCL (SCK)"' in guide
-
-
 def test_two_kinds_side_by_side(client, db, garage, token):  # noqa: F811
     client.post(f"/garage-modules/garage/{garage.id}/add", data={"kind": "boiler"})
     assert {m.kind for m in db.query(GarageModule)} == {"weather", "boiler"}

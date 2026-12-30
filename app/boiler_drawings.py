@@ -10,6 +10,9 @@ import functools
 import heapq
 from dataclasses import dataclass
 
+from .module_boards import BOARDS, DEFAULT, Board
+from .module_boards import parse as parse_board
+
 HEATING = {"heater": "Калорифер", "radiators": "Батареи", "both": "Калорифер и батареи"}
 L, N, PE, V5, G, SIG, INK = "#8a4b1f", "#1769c2", "#2e9e3f", "#d01f1f", "#222", "#d98200", "#111"
 LOW, HIGH = "#eef6ee", "#fdf1ec"
@@ -22,6 +25,20 @@ class Build:
     pumps: int = 0              # кроме основного, 0..3
     pressure: int = 0           # датчиков, 0..3
     flow: str = "none"          # none | contact | pulse
+    board: str = DEFAULT        # app/module_boards.py
+
+    @property
+    def hw(self) -> Board:
+        return BOARDS[self.board]
+
+    @property
+    def pins(self) -> dict:
+        return self.hw.pins["boiler"]
+
+    @property
+    def has_layout(self) -> bool:
+        """Монтажная плата нарисована под размеры и выводы WeMos S2 Mini."""
+        return self.board == DEFAULT
 
     @property
     def fan(self) -> bool:
@@ -30,7 +47,7 @@ class Build:
     @property
     def args(self) -> dict:
         """Вариант — в адрес страницы."""
-        return {"heating": self.heating, "pumps": self.pumps, "pressure": self.pressure, "flow": self.flow}
+        return {"heating": self.heating, "pumps": self.pumps, "pressure": self.pressure, "flow": self.flow, "board": self.board}
 
     @property
     def second_relay(self) -> bool:
@@ -45,11 +62,12 @@ class Build:
 
     @property
     def relays(self) -> list[tuple]:
-        """(модуль реле, вход, реле, вывод WeMos, что включает)."""
-        rows = [(1, "IN1", "K1", "33", "мин"), (1, "IN2", "K2", "35", "норм"), (1, "IN3", "K3", "37", "макс")] if self.fan else []
-        extra = [((2, f"IN{i + 1}", f"K{i + 5}") if self.fan else (1, f"IN{i + 1}", f"K{i + 1}")) + (("9", "11", "12")[i], f"насос {i + 2}")
+        """(модуль реле, вход, реле, вывод платы, что включает)."""
+        rows = [(1, f"IN{i + 1}", f"K{i + 1}", str(self.pins["fan"][i]), what)
+                for i, what in enumerate(("мин", "норм", "макс"))] if self.fan else []
+        extra = [((2, f"IN{i + 1}", f"K{i + 5}") if self.fan else (1, f"IN{i + 1}", f"K{i + 1}")) + (str(self.pins["extra"][i]), f"насос {i + 2}")
                  for i in range(self.pumps)]
-        main = (1, "IN4", "K4", "18", "основной насос")
+        main = (1, "IN4", "K4", str(self.pins["pump"]), "основной насос")
         return sorted([*rows, main, *extra])
 
     @property
@@ -109,13 +127,13 @@ def low(build: Build) -> str:
     h = int(max(last, 160 + 72 * (count + 1)) + 15)
     s.zone(1000, h, LOW)
     s.box(390, 25, 180, h - 55)
-    s.text(480, 172, "WeMos S2 Mini", "middle", 16, True)
+    s.text(480, 172, build.hw.label, "middle", 16 if len(build.hw.label) < 15 else 14, True)
     s.text(480, 190, "места выводов условные", "middle", 12)
     # питание
     s.box(750, 25, 230, 85, "#f6f7f9")
     s.text(970, 62, "Блок питания", "end", 15, True)
     s.text(970, 82, "5 В, 2 А", "end", 14)
-    for y, c, pin, sign in ((50, V5, "VBUS", "+"), (90, G, "GND", "−")):
+    for y, c, pin, sign in ((50, V5, build.hw.power, "+"), (90, G, "GND", "−")):
         s.text(560, y + 5, pin, "end", 15, True)
         s.wire(c, (570, y), (750, y))
         s.text(760, y + 5, sign, z=16, b=True)
@@ -147,7 +165,7 @@ def low(build: Build) -> str:
             s.text(760, yy + 5, inp, b=True)
             s.text(970, yy + 5, f"{relay} — {what}", "end", 14)
     # датчики температуры
-    for y, c, pin, x in ((50, V5, "3V3", 215), (90, SIG, "16", 245), (130, G, "GND", 275)):
+    for y, c, pin, x in ((50, V5, "3V3", 215), (90, SIG, str(build.pins["sensors"]), 245), (130, G, "GND", 275)):
         s.text(400, y + 5, pin, b=True)
         s.wire(c, (390, y), (x, y), (x, 160 + 72 * count + 18 + (x - 215) // 2))
     s.dot(V5, 340, 50), s.dot(SIG, 340, 90)
@@ -174,14 +192,14 @@ def loop(build: Build) -> str:
     h = (flow_y + 185) if build.flow != "none" else 25 + 200 * build.pressure
     s.zone(1000, h, LOW)
     s.box(20, 25, 140, h - 50)
-    s.text(90, h - 40, "WeMos S2 Mini", "middle", 15, True)
+    s.text(90, h - 40, build.hw.label, "middle", 15 if len(build.hw.label) < 15 else 12, True)
 
     def pins(rows):
         for y, name in rows:
             s.text(150, y + 5, name, "end", 15, True)
     for k in range(build.pressure):
         y, (r1, r2, c) = 50 + 200 * k, (("R9", "R10", "C9"), ("R12", "R13", "C10"), ("R14", "R15", "C11"))[k]
-        pins(((y, "VBUS"), (y + 65, ("3", "5", "7")[k]), (y + 130, "GND")))
+        pins(((y, build.hw.power), (y + 65, str(build.pins["pressure"][k])), (y + 130, "GND")))
         s.box(690, y - 25, 290, 180)
         s.text(970, y + 5, f"Датчик давления {k + 1}", "end", 16, True)
         s.text(970, y + 27, "0,5–4,5 В, питание 5 В", "end", 13)
@@ -197,7 +215,7 @@ def loop(build: Build) -> str:
         s.wire(G, (260, y + 36), (260, y + 65)), s.dot(G, 260, y + 65), s.text(282, y + 38, f"{c} 0,1 мкФ", z=13)
     if build.flow != "none":
         y, pulse = flow_y, build.flow == "pulse"
-        pins(((y, "3V3"), (y + 60, "39"), (y + 115, "GND")))
+        pins(((y, "3V3"), (y + 60, str(build.pins["flow"])), (y + 115, "GND")))
         s.box(690, y - 25, 290, 165)
         s.text(970, y + 5, "Счётчик протока" if pulse else "Реле протока", "end", 16, True)
         s.text(970, y + 27, "импульсы, питание 5 В" if pulse else "контакт, замкнут при протоке", "end", 13)
@@ -205,7 +223,7 @@ def loop(build: Build) -> str:
         s.wire(V5, (160, y), (390, y), (390, y + 8)), s.part(383, y + 8, 14, 38), s.text(405, y + 32, "R11 4,7 кОм", z=13)
         s.wire(SIG, (390, y + 46), (390, y + 60)), s.dot(SIG, 390, y + 60)
         s.wire(SIG, (160, y + 60), (470, y + 60)), s.wire(SIG, (498, y + 60), (690, y + 60))
-        # анод — к выводу 39, катод (полоска) — к датчику: 5 В на плату не попадут
+        # анод — к плате, катод (полоска) — к датчику: 5 В на плату не попадут
         s.path(f"M470 {y + 47}v26L496 {y + 60}z", 2, "#fff"), s.path(f"M498 {y + 46}v28")
         s.text(484, y + 90, "VD1 1N5819, полоской к датчику", "middle", 13)
         s.wire(G, (160, y + 115), (690, y + 115))
@@ -215,7 +233,7 @@ def loop(build: Build) -> str:
                 top = 50 + 200 * (build.pressure - 1)
                 s.dot(V5, 640, top), s.wire(V5, (640, top), (640, y + 27), (690, y + 27))
             else:
-                pins(((50, "VBUS"),))
+                pins(((50, build.hw.power),))
                 s.wire(V5, (160, 50), (640, 50), (640, y + 27), (690, y + 27))
     return s.svg(1000, h)
 
@@ -374,7 +392,8 @@ def parse(args) -> Build:
     pumps = args.get("pumps", "")
     return Build(heating=args.get("heating") if args.get("heating") in HEATING else "heater",
                  pumps=int(pumps) if pumps in ("1", "2", "3") else 0, pressure=int(args["pressure"]) if args.get("pressure") in ("1", "2", "3") else 0,
-                 flow=args.get("flow") if args.get("flow") in ("contact", "pulse") else "none")
+                 flow=args.get("flow") if args.get("flow") in ("contact", "pulse") else "none",
+                 board=parse_board("boiler", args.get("board")).code)
 
 
 def _cells(path):

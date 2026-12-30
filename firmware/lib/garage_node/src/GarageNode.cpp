@@ -3,6 +3,9 @@
 #include <DNSServer.h>
 #include <Update.h>
 #include <WiFi.h>
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+#include <esp_mac.h>
+#endif
 #include <esp_ota_ops.h>
 #include <mbedtls/sha256.h>
 
@@ -10,8 +13,16 @@
 #include "root_ca.h"
 
 namespace {
-constexpr int LED_PIN = 15;     // светодиод платы
-constexpr int BUTTON_PIN = 0;   // кнопка «0»
+// Arduino 2 (mbedTLS 2) и Arduino 3 (mbedTLS 3): одни и те же функции под разными именами
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+constexpr auto sha256_starts = mbedtls_sha256_starts;
+constexpr auto sha256_update = mbedtls_sha256_update;
+constexpr auto sha256_finish = mbedtls_sha256_finish;
+#else
+constexpr auto sha256_starts = mbedtls_sha256_starts_ret;
+constexpr auto sha256_update = mbedtls_sha256_update_ret;
+constexpr auto sha256_finish = mbedtls_sha256_finish_ret;
+#endif
 constexpr const char* AP_PASSWORD = "garage-setup";
 constexpr size_t MAX_NETWORKS = 5;  // app/garage_modules.py: MAX_NETWORKS
 constexpr uint32_t ROLLBACK_AFTER_MS = 10 * 60 * 1000;
@@ -52,20 +63,22 @@ String htmlEscape(const String& text) {
 // загрузчик вернёт прежнюю (см. task()).
 extern "C" bool verifyRollbackLater() { return true; }
 
-void GarageNode::begin(const char* mark) {
-  // "GARAGE-MODULE|вид|версия|"
+void GarageNode::begin(const char* mark, int extra_button) {
+  // "GARAGE-MODULE|вид|версия|плата|"
   String text = mark;
   const int a = text.indexOf('|'), b = text.indexOf('|', a + 1), c = text.indexOf('|', b + 1);
   kind_ = text.substring(a + 1, b);
   version_ = text.substring(b + 1, c);
-  uint8_t mac[6];
+  uint8_t mac[8];  // MAC — 6 байт, у C5 и C6 функции может понадобиться 8
   esp_efuse_mac_get_default(mac);
   char uid[13];
   for (int i = 0; i < 6; i++) snprintf(uid + i * 2, 3, "%02x", mac[i]);
   uid_ = uid;
 
-  pinMode(LED_PIN, OUTPUT);
-  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  board::led(false);
+  pinMode(board::BUTTON, INPUT_PULLUP);
+  extra_button_ = extra_button;
+  if (extra_button_ >= 0) pinMode(extra_button_, INPUT_PULLUP);
   lock_ = xSemaphoreCreateMutex();
 
   prefs_.begin("node", false);
@@ -93,7 +106,7 @@ void GarageNode::begin(const char* mark) {
 
 void GarageNode::handleButton() {
   static uint32_t since = 0;
-  if (digitalRead(BUTTON_PIN) == HIGH) {
+  if (!buttonPressed()) {
     since = 0;
     return;
   }
@@ -123,7 +136,7 @@ bool GarageNode::takeManual(JsonDocument& out) {
 }
 
 void GarageNode::led(uint32_t period_ms) {  // 0 — горит постоянно
-  digitalWrite(LED_PIN, period_ms == 0 || millis() % period_ms < period_ms / 2);
+  board::led(period_ms == 0 || millis() % period_ms < period_ms / 2);
 }
 
 void GarageNode::taskEntry(void* self) { static_cast<GarageNode*>(self)->task(); }
@@ -414,6 +427,7 @@ bool GarageNode::pair() {
   request["uid"] = uid_;
   request["kind"] = kind_;
   request["version"] = version_;
+  request["board"] = BOARD_CODE;
   String body, reply;
   serializeJson(request, body);
   const int status = post("/device-api/pair", body, reply);
@@ -457,7 +471,7 @@ uint32_t GarageNode::sync() {
   serializeJson(wifi, wifi_text);
   {
     Guard guard(lock_);
-    body = "{\"version\":\"" + version_ + "\",\"uid\":\"" + uid_ + "\",\"config_rev\":" + String(config_rev_) +
+    body = "{\"version\":\"" + version_ + "\",\"board\":\"" BOARD_CODE "\",\"uid\":\"" + uid_ + "\",\"config_rev\":" + String(config_rev_) +
            ",\"rssi\":" + String(WiFi.RSSI()) + ",\"ip\":\"" + WiFi.localIP().toString() +
            "\",\"uptime\":" + String(millis() / 1000) + ",\"update_error\":\"" + update_error_ +
            "\",\"wifi\":" + wifi_text + ",\"state\":" + state_ + "}";
@@ -542,7 +556,7 @@ void GarageNode::update(JsonObjectConst info) {
   }
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts_ret(&sha, 0);
+  sha256_starts(&sha, 0);
   WiFiClient* stream = http_.getStreamPtr();
   static uint8_t buffer[2048];
   size_t done = 0;
@@ -554,14 +568,14 @@ void GarageNode::update(JsonObjectConst info) {
       continue;
     }
     last = millis();
-    mbedtls_sha256_update_ret(&sha, buffer, got);
+    sha256_update(&sha, buffer, got);
     if (Update.write(buffer, got) != static_cast<size_t>(got)) break;
     done += got;
     led(100);
     vTaskDelay(1);  // не отнимать время у loop()
   }
   uint8_t digest[32];
-  mbedtls_sha256_finish_ret(&sha, digest);
+  sha256_finish(&sha, digest);
   mbedtls_sha256_free(&sha);
   http_.end();
   char actual[65];

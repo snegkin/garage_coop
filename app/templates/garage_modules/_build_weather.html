@@ -1,12 +1,17 @@
 {# Инструкция целиком на русском, как и у котла #}
+<form class="row g-3 align-items-end mb-3 d-print-none" data-build-form data-no-ajax>
+  {% include "garage_modules/_build_board.html" %}
+</form>
 <p>Температура, давление и, с BME280, влажность — на странице гаража и, по желанию, на <a href="https://narodmon.ru" target="_blank" rel="noopener">narodmon.ru</a>. Пайки — восемь точек.</p>
+
+{% include "garage_modules/_build_board_note.html" %}
 
 <div class="row g-4">
   <div class="col-lg-7">
     <h4>1. Схема</h4>
-    <svg class="build-drawing mb-3" viewBox="0 0 640 300" role="img" aria-label="Датчик и WeMos соединены четырьмя проводами: VCC — 3V3, GND — GND, SDA — 33, SCL — 35" font-family="sans-serif" font-size="15" fill="#111">
+    <svg class="build-drawing mb-3" viewBox="0 0 640 300" role="img" aria-label="Датчик и {{ board.label }} соединены четырьмя проводами: VCC — 3V3, GND — GND, SDA — {{ pins.sda }}, SCL — {{ pins.scl }}" font-family="sans-serif" font-size="15" fill="#111">
       <rect x="30" y="50" width="180" height="200" rx="8" fill="#eef6ee" stroke="#111" stroke-width="1.5"/>
-      <text x="120" y="36" text-anchor="middle" font-weight="600">WeMos S2 Mini</text>
+      <text x="120" y="36" text-anchor="middle" font-weight="600">{{ board.label }}</text>
       <rect x="430" y="50" width="180" height="200" rx="8" fill="#f3eefb" stroke="#111" stroke-width="1.5"/>
       <text x="520" y="36" text-anchor="middle" font-weight="600">BME280 или BMP280</text>
       <g stroke-width="4" fill="none">
@@ -16,35 +21,40 @@
       <g fill="#fff" stroke="#111" stroke-width="1.5">
         {% for y in (90, 130, 170, 210) %}<circle cx="200" cy="{{ y }}" r="6"/><circle cx="440" cy="{{ y }}" r="6"/>{% endfor %}
       </g>
-      {% for y, pin, sensor in ((90, "3V3", "VCC (VIN)"), (130, "GND", "GND"), (170, "33", "SDA (SDI)"), (210, "35", "SCL (SCK)")) %}
+      {% for y, pin, sensor in ((90, "3V3", "VCC (VIN)"), (130, "GND", "GND"), (170, pins.sda, "SDA (SDI)"), (210, pins.scl, "SCL (SCK)")) %}
       <text x="184" y="{{ y + 5 }}" text-anchor="end">{{ pin }}</text><text x="456" y="{{ y + 5 }}">{{ sensor }}</text>
       {% endfor %}
       <text x="320" y="240" text-anchor="middle" fill="#555">кабель до 1 м</text>
-      <path d="M120 250V278" stroke="#111" stroke-width="3"/><text x="134" y="282">USB-C, зарядка 5 В</text>
+      <path d="M120 250V278" stroke="#111" stroke-width="3"/><text x="134" y="282">USB, зарядка 5 В</text>
     </svg>
   </div>
   <div class="col-lg-5">
     <h4>2. Что нужно</h4>
     <ul>
-      <li>WeMos S2 Mini V1.0 (ESP32-S2, USB Type-C).</li>
+      <li>{{ "WeMos S2 Mini V1.0 (ESP32-S2, USB Type-C)" if board.code == "s2mini" else board.label ~ " (" ~ board.chip_label ~ ")" }}.</li>
       <li>Датчик BME280 — с влажностью, или BMP280 — без неё. Платы похожи, и вместо первого часто присылают второй: какой стоит на самом деле, модуль определит сам. BMP180 и BME680 не подходят.</li>
       <li>Четыре провода, лучше экранированный кабель, до 1 м.</li>
-      <li>Зарядка USB 5 В и кабель USB-C, коробка для платы.</li>
+      <li>Зарядка USB 5 В и кабель к плате, коробка для платы.</li>
     </ul>
   </div>
 </div>
 
 <h4>3. Сборка</h4>
 <ol>
-  <li>Питать датчик только от 3V3, не от VBUS: 5 В могут его испортить.</li>
+  <li>Питать датчик только от 3V3, не от {{ board.power }}: 5 В могут его испортить.</li>
   <li>Соединить четыре провода по схеме. Если у датчика шесть контактов, CSB — тоже на 3V3, SDO — на GND.</li>
   <li>Прозвонить: 3V3 с GND не замкнуты.</li>
   <li>Датчик — на улице, в тени, на северной стороне, около 2 м над землёй, не вплотную к стене и не над дверью. Закрыть от дождя и снега так, чтобы воздух проходил свободно: перевёрнутый стакан с отверстиями или готовый «домик» из тарелок.</li>
   <li>Плату датчика покрыть лаком, но сам датчик — металлический корпус с отверстием — не заливать и не заклеивать.</li>
-  <li>WeMos греется — держать его в гараже, отдельно от датчика.</li>
+  <li>{{ board.label }} греется — держать её в гараже, отдельно от датчика.</li>
 </ol>
 
 <h4>4. Питание от батареи, если нет розетки</h4>
+{% if not board.battery %}
+<p>На {{ board.label }} батареи хватит ненадолго: её стабилизатор{{ " и светодиод питания" if board.code == "c3" else ", микросхема USB и светодиод питания" }} потребляют ток и во сне. Для батареи лучше WeMos S2 Mini.</p>
+<p>Если источник большой, как автомобильный аккумулятор, сон всё равно работает: «Настройки» → «Питание от батареи». Напряжение измеряет вывод {{ pins.battery }} через делитель, на нём никогда не должно быть больше 2,4 В. Подключение — как на схеме для WeMos S2 Mini.</p>
+{% if pins.wake %}<p>Кнопка «{{ board.boot }}» эту плату из сна не будит. По желанию — отдельная кнопка между выводом {{ pins.wake }} и GND: короткое нажатие — измерить и отправить, 5 секунд — настройка Wi-Fi.</p>{% endif %}
+{% else %}
 <div class="table-responsive"><table class="table table-sm align-middle" data-no-export>
   <thead><tr><th>Источник</th><th>Как подключить</th><th>Делитель: к плюсу + к минусу</th><th>Предупредить / выключиться</th><th>На сколько хватит*</th></tr></thead>
   <tbody>
@@ -113,6 +123,8 @@
 </ul>
 <p>«Настройки» → «Питание от батареи»: включить «Спать между измерениями», в «Измерять напряжение» выбрать источник — пороги и резисторы подставятся сами, их можно изменить. Сверить напряжение с мультиметром и вписать поправку. Для другого источника резисторы подобрать так, чтобы на выводе 7 никогда не было больше 2,5 В.</p>
 <p>Кнопка «0» будит модуль сразу: короткое нажатие — измерить и отправить, 5 секунд — настройка Wi-Fi. Если сети нет, модуль ищет её всё реже, чтобы не посадить батарею. Ниже напряжения выключения он сообщает об этом и дальше только раз в час проверяет батарею, не включая Wi-Fi.</p>
+
+{% endif %}
 
 <h4>5. Прошивка</h4>
 {% include "garage_modules/_build_firmware.html" %}

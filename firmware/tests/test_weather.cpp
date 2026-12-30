@@ -1,6 +1,12 @@
 // Погодная станция: расчёт BME280 и обмен с narodmon.ru.
 #include <cstdio>
 
+// Макросы Arduino: имя в наших заголовках не должно с ними совпасть.
+#define word(...) ARDUINO_MACRO
+#define bit(b) ARDUINO_MACRO
+#define lowByte(w) ARDUINO_MACRO
+#define highByte(w) ARDUINO_MACRO
+#define sq(x) ARDUINO_MACRO
 #include "bme280.h"
 #include "narodmon.h"
 #include "sleep_plan.h"

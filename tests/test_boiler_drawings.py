@@ -42,15 +42,11 @@ def test_relays_do_not_repeat():
         assert len(relays) == 1 + build.pumps + 3 * build.fan
 
 
-def test_pin_numbers_match_firmware():
-    import pathlib
-    import re
-    source = (pathlib.Path(__file__).resolve().parent.parent / "firmware/modules/boiler/main.cpp").read_text(encoding="utf-8")
-
-    def pins(name):
-        return re.search(name + r"(?:\[[^\]]*\])? = \{?([\d, ]+)", source).group(1).split(", ")
+def test_layout_uses_the_same_pins():
+    """Монтажная плата — под WeMos S2 Mini; выводы прошивки сверяет test_module_boards.py."""
     by_net = {net: pin for pin, (net, _tag) in bd.PIN_NET.items()}
-    assert [by_net[n] for n in ("I1", "I2", "I3")] == pins("PIN_FAN")[:3]
-    assert [by_net[n] for n in ("P2", "P3", "P4")] == pins("PIN_EXTRA")
-    assert [[by_net[n]] for n in ("I4", "D", "F")] == [pins(n) for n in ("PIN_PUMP", "PIN_SENSORS", "PIN_FLOW")]
-    assert [by_net[n] for n in ("A1", "A2", "A3")] == pins("PIN_PRESSURE")
+    pins = bd.Build().pins
+    assert tuple(int(by_net[n]) for n in ("I1", "I2", "I3")) == pins["fan"][:3]
+    assert tuple(int(by_net[n]) for n in ("P2", "P3", "P4")) == pins["extra"]
+    assert tuple(int(by_net[n]) for n in ("A1", "A2", "A3")) == pins["pressure"]
+    assert [int(by_net[n]) for n in ("I4", "D", "F")] == [pins["pump"], pins["sensors"], pins["flow"]]

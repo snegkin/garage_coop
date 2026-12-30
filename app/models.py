@@ -4607,6 +4607,7 @@ class GarageModule(Base):
     token_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     uid: Mapped[str | None] = mapped_column(String(20))        # MAC платы
     version: Mapped[str | None] = mapped_column(String(20))    # прошивка
+    board: Mapped[str] = mapped_column(String(20), default="s2mini", server_default="s2mini")  # app/module_boards.py
     config: Mapped[str] = mapped_column(Text, default="{}")
     config_rev: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     device_rev: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # применено модулем
@@ -4636,6 +4637,7 @@ class ModuleFirmware(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(20))
+    board: Mapped[str] = mapped_column(String(20), default="s2mini", server_default="s2mini")  # app/module_boards.py
     version: Mapped[str] = mapped_column(String(20))
     sha256: Mapped[str] = mapped_column(String(64))
     size: Mapped[int] = mapped_column(Integer)
@@ -4643,4 +4645,4 @@ class ModuleFirmware(Base):
     uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     image: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
-    __table_args__ = (UniqueConstraint("kind", "version", name="uq_module_firmware"),)
+    __table_args__ = (UniqueConstraint("kind", "board", "version", name="uq_module_firmware"),)

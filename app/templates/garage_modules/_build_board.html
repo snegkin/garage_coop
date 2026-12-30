@@ -1,0 +1,7 @@
+{# Выбор платы — внутри формы data-build-form #}
+<div class="col-auto">
+  <label class="form-label small mb-1" for="build-board">Плата</label>
+  <select class="form-select form-select-sm" name="board" id="build-board">
+    {% for b in boards %}<option value="{{ b.code }}" {{ 'selected' if b.code == board.code }}>{{ b.label }}</option>{% endfor %}
+  </select>
+</div>

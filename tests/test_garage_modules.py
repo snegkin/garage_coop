@@ -389,9 +389,9 @@ def test_alarm_notifies_owner_once(client, db, token, monkeypatch):
     assert len(sent) == 2
 
 
-def _image(kind="boiler", version="1.1.0", chip=2):
+def _image(kind="boiler", version="1.1.0", chip=2, board=""):
     head = bytes([0xE9, 5, 2, 0x2F]) + b"\0" * 8 + chip.to_bytes(2, "little")
-    return head + b"\0" * 2000 + f"GARAGE-MODULE|{kind}|{version}|".encode() + b"\0" * 100
+    return head + b"\0" * 2000 + f"GARAGE-MODULE|{kind}|{version}|{board and board + '|'}".encode() + b"\0" * 100
 
 
 def _upload(client, data):
@@ -410,8 +410,8 @@ def test_firmware_upload_checks_image(client, db, garage):
     login(client, "admin2", "pass12345")
     for bad in (b"", b"text" * 1000, _image(chip=0), _image(kind="unknown"),
                 _image() + _image(version="2.0.0")):
-        assert "Это не прошивка модуля" in _upload(client, bad)
-    assert "Прошивка загружена" in _upload(client, _image())
+        assert "это не прошивка модуля" in _upload(client, bad)
+    assert "Загружено прошивок: 1" in _upload(client, _image())
     assert "уже загружена" in _upload(client, _image())
     row = db.query(ModuleFirmware).one()
     assert (row.kind, row.version) == ("boiler", "1.1.0")
@@ -585,7 +585,7 @@ def test_build_guide_for_every_member(client, db, garage):
     assert client.get("/garage-modules/build/gate").status_code == 404
     db.add(ModuleFirmware(kind="boiler", version="1.1.0", size=1, image=_image(), sha256="0" * 64))
     db.commit()
-    assert "1.1.0-full.bin" in client.get("/garage-modules/build/boiler").get_data(as_text=True)
+    assert "1.1.0-s2mini-full.bin" in client.get("/garage-modules/build/boiler").get_data(as_text=True)
     data = client.get("/garage-modules/build/boiler/firmware.bin").data
     # загрузчик ESP32-S2 — с 0x1000, таблица разделов — с 0x8000, приложение — с 0x10000
     assert data[0x1000] == 0xE9 and data[0x8000:0x8002] == b"\xaa\x50" and data[0x10000:] == _image()

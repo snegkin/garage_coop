@@ -1,22 +1,20 @@
-// Модуль «Твердотопливный котёл» — WeMos S2 Mini (ESP32-S2).
+// Модуль «Твердотопливный котёл» на платах с ESP32, выводы — pins.h.
 // Подключение и настройка — firmware/README.md.
 #include <GarageNode.h>
-#include <OneWire.h>
 #include <Preferences.h>
-#include <esp_task_wdt.h>
 
 #include "boiler_logic.h"
+#include "bus.h"
+#include "pins.h"
 
-GARAGE_MODULE("boiler", "1.5.0")
+GARAGE_MODULE("boiler", "1.6.0")
 
 namespace {
-constexpr int PIN_SENSORS = 16;   // шина DS18B20
-constexpr int PIN_PUMP = 18;      // реле насоса
-constexpr int PIN_FAN[boiler::MAX_SPEEDS] = {33, 35, 37, 38, 40};  // реле скоростей
-constexpr int PIN_EXTRA[boiler::MAX_EXTRA] = {9, 11, 12};  // реле насосов 2–4
+// PIN_SENSORS — шина DS18B20; PIN_PUMP, PIN_FAN, PIN_EXTRA — реле насоса, скоростей и насосов 2–4;
+// PIN_PRESSURE — датчики 0,5–4,5 В через делители 1:2; PIN_FLOW — реле или счётчик протока, замыкает на GND
 constexpr int MAX_PRESSURE = 3;
-constexpr int PIN_PRESSURE[MAX_PRESSURE] = {3, 5, 7};  // датчики 0,5–4,5 В через делители 1:2, только ADC1
-constexpr int PIN_FLOW = 39;      // реле или счётчик протока, замыкает на GND
+static_assert(sizeof PIN_FAN == boiler::MAX_SPEEDS * sizeof(int) && sizeof PIN_EXTRA == boiler::MAX_EXTRA * sizeof(int) &&
+              sizeof PIN_PRESSURE == MAX_PRESSURE * sizeof(int), "pins.h");
 constexpr uint32_t STEP_MS = 1000;
 constexpr int MAX_SENSORS = 8;
 
@@ -374,8 +372,7 @@ void setup() {
   scanBus();
   pinMode(PIN_FLOW, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_FLOW), onPulse, FALLING);
-  esp_task_wdt_init(20, true);  // управление зависло — перезагрузка
-  esp_task_wdt_add(nullptr);
+  board::watchdog(20);  // управление зависло — перезагрузка
 }
 
 void loop() {

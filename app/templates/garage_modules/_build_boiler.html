@@ -27,11 +27,12 @@
 </ul>
 <form class="row g-3 align-items-end mb-3 d-print-none" data-build-form data-no-ajax>
   <input type="hidden" name="heating" value="{{ build.heating }}">
+  {% include "garage_modules/_build_board.html" %}
   {{ choice("pumps", "Дополнительных насосов", ((0, "нет"), (1, "1"), (2, "2"), (3, "3")), build.pumps) }}
   {{ choice("pressure", "Датчиков давления", ((0, "нет"), (1, "1"), (2, "2: до и после фильтра"), (3, "3: и на подаче")), build.pressure) }}
   {{ choice("flow", "Датчик протока", (("none", "нет"), ("contact", "реле, контакт"), ("pulse", "счётчик импульсов")), build.flow) }}
 </form>
-<p class="d-none d-print-block"><strong>{{ heating_names[build.heating] }}</strong>; дополнительных насосов: {{ build.pumps }}; датчиков давления: {{ build.pressure }}; датчик протока: {{ {"none": "нет", "contact": "реле", "pulse": "счётчик импульсов"}[build.flow] }}.</p>
+<p class="d-none d-print-block"><strong>{{ heating_names[build.heating] }}</strong>; плата {{ board.label }}; дополнительных насосов: {{ build.pumps }}; датчиков давления: {{ build.pressure }}; датчик протока: {{ {"none": "нет", "contact": "реле", "pulse": "счётчик импульсов"}[build.flow] }}.</p>
 
 <p>Модуль сам включает циркуляционные насосы{{ " и выбирает скорость тепловентилятора" if fan }} по температуре котла. Настройки, температуры и тревоги — на странице гаража, вкладка «Автоматика».</p>
 <div class="alert alert-warning">
@@ -39,13 +40,15 @@
   Модуль не заменяет предохранительный клапан котла. Без электричества насос стоит — нужен ИБП с чистой синусоидой или контур с естественной циркуляцией.
 </div>
 
+{% include "garage_modules/_build_board_note.html" %}
+
 <div class="build-first">
 <h4>1. Низкое напряжение</h4>
 {{ drawing("low", "Схема: питание, датчики температуры и входы реле") }}
 </div>
 <ul>
   <li>Красный — +5 и 3,3 В, чёрный — общий минус, оранжевый — сигналы. Соединение — только где точка.</li>
-  <li>Датчиков от одного до восьми, все на выводе 16, R5 один на всех. Модуль различает их по заводским номерам: адреса задавать не нужно, порядок не важен.</li>
+  <li>Датчиков от одного до восьми, все на выводе {{ pins.sensors }}, R5 один на всех. Модуль различает их по заводским номерам: адреса задавать не нужно, порядок не важен.</li>
   <li>Обязателен только датчик котла.</li>
 </ul>
 
@@ -93,10 +96,10 @@
   <div class="col-lg-6">
     <h4>3. Детали</h4>
     {{ table((
-      ("Плата", "WeMos (LOLIN) S2 Mini, ESP32-S2"),
+      ("Плата", "WeMos (LOLIN) S2 Mini, ESP32-S2" if build.has_layout else board.label ~ ", " ~ board.chip_label),
       ("Датчики", "DS18B20 в гильзе, до " ~ build.sensors|length ~ " шт. по схеме; у котла — с силиконовым кабелем, ПВХ не выдержит"),
       ("Реле", ("два модуля" if build.second_relay else "модуль") ~ " на 4 канала, 5 В, с оптопарами, High/Low Level Trigger, реле 10 А 250 В~; занято реле: " ~ count),
-      ("Блок питания", "5 В, 2 А; вместо него подойдёт зарядка 5 В, 2 А в разъём Type-C платы, тогда клемма «От блока 5 В» остаётся пустой"),
+      ("Блок питания", "5 В, 2 А; вместо него подойдёт зарядка 5 В, 2 А в разъём USB платы" ~ (", тогда клемма «От блока 5 В» остаётся пустой" if build.has_layout else "")),
       ("R5", "4,7 кОм"),
       ("C5", "1000 мкФ, от 10 В"),
       (["", "R9, R10", "R9, R10, R12, R13", "R9, R10, R12–R15"][build.pressure], "по 10 кОм" if build.pressure),
@@ -110,24 +113,25 @@
       ("SA1", "кулачковый переключатель на 2 положения без нуля, " ~ ("2 полюса" if fan else "1 полюс") ~ ", от 10 А"),
       ("SA2", "переключатель скоростей, например LW26" if fan),
       ("Для платы", "макетная плата 7×9 см, не меньше 30×24 отверстий; однорядные гнёзда PBS 1×8 — 2 шт.; клеммы 5,08 мм: на 3 контакта — "
-        ~ (4 + fan|int + build.pressure + flow|int + (1 if build.pumps else 0)) ~ " шт., на 2 контакта — " ~ (1 + build.second_relay|int) ~ " шт."),
+        ~ (4 + fan|int + build.pressure + flow|int + (1 if build.pumps else 0)) ~ " шт., на 2 контакта — " ~ (1 + build.second_relay|int) ~ " шт." if build.has_layout else
+        "макетная плата, гнёзда PBS под оба ряда выводов, клеммы 5,08 мм"),
       ("Прочее", "пластиковый корпус, клеммник, термоусадка, провод 230 В от 0,75 мм²"),
     )) }}
   </div>
   <div class="col-lg-6">
     <h4>4. Соединения</h4>
     <div class="table-responsive"><table class="table table-sm" data-no-export>
-      <thead><tr><th>Клемма платы</th><th>Куда</th><th>Вывод WeMos</th></tr></thead>
+      <thead><tr><th>Клемма</th><th>Куда</th><th>Вывод {{ board.label }}</th></tr></thead>
       <tbody>
-        <tr><td>3V3, данные, GND</td><td>датчики температуры</td><td>3V3, 16, GND</td></tr>
+        <tr><td>3V3, данные, GND</td><td>датчики температуры</td><td>3V3, {{ pins.sensors }}, GND</td></tr>
         {% for module, input, relay, pin, what in relays %}
-        <tr><td>{{ input if pin in ("33", "35", "37", "18") else pin }}</td><td>{{ input }}{{ " модуля " ~ module if build.second_relay }} — {{ relay }}, {{ what }}</td><td>{{ pin }}</td></tr>
+        <tr><td>{{ pin if build.has_layout and (relay in ("K5", "K6", "K7") or not fan and relay != "K4") else input }}</td><td>{{ input }}{{ " модуля " ~ module if build.second_relay }} — {{ relay }}, {{ what }}</td><td>{{ pin }}</td></tr>
         {% endfor %}
-        <tr><td>DC+, DC−</td><td>питание модуля реле{{ " 1" if build.second_relay }}</td><td>VBUS, GND</td></tr>
-        {% if build.second_relay %}<tr><td>DC+, DC− у нижнего края</td><td>питание модуля реле 2</td><td>VBUS, GND</td></tr>{% endif %}
-        {% for n in range(build.pressure) %}<tr><td>Давление {{ n + 1 }}: +5 В, сигнал, GND</td><td>датчик давления {{ ["до фильтра" if build.pressure > 1 else "", "после фильтра", "на подаче"][n] }}</td><td>VBUS, {{ (3, 5, 7)[n] }}, GND</td></tr>{% endfor %}
-        {% if flow %}<tr><td>Проток: {{ "сигнал, GND" if build.flow == "contact" else "+5 В, сигнал, GND" }}</td><td>датчик протока</td><td>{{ "39, GND" if build.flow == "contact" else "VBUS, 39, GND" }}</td></tr>{% endif %}
-        <tr><td>+5 В, −</td><td>блок питания</td><td>VBUS, GND</td></tr>
+        <tr><td>DC+, DC−</td><td>питание модуля реле{{ " 1" if build.second_relay }}</td><td>{{ board.power }}, GND</td></tr>
+        {% if build.second_relay %}<tr><td>DC+, DC−{{ " у нижнего края" if build.has_layout }}</td><td>питание модуля реле 2</td><td>{{ board.power }}, GND</td></tr>{% endif %}
+        {% for n in range(build.pressure) %}<tr><td>Давление {{ n + 1 }}: +5 В, сигнал, GND</td><td>датчик давления {{ ["до фильтра" if build.pressure > 1 else "", "после фильтра", "на подаче"][n] }}</td><td>{{ board.power }}, {{ pins.pressure[n] }}, GND</td></tr>{% endfor %}
+        {% if flow %}<tr><td>Проток: {{ "сигнал, GND" if build.flow == "contact" else "+5 В, сигнал, GND" }}</td><td>датчик протока</td><td>{{ "" if build.flow == "contact" else board.power ~ ", " }}{{ pins.flow }}, GND</td></tr>{% endif %}
+        <tr><td>+5 В, −</td><td>блок питания</td><td>{{ board.power }}, GND</td></tr>
       </tbody>
     </table></div>
     {{ table((
@@ -142,6 +146,7 @@
   </div>
 </div>
 
+{% if build.has_layout %}
 <div class="build-sheet">
 <h4>5. Плата: сторона деталей</h4>
 <p class="small text-muted">Плата одна на все варианты. <strong>Бледное для вашего варианта не паять</strong>: понадобится — допаяете. 30×24 отверстия, шаг 2,54 мм, только низкое напряжение. Пунктир — провода с обратной стороны. У WeMos паять только крайние ряды выводов.{% if build.sensors|length > 3 %} Четвёртый и следующие датчики — параллельно любому из трёх.{% endif %}</p>
@@ -152,16 +157,20 @@
 <p class="small text-muted">Провод в изоляции. Дужка — скрещиваются без контакта, точка — спаяны. Тонкие серые провода не нужны.</p>
 {{ drawing("board-back", "Монтажная плата, вид со стороны пайки") }}
 </div>
+{% else %}
+<h4>5. Монтаж</h4>
+<p>Чертёж монтажной платы есть только для WeMos S2 Mini. Здесь паять по схемам 1{{ " и датчиков" if "loop" in schemes }} и таблице соединений: {{ board.label }} — в гнёзда, R5{{ ", делители давления" if build.pressure }}{{ ", R11 и VD1" if flow }} — рядом с ней, C5 — у ввода 5 В.</p>
+{% endif %}
 
 <div class="row g-4 build-sheet">
   <div class="col-lg-6">
     <h4>6. Пайка и проверка</h4>
     <ol>
-      <li>Впаять клеммы, гнёзда, резисторы{{ " и VD1 полоской к клемме" if flow }}, затем C5 — плюсом к {{ hole(24, 20) }}. Провода — по чертежу со стороны пайки; +5 В и минус — 0,5 мм².</li>
-      <li>Без WeMos прозвонить: «+5 В» с «−», «3V3» с GND, «данные» с GND — короткого замыкания нет.</li>
-      <li>Подать 5 В без WeMos: между {{ hole(20, 20) }} (плюс) и {{ hole(20, 19) }} — от 4,8 до 5,2 В.</li>
-      {% if build.pressure %}<li>Подать 5 В на клемму «сигнал» давления: {% for n in range(build.pressure) %}{% if build.pressure > 1 %}{{ n + 1 }}-го датчика — {% endif %}на {{ hole(11, 14 + n) }}{{ ", " if not loop.last }}{% endfor %} должно быть около 2,5 В, не больше 2,7.</li>{% endif %}
-      <li>Отключить питание, вставить WeMos портом USB к краю платы.</li>
+      <li>Впаять клеммы, гнёзда, резисторы{{ " и VD1 полоской к клемме" if flow }}, затем C5 — {{ "плюсом к " ~ hole(24, 20) ~ ". Провода — по чертежу со стороны пайки" if build.has_layout else "плюсом к +5 В. Провода — по таблице соединений" }}; +5 В и минус — 0,5 мм².</li>
+      <li>Без {{ board.label }} прозвонить: «+5 В» с «−», «3V3» с GND, «данные» с GND — короткого замыкания нет.</li>
+      <li>Подать 5 В без {{ board.label }}: между {% if build.has_layout %}{{ hole(20, 20) }} (плюс) и {{ hole(20, 19) }}{% else %}гнёздами {{ board.power }} и GND{% endif %} — от 4,8 до 5,2 В.</li>
+      {% if build.pressure %}<li>Подать 5 В на клемму «сигнал» давления: {% for n in range(build.pressure) %}{% if build.pressure > 1 %}{{ n + 1 }}-го датчика — {% endif %}на {{ hole(11, 14 + n) if build.has_layout else "гнезде " ~ pins.pressure[n] }}{{ ", " if not loop.last }}{% endfor %} должно быть около 2,5 В, не больше 2,7.</li>{% endif %}
+      <li>Отключить питание, вставить {{ board.label }}{{ " портом USB к краю платы" if build.has_layout }}.</li>
     </ol>
     <p>При питании от блока не подключать USB к компьютеру: встретятся два источника 5 В.</p>
   </div>
@@ -181,7 +190,7 @@
   <li>В настройках модуля (меню «⋮» → «Настройки»): «Что греет котёл» — «{{ heating_names[build.heating] }}», дополнительных насосов добавить — {{ build.pumps }}{% if build.pressure %}, датчиков давления — {{ build.pressure }} (датчик 1 — {{ "«До фильтра», 2 — «После фильтра»" if build.pressure > 1 else "«Система»" }}{{ ", 3 — «Подача»" if build.pressure > 2 }}) и их предел{% endif %}{% if flow %}, «Датчик протока» — {{ "реле протока" if build.flow == "contact" else "счётчик импульсов" }}{% endif %}.</li>
   <li>Добавить датчики температуры и указать их места. Чтобы узнать, где какой, согреть датчик в руке: температуры видны на странице и обновляются сами.</li>
   <li>Снять «Реле включаются низким уровнем», включить «Насосы через нормально замкнутый контакт».</li>
-  <li>В ручном режиме раз по двадцать включить {{ "каждую скорость и " if fan }}каждый насос: реле должны чётко щёлкать{{ ", два реле скоростей вместе — никогда" if fan }}. Срабатывают не всегда — нужна плата ULN2003 между WeMos и реле, тогда перемычки реле — в Low.</li>
+  <li>В ручном режиме раз по двадцать включить {{ "каждую скорость и " if fan }}каждый насос: реле должны чётко щёлкать{{ ", два реле скоростей вместе — никогда" if fan }}. Срабатывают не всегда — нужна плата ULN2003 между {{ board.label }} и реле, тогда перемычки реле — в Low.</li>
   <li>Датчиков много или кабели длинные, и часть пропадает — вместо R5 поставить 2,2 кОм.</li>
   {% if build.pressure > 1 %}<li>После запуска отопления, пока сетка чистая: насосы постояли минуту, поработали пару минут — нажать под схемой «Фильтр чистый — запомнить».</li>{% endif %}
   <li>Выдернуть датчик котла: через 10 секунд должна появиться тревога, {{ "насосы и вентилятор" if fan else "насосы" }} — включиться.</li>

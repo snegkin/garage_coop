@@ -21,13 +21,13 @@ struct Calibration {
 
   // main — 24 байта с 0x88
   void parse(const uint8_t* main) {
-    auto word = [&](int i) { return static_cast<uint16_t>(main[i] | main[i + 1] << 8); };
-    t1 = word(0);
-    t2 = word(2);
-    t3 = word(4);
-    p1 = word(6);
+    auto u16 = [&](int i) { return static_cast<uint16_t>(main[i] | main[i + 1] << 8); };
+    t1 = u16(0);
+    t2 = u16(2);
+    t3 = u16(4);
+    p1 = u16(6);
     int16_t* p[] = {&p2, &p3, &p4, &p5, &p6, &p7, &p8, &p9};
-    for (int i = 0; i < 8; i++) *p[i] = word(8 + i * 2);
+    for (int i = 0; i < 8; i++) *p[i] = u16(8 + i * 2);
   }
   // first — 0xA1, rest — 7 байт с 0xE1; только BME280
   void parseHumidity(uint8_t first, const uint8_t* rest) {

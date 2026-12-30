@@ -1,26 +1,21 @@
-// Модуль «Погода» — BMP280 или BME280 на WeMos S2 Mini (ESP32-S2).
+// Модуль «Погода» — BMP280 или BME280, выводы — pins.h.
 // Показания — на сайт кооператива и, по желанию, прямо на narodmon.ru.
 // Подключение и настройка — firmware/README.md.
 #include <GarageNode.h>
 #include <WiFi.h>
 #include <Wire.h>
-#include <driver/rtc_io.h>
-#include <esp_sleep.h>
-#include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <time.h>
 
 #include "bme280.h"
 #include "narodmon.h"
+#include "pins.h"
 #include "sleep_plan.h"
 
 GARAGE_MODULE("weather", "1.0.0")
 
 namespace {
-constexpr int PIN_SDA = 33, PIN_SCL = 35;
-constexpr int PIN_BATTERY = 7;           // через делитель, до 2,5 В, только ADC1
-constexpr int PIN_LED = 15;
-constexpr gpio_num_t PIN_BUTTON = GPIO_NUM_0;
+// PIN_SDA, PIN_SCL — датчик; PIN_BATTERY — через делитель, до 2,5 В; PIN_WAKE — кнопка, которая будит
 constexpr uint32_t MEASURE_MS = 10000;  // чаще датчик греет сам себя
 constexpr int MAX_MISSES = 3;           // неудач подряд — датчик пропал
 constexpr uint32_t FIRST_SEND_S = 60, RETRY_S = 60, FLAT_SLEEP_S = 3600;
@@ -198,20 +193,13 @@ void readBattery() {
   battery.is_flat = battery.on && battery.volts > 2 && battery.volts < battery.stop;
 }
 
-void deepSleep(uint32_t seconds) {
-  // Кнопка «0» будит сразу: короткое нажатие — измерить и отправить, 5 секунд — настройка.
-  rtc_gpio_pulldown_dis(PIN_BUTTON);
-  rtc_gpio_pullup_en(PIN_BUTTON);
-  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-  esp_sleep_enable_ext0_wakeup(PIN_BUTTON, 0);
-  esp_sleep_enable_timer_wakeup(seconds * 1000000ull);
-  esp_deep_sleep_start();
-}
+// Кнопка будит сразу: короткое нажатие — измерить и отправить, 5 секунд — настройка.
+void deepSleep(uint32_t seconds) { board::deepSleep(PIN_WAKE, seconds); }
 
 void goToSleep() {
   kept.fails = node.settled() ? 0 : kept.fails + 1;
   kept.flat = battery.is_flat;
-  digitalWrite(PIN_LED, LOW);
+  board::led(false);
   esp_wifi_stop();
   deepSleep(kept.flat ? FLAT_SLEEP_S : sleep_plan::seconds(battery.every_min, kept.fails));
 }
@@ -287,12 +275,11 @@ void publish() {
 }  // namespace
 
 void setup() {
-  rtc_gpio_deinit(PIN_BUTTON);  // после сна вывод занят пробуждением
+  board::releaseWakePin(PIN_WAKE);
   checkFlat();
   Serial.begin(115200);
-  node.begin(GARAGE_MODULE_MARK);
-  esp_task_wdt_init(60, true);  // с запасом на поиск адреса и ответ narodmon
-  esp_task_wdt_add(nullptr);
+  node.begin(GARAGE_MODULE_MARK, PIN_WAKE == board::BUTTON ? -1 : PIN_WAKE);
+  board::watchdog(60);  // с запасом на поиск адреса и ответ narodmon
 }
 
 void loop() {
@@ -322,6 +309,6 @@ void loop() {
     sendNarodmon();
     publish();
   }
-  if (battery.on && !reboot_at && digitalRead(PIN_BUTTON) == HIGH && node.readyToSleep()) goToSleep();
+  if (battery.on && !reboot_at && !node.buttonPressed() && node.readyToSleep()) goToSleep();
   delay(20);
 }

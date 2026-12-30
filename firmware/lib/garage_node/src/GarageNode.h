@@ -15,20 +15,24 @@
 
 #include <vector>
 
+#include "board.h"
 #include "net_picker.h"
 
-// Метка в образе: по ней сайт узнаёт вид модуля и версию загруженной прошивки
+// Метка в образе: по ней сайт узнаёт вид модуля, версию и плату загруженной прошивки
 // (app/garage_modules.py: parse_image).
 #define GARAGE_MODULE(kind, version) \
-  extern const char GARAGE_MODULE_MARK[] = "GARAGE-MODULE|" kind "|" version "|";
+  extern const char GARAGE_MODULE_MARK[] = "GARAGE-MODULE|" kind "|" version "|" BOARD_CODE "|";
 
 class GarageNode {
  public:
-  // mark — GARAGE_MODULE_MARK
-  void begin(const char* mark);
+  // mark — GARAGE_MODULE_MARK; extra_button — вывод отдельной кнопки на GND, -1 — нет
+  void begin(const char* mark, int extra_button = -1);
 
   // Всё ниже вызывается из loop().
-  void handleButton();                 // кнопка «0»: удержание 5 с — режим настройки
+  void handleButton();                 // кнопка платы: удержание 5 с — режим настройки
+  bool buttonPressed() const {
+    return digitalRead(board::BUTTON) == LOW || (extra_button_ >= 0 && digitalRead(extra_button_) == LOW);
+  }
   void publish(JsonDocument& state);   // состояние для сайта (уйдёт с ближайшим обменом)
   bool takeConfig(JsonDocument& out);  // true — пришли новые настройки (и один раз при старте)
   // Для сна между обменами: всё, что нужно было, сделано — или связи нет слишком долго.
@@ -66,12 +70,13 @@ class GarageNode {
     String ssid, pass, error;          // error — почему не подошла: password, wifi, site
   };
   std::vector<Network> networks_;
+  int extra_button_ = -1;
   uint32_t wifi_id_ = 0;               // последняя выполненная команда сайта
   NetPicker picker_;
 
   Preferences prefs_;
   WiFiClientSecure tls_;
-  HTTPClient http_;                    // общий: соединение держится между обменами, TLS на S2 — секунды
+  HTTPClient http_;                    // общий: соединение держится между обменами, TLS на одноядерных платах — секунды
   SemaphoreHandle_t lock_ = nullptr;
   String kind_, version_, uid_;
   String host_, host_typed_, token_, code_, portal_error_, update_error_, failed_sha_;

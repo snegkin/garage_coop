@@ -14,8 +14,8 @@
 странице настройки модуля → модуль меняет код на токен. Настройки вида —
 app/module_kinds.py.
 
-Прошивки: админ загружает .bin (страница «Прошивки модулей»), вид и версия
-берутся из метки внутри образа. Обновление запускает только хозяин.
+Прошивки: админ загружает .bin (страница «Прошивки модулей»), вид, версия и
+плата (app/module_boards.py) берутся из метки внутри образа. Обновление запускает только хозяин.
 """
 import datetime as dt
 import hashlib
@@ -26,7 +26,7 @@ import secrets
 
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
-from . import audit, database, features, module_history, module_wifi
+from . import audit, database, features, module_boards, module_history, module_wifi
 from .auth import admin_required, login_required
 from .chat_markup import display_url
 from .i18n import get_locale, translate as _
@@ -44,11 +44,10 @@ PAIR_TTL = dt.timedelta(hours=1)
 MANUAL_HOURS = (1, 4, 12)
 MAX_PER_GARAGE = 10
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # без похожих 0/O, 1/I/L
-IMAGE_MARK = re.compile(rb"GARAGE-MODULE\|([a-z0-9_]{1,20})\|([0-9][0-9.]{0,18})\|")
-ESP32_S2_CHIP_ID = 2
+IMAGE_MARK = re.compile(rb"GARAGE-MODULE\|([a-z0-9_]{1,20})\|([0-9][0-9.]{0,18})\|(?:([a-z0-9]{1,20})\|)?")
 # Загрузчик, таблица разделов и выбор раздела — всё, что в памяти чистой платы
-# лежит перед приложением (0x10000). Одинаково для всех модулей на ESP32-S2.
-IMAGE_BASE = pathlib.Path(__file__).parent / "firmware_base" / "esp32s2.bin"
+# лежит перед приложением (0x10000). Одинаково для всех модулей на одном чипе.
+IMAGE_BASE = pathlib.Path(__file__).parent / "firmware_base"
 
 
 def digest(secret: str) -> str:
@@ -90,8 +89,8 @@ def manual_of(module: GarageModule, now: dt.datetime) -> tuple[dict | None, int]
     return json.loads(module.manual), int((module.manual_until - now).total_seconds())
 
 
-def latest_firmware(kind: str) -> ModuleFirmware | None:
-    rows = database.db_session.query(ModuleFirmware).filter_by(kind=kind).all()
+def latest_firmware(kind: str, board: str) -> ModuleFirmware | None:
+    rows = database.db_session.query(ModuleFirmware).filter_by(kind=kind, board=board).all()
     return max(rows, key=lambda fw: version_key(fw.version), default=None)
 
 
@@ -108,7 +107,7 @@ def card_context(module: GarageModule) -> dict:
     config = config_of(module)
     state = json.loads(module.state) if module.state else None
     manual, manual_left = manual_of(module, now)
-    firmware = latest_firmware(module.kind)
+    firmware = latest_firmware(module.kind, module.board)
     temps = {item["id"]: item["t"] for item in (state or {}).get("sensors", ())}
     return {
         # кириллический домен — буквами, а не xn--…: его вводят с телефона руками
@@ -321,7 +320,7 @@ def set_manual(module_id):
 @login_required
 def request_update(module_id):
     module = _module(module_id)
-    firmware = latest_firmware(module.kind)
+    firmware = latest_firmware(module.kind, module.board)
     if firmware is not None and version_key(firmware.version) > version_key(module.version):
         module.update_firmware_id = firmware.id
         module.update_sent = False
@@ -367,12 +366,14 @@ def _guide_kind(code: str):
 @login_required
 def build_guide(code):
     kind = _guide_kind(code)
+    board = module_boards.parse(code, request.args.get("board"))
     variant = {}
     if kind.drawings:
         build = kind.drawings.parse(request.args)
         variant = {"build": build, "heating_names": kind.drawings.HEATING, "hole": kind.drawings.hole,
                    "schemes": ["low", "mains", *(["loop"] if build.pressure or build.flow != "none" else [])]}
-    return render_template("garage_modules/build.html", kind=kind, firmware=latest_firmware(kind.code), **variant)
+    return render_template("garage_modules/build.html", kind=kind, board=board, pins=board.pins[code],
+                           boards=module_boards.for_kind(code), firmware=latest_firmware(code, board.code), **variant)
 
 
 @bp.route("/build/<code>/<name>.svg")
@@ -381,18 +382,22 @@ def build_drawing(code, name):
     drawings = _guide_kind(code).drawings
     if drawings is None or name not in drawings.DRAWINGS:
         abort(404)
-    return Response(drawings.draw(name, drawings.parse(request.args)), mimetype="image/svg+xml")
+    build = drawings.parse(request.args)
+    if name.startswith("board-") and not build.has_layout:
+        abort(404)
+    return Response(drawings.draw(name, build), mimetype="image/svg+xml")
 
 
 @bp.route("/build/<code>/firmware.bin")
 @login_required
 def build_image(code):
     """Полный образ для чистой платы, записывается с адреса 0."""
-    firmware = latest_firmware(_guide_kind(code).code)
+    board = module_boards.parse(_guide_kind(code).code, request.args.get("board"))
+    firmware = latest_firmware(code, board.code)
     if firmware is None:
         abort(404)
-    name = f"{firmware.kind}-{firmware.version}-full.bin"
-    return Response(IMAGE_BASE.read_bytes() + firmware.image, mimetype="application/octet-stream",
+    name = f"{firmware.kind}-{firmware.version}-{board.code}-full.bin"
+    return Response((IMAGE_BASE / f"{board.chip}.bin").read_bytes() + firmware.image, mimetype="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
@@ -400,45 +405,57 @@ def build_image(code):
 # Библиотека прошивок
 # ---------------------------------------------------------------------------
 
-def parse_image(data: bytes) -> tuple[str, str] | None:
-    """(вид, версия) из образа прошивки ESP32-S2 или None, если это не он."""
-    if len(data) < 1024 or data[0] != 0xE9 or int.from_bytes(data[12:14], "little") != ESP32_S2_CHIP_ID:
+def parse_image(data: bytes) -> tuple[str, str, str] | None:
+    """(вид, версия, плата) из образа прошивки или None, если это не он."""
+    if len(data) < 1024 or data[0] != 0xE9:
         return None
-    marks = {(kind.decode(), version.decode()) for kind, version in IMAGE_MARK.findall(data)}
-    return marks.pop() if len(marks) == 1 else None
+    marks = {tuple(part.decode() for part in mark) for mark in IMAGE_MARK.findall(data)}
+    if len(marks) != 1:
+        return None
+    kind, version, code = marks.pop()
+    board = module_boards.BOARDS.get(code or module_boards.DEFAULT)
+    if kind not in KINDS or board is None or kind not in board.pins or int.from_bytes(data[12:14], "little") != board.chip_id:
+        return None
+    return kind, version, board.code
 
 
 @bp.route("/firmware/")
 @admin_required
 def firmware_page():
     rows = database.db_session.query(ModuleFirmware).all()
-    rows.sort(key=lambda fw: (fw.kind, version_key(fw.version)), reverse=True)
-    return render_template("garage_modules/firmware.html", rows=rows, kinds=KINDS)
+    rows.sort(key=lambda fw: (fw.kind, version_key(fw.version), fw.board), reverse=True)
+    return render_template("garage_modules/firmware.html", rows=rows, kinds=KINDS, boards=module_boards.BOARDS)
 
 
 @bp.route("/firmware/", methods=["POST"])
 @admin_required
 def firmware_upload():
-    upload = request.files.get("file")
-    data = upload.read() if upload else b""
-    parsed = parse_image(data)
-    if parsed is None or parsed[0] not in KINDS:
-        flash(_("Это не прошивка модуля: нужен firmware.bin, собранный из каталога firmware."), "danger")
-        return redirect(url_for("garage_modules.firmware_page"))
-    kind, version = parsed
-    if database.db_session.query(ModuleFirmware).filter_by(kind=kind, version=version).count():
-        flash(_("Версия {version} уже загружена — у новой прошивки должен быть новый номер.", version=version), "warning")
-        return redirect(url_for("garage_modules.firmware_page"))
-    row = ModuleFirmware(kind=kind, version=version, size=len(data), image=data,
-                         sha256=hashlib.sha256(data).hexdigest(), notes=(request.form.get("notes") or "").strip() or None)
-    newest = latest_firmware(kind)
-    if newest is None or version_key(version) > version_key(newest.version):
-        # прежняя неудача к новой версии не относится — автообновление может попробовать снова
-        database.db_session.query(GarageModule).filter_by(kind=kind).update({"update_error": None})
-    database.db_session.add(row)
-    audit.record("module_firmware.upload", f"Загружена прошивка «{KINDS[kind].label}» {version}")
-    database.db_session.commit()
-    flash(_("Прошивка загружена."), "success")
+    """Файлов может быть несколько: у новой версии — свой для каждой платы."""
+    notes, loaded = (request.form.get("notes") or "").strip() or None, 0
+    for upload in request.files.getlist("file"):
+        data = upload.read()
+        parsed = parse_image(data)
+        if parsed is None:
+            flash(_("{file}: это не прошивка модуля, нужен файл из firmware/dist.", file=upload.filename), "danger")
+            continue
+        kind, version, board = parsed
+        name = f"{_(KINDS[kind].label)} {version}, {module_boards.BOARDS[board].label}"
+        if database.db_session.query(ModuleFirmware).filter_by(kind=kind, version=version, board=board).count():
+            flash(_("{name}: уже загружена — у новой прошивки должен быть новый номер.", name=name), "warning")
+            continue
+        newest = latest_firmware(kind, board)
+        if newest is None or version_key(version) > version_key(newest.version):
+            # прежняя неудача к новой версии не относится — автообновление может попробовать снова
+            database.db_session.query(GarageModule).filter_by(kind=kind, board=board).update({"update_error": None})
+        database.db_session.add(ModuleFirmware(kind=kind, board=board, version=version, size=len(data), image=data,
+                                               sha256=hashlib.sha256(data).hexdigest(), notes=notes))
+        database.db_session.flush()
+        audit.record("module_firmware.upload",
+                     f"Загружена прошивка «{KINDS[kind].label}» {version}, {module_boards.BOARDS[board].label}")
+        loaded += 1
+    if loaded:
+        database.db_session.commit()
+        flash(_("Загружено прошивок: {n}", n=loaded), "success")
     return redirect(url_for("garage_modules.firmware_page"))
 
 
@@ -448,7 +465,7 @@ def firmware_delete(firmware_id):
     row = database.db_session.get(ModuleFirmware, firmware_id)
     if row is None:
         abort(404)
-    audit.record("module_firmware.delete", f"Удалена прошивка «{row.kind}» {row.version}")
+    audit.record("module_firmware.delete", f"Удалена прошивка «{row.kind}» {row.version}, {row.board}")
     database.db_session.delete(row)
     database.db_session.commit()
     flash(_("Прошивка удалена."), "success")

@@ -2,9 +2,9 @@
 API модулей автоматики (firmware/lib/garage_node). Без сессии и CSRF:
 подлинность — Bearer-токен модуля, выданный в обмен на одноразовый код.
 
-POST /device-api/pair  {code, uid, kind, version} -> {token}
+POST /device-api/pair  {code, uid, kind, version, board} -> {token}
      403 — код неверный или просрочен, 409 — код для модуля другого вида
-POST /device-api/sync  {version, uid, config_rev, rssi, state, update_error, …}
+POST /device-api/sync  {version, board, uid, config_rev, rssi, state, update_error, …}
      -> {config_rev, manual, poll[, config][, update][, wifi]}
 GET  /device-api/firmware/<id> — образ, только назначенный этому модулю
 """
@@ -14,7 +14,7 @@ import secrets
 
 from flask import Blueprint, Response, abort, jsonify, request
 
-from . import database, module_history, module_wifi, notifications
+from . import database, module_boards, module_history, module_wifi, notifications
 from .garage_modules import FAST_POLL, IDLE_POLL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, online_ttl, version_key
 from .models import GarageModule, User
 from .module_kinds import KINDS
@@ -61,6 +61,8 @@ def pair():
     module.pair_code_hash = module.pair_expires_at = None
     module.uid = _text(data, "uid", 20)
     module.version = _text(data, "version", 20)
+    module.board = _text(data, "board", 20) or module_boards.DEFAULT
+    module.update_firmware_id = module.update_error = None      # назначенное прежней плате новой может не подойти
     module.device_rev = 0
     module_wifi.reset(module)
     module.seen_at = now
@@ -96,7 +98,7 @@ def _auto_update(module: GarageModule, state: dict) -> None:
     if (module.update_firmware_id or module.update_error or not config_of(module).get("auto_update")
             or not KINDS[module.kind].is_idle(state)):
         return
-    firmware = latest_firmware(module.kind)
+    firmware = latest_firmware(module.kind, module.board)
     if firmware is not None and version_key(firmware.version) > version_key(module.version):
         module.update_firmware = firmware
         module.update_sent = False
@@ -106,7 +108,7 @@ def _update_offer(module: GarageModule, error: str | None) -> dict | None:
     firmware = module.update_firmware
     if firmware is None:
         return None
-    if firmware.version == module.version:
+    if firmware.version == module.version or firmware.board != module.board:
         module.update_firmware_id = None
         module.update_error = None
         return None
@@ -140,6 +142,7 @@ def sync():
         link.append((now, "version", version))
     module.seen_at = now
     module.version = version
+    module.board = _text(data, "board", 20) or module.board
     rssi, rev = data.get("rssi"), data.get("config_rev")
     module.rssi = rssi if isinstance(rssi, int) and -127 <= rssi <= 0 else None
     module.device_rev = rev if isinstance(rev, int) and 0 <= rev <= module.config_rev else 0
@@ -171,7 +174,7 @@ def firmware(firmware_id):
     module = _authenticated()
     if module is None:
         return jsonify(error="unauthorized"), 401
-    if module.update_firmware_id != firmware_id:
+    if module.update_firmware_id != firmware_id or module.update_firmware.board != module.board:
         abort(404)
     image = module.update_firmware.image
     module.update_sent = True

@@ -69,7 +69,8 @@ class FakeMax:
         return FakeResponse(200, {})
 
     def upload(self, url, files=None, headers=None, timeout=None, verify=None):
-        name, fh = files["data"]
+        name, fh, mime = files["data"]
+        assert mime  # без типа файла MAX отвечает 403
         self.uploads.append((url, name, fh.read()))
         kind = url.split("/")[-2]
         if kind == "image":

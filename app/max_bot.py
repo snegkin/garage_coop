@@ -29,6 +29,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import mimetypes
 import os
 import tempfile
 import time
@@ -223,7 +224,9 @@ def upload(settings: MaxSettings, kind: str, filename: str, path: str) -> str:
         raise MaxError(f"MAX: не выдан адрес загрузки ({info})")
     try:
         with open(path, "rb") as fh:
-            resp = requests.post(url, files={"data": (filename, fh)},
+            # Без Content-Type у части сервер загрузки MAX отвечает 403.
+            mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            resp = requests.post(url, files={"data": (filename, fh, mime)},
                                  headers={"Authorization": _token(settings)},
                                  timeout=UPLOAD_TIMEOUT, verify=_verify())
     except requests.RequestException as exc:

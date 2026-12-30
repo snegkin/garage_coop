@@ -88,6 +88,8 @@ void setFan(int speed) {
 void setPumps(const boiler::Output& o) {
   relay(PIN_PUMP, o.pump_on != pump_nc);
   for (int i = 0; i < boiler::MAX_EXTRA; i++) relay(PIN_EXTRA[i], i < config.extra && o.extra_on[i] != pump_nc);
+  // ТЭН — всегда через нормально разомкнутый контакт: без питания модуля он выключен.
+  if (config.ten) relay(PIN_EXTRA[boiler::MAX_EXTRA - 1], o.heat);
 }
 
 void enableOutputs() {
@@ -193,6 +195,28 @@ float inlet() {
   return hottest;
 }
 
+// Самое холодное место системы отопления. Датчик воздуха и «другое» — не про воду.
+float coldest() {
+  float low = NAN;
+  for (int i = 0; i < place_count; i++) {
+    const String& at = places[i].place;
+    if (at != "supply" && at != "heater_in" && at != "heater_out" && at != "rad_in" && at != "rad_out") continue;
+    const float value = valueOf(places[i].name);
+    if (isnan(low) || value < low) low = value;
+  }
+  return low;
+}
+
+// Утечка или вода стоит при работающем насосе. Снимается, только когда проток
+// виден снова: в перерыве между прокачками тревоги о протоке нет.
+bool dry() {
+  static bool now = false;
+  const auto& loop = guard.alarms();
+  if (loop.low || loop.stalled) now = true;
+  else if (flow_kind == Flow::none || flowing) now = false;
+  return now;
+}
+
 void readFlow(float dt) {
   if (flow_kind == Flow::none) return;
   static uint32_t seen = 0;
@@ -290,6 +314,13 @@ void applyConfig(JsonDocument& doc) {
   c.overheat = doc["overheat"] | c.overheat;
   c.frost = doc["frost"] | c.frost;
   c.fail_stage = doc["fail_stage"] | c.fail_stage;
+  c.mix_every = (doc["mix_every"] | 20.0f) * 60;
+  c.mix_run = (doc["mix_run"] | 3.0f) * 60;
+  c.ten = doc["ten"] | false;
+  c.ten_on = doc["ten_on"] | c.ten_on;
+  c.ten_off = doc["ten_off"] | c.ten_off;
+  c.ten_max = doc["ten_max"] | c.ten_max;
+  c.ten_hold = (doc["ten_hold"] | 60.0f) * 60;
   c.draw_guard = doc["draw_guard"] | c.draw_guard;
   c.draw_drop = doc["draw_drop"] | c.draw_drop;
   c.draw_hold = doc["draw_hold"] | c.draw_hold;
@@ -338,13 +369,14 @@ void draw(bool valid, float t) {
   const auto& loop = guard.alarms();
   const std::pair<bool, const char*> alarms[] = {
       {output.overheat, "ПЕРЕГРЕВ"}, {output.runaway, "КОТЁЛ РАЗГОНЯЕТСЯ"}, {output.no_flow, "ТЕПЛО НЕ УХОДИТ"},
-      {output.sensor_fault, "НЕТ ДАТЧИКА ТЕМП."}, {output.frost, "МОЖЕТ ЗАМЁРЗНУТЬ"}, {loop.stalled, "НАСОС БЕЗ ПРОТОКА"},
+      {output.sensor_fault, "НЕТ ДАТЧИКА ТЕМП."}, {output.frost, "МОЖЕТ ЗАМЁРЗНУТЬ"}, {output.ten_fault, "ТЭН НЕ ГРЕЕТ"}, {loop.stalled, "НАСОС БЕЗ ПРОТОКА"},
       {loop.low, "НИЗКОЕ ДАВЛЕНИЕ"}, {loop.high, "ВЫСОКОЕ ДАВЛЕНИЕ"}, {loop.sensor, "НЕТ ДАТЧИКА ДАВЛ."},
       {filter.dirty(), "ЧИСТИТЬ ФИЛЬТР"}};
   for (const auto& alarm : alarms)
     if (alarm.first) page.lines.push_back(alarm.second);
   page.alarms = page.lines.size();
   page.big = valid ? screen::number(t, 1, "°") : "--";
+  if (output.heat) page.lines.push_back("ТЭН греет");
   page.lines.push_back(output.pump_on ? "Насос включён" : "Насос выключен");
   if (config.has_heater) page.lines.push_back("Обдув: " + (output.fan ? fan_names[output.fan - 1] : std::string("выкл")));
   if (pressure_count && !isnan(pressures[0].bar)) page.lines.push_back("Давление " + screen::number(max(pressures[0].bar, 0.0f), 2, " бар"));
@@ -360,6 +392,8 @@ void publish(bool valid, float t) {
   doc["pump_on"] = output.pump_on;
   JsonArray pumps = doc["pumps"].to<JsonArray>();
   for (int i = 0; i < config.extra; i++) pumps.add(output.extra_on[i]);
+  if (config.ten) doc["ten"] = output.heat;
+  if (output.mixing) doc["mixing"] = true;
   if (output.draw) doc["draw"] = true;
   if (output.fan_wait) doc["fan_wait"] = true;
   if (manual_active) {
@@ -372,6 +406,7 @@ void publish(bool valid, float t) {
   if (output.no_flow) alarms.add("no_flow");
   if (output.sensor_fault) alarms.add("sensor");
   if (output.frost) alarms.add("frost");
+  if (output.ten_fault) alarms.add("ten");
   const auto& loop = guard.alarms();
   if (loop.stalled) alarms.add("stalled");
   if (loop.low) alarms.add("pressure_low");
@@ -419,7 +454,8 @@ void loop() {
     const uint32_t left = doc["left"] | 0;  // с
     manual.fan = doc["fan"] | -1;
     manual.pump = doc["pump"] | -1;
-    manual_active = left > 0 && (manual.fan >= 0 || manual.pump >= 0);
+    manual.ten = doc["ten"] | -1;
+    manual_active = left > 0 && (manual.fan >= 0 || manual.pump >= 0 || manual.ten >= 0);
     for (int i = 0; i < boiler::MAX_EXTRA; i++) {
       manual.extra[i] = doc["pump" + String(i + 2)] | -1;
       manual_active |= left > 0 && manual.extra[i] >= 0;
@@ -438,7 +474,11 @@ void loop() {
     const bool valid = coolant(t);
     // Первое измерение готово через секунду — не щёлкать реле «отказом датчика».
     if (!valid && millis() < 5000) return;
-    output = controller.step(config, manual, valid, t, dt, inlet());
+    boiler::Around around;
+    around.inlet = inlet();
+    around.coldest = coldest();
+    around.dry = dry();
+    output = controller.step(config, manual, valid, t, dt, around);
     readLoop(dt);
     publish(valid, t);
     draw(valid, t);

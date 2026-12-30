@@ -614,6 +614,45 @@ def test_guide_follows_variant(client, db, token):
     assert "<b>" not in page.split('id="buildGuide"')[1].split("</form>")[0] and "K5" not in page
 
 
+def test_electric_heater(client, db, token):
+    module = _module(db)
+    url = f"/garage-modules/{module.id}/settings"
+    page = client.get("/garages/1?tab=modules").get_data(as_text=True)
+    assert "ТЭН</div>" not in page and 'name="ten" id="ten-' not in page
+    for bad in ({"pumps": "3"}, {"ten_off": "5"}, {"ten_off": "16"}, {"ten_max": "40", "pump_target": "42"}, {"mix_run": "20"}):
+        assert client.post(url, data=_form(ten="1", **bad)).status_code == 400, bad
+    assert client.post(url, data=_form(ten="1", pumps="2", ten_on="5,5", mix_every="0")).status_code == 200
+    config = _sync(client, token).get_json()["config"]
+    assert (config["ten"], config["ten_on"], config["mix_every"], config["mix_run"]) == (True, 5.5, 0, 3)
+    client.post(url, data=_form(ten="1", pumps="1"))
+
+    _sync(client, token, state=_state(6, ten=True, mixing=True, fan=0, pumps=[True], alarms=["ten"]))
+    page = client.get("/garages/1?tab=modules").get_data(as_text=True)
+    assert "прокачка: 3 мин раз в 20" in page and "ТЭН включён, а вода не теплеет" in page
+    assert "ten=1" in page and 'name="ten" id="ten-' in page
+    client.post(f"/garage-modules/{module.id}/manual", data={"ten": "1", "hours": "1"})
+    assert _sync(client, token).get_json()["manual"]["ten"] == 1
+
+
+def test_mixing_does_not_flood_the_log():
+    clean = KINDS["boiler"].clean_state
+    warm = clean(_state(40, fan=0))
+    on, off = (clean(_state(6, fan=0, pump_on=p, mixing=True, ten=True)) for p in (True, False))
+    changes = KINDS["boiler"].history.changes
+    assert changes(warm, off) == [("ten_on", ""), ("mixing_on", "")]
+    assert changes(off, on) == changes(on, off) == []
+    assert changes(on, clean(_state(16, fan=0, pump_on=False, ten=False))) == [("ten_off", ""), ("mixing_off", "")]
+
+
+def test_ten_drawing_only_with_ten(client, garage):
+    login(client, "owner", "pass12345")
+    assert client.get("/garage-modules/build/boiler/ten.svg").status_code == 404
+    assert client.get("/garage-modules/build/boiler/ten.svg?ten=1").status_code == 200
+    page = client.get("/garage-modules/build/boiler?ten=1&heating=radiators").get_data(as_text=True)
+    assert "Реле K3 включает только катушку" in page and "SK1" in page
+    assert "SK1" not in client.get("/garage-modules/build/boiler").get_data(as_text=True)
+
+
 def test_wifi_networks(client, db, garage, token):
     module = _module(db)
     url = f"/garage-modules/{module.id}/networks"

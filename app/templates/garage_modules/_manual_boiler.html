@@ -10,11 +10,13 @@
   </select>
 </div>
 {% endif %}
-{% for n in range(1, config.pumps + 2) %}
-{% set key = "pump" ~ (n if n > 1 else "") %}
+{% set outputs = [("pump", _("Насос"))] %}
+{% for n in range(2, config.pumps + 2) %}{% set outputs = outputs.append(("pump%d"|format(n), config["pump%d_name"|format(n)])) or outputs %}{% endfor %}
+{% if config.ten %}{% set outputs = outputs + [("ten", _("ТЭН"))] %}{% endif %}
+{% for key, title in outputs %}
 {% set now = (manual or {}).get(key) %}
 <div class="col-auto">
-  <label class="form-label small mb-1" for="{{ key }}-{{ module.id }}">{{ config[key ~ "_name"] if n > 1 else _("Насос") }}</label>
+  <label class="form-label small mb-1" for="{{ key }}-{{ module.id }}">{{ title }}</label>
   <select class="form-select form-select-sm" name="{{ key }}" id="{{ key }}-{{ module.id }}">
     <option value="">{{ _("Авто") }}</option>
     <option value="1" {{ 'selected' if now == 1 }}>{{ _("Вкл") }}</option>

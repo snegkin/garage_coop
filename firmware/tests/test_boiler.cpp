@@ -1,4 +1,5 @@
 // Проверка логики на компьютере: g++ -std=c++17 (запускает tests/test_firmware_logic.py).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -9,6 +10,12 @@ static int failed = 0;
   do { if (!(cond)) { printf("%s:%d: %s\n", __FILE__, __LINE__, #cond); failed++; } } while (0)
 
 using namespace boiler;
+
+static Around at(float inlet) {
+  Around a;
+  a.inlet = inlet;
+  return a;
+}
 
 static Output hold(Controller& k, const Config& c, float t, int seconds, Manual m = {}, bool valid = true) {
   Output o;
@@ -245,7 +252,7 @@ static void sensor_filter() {
 
 static Output with_inlet(Controller& k, const Config& c, float t, float in, int seconds, Manual m = {}) {
   Output o;
-  for (int i = 0; i < seconds; i++) o = k.step(c, m, true, t, 1, in);
+  for (int i = 0; i < seconds; i++) o = k.step(c, m, true, t, 1, at(in));
   return o;
 }
 
@@ -415,6 +422,104 @@ static void filter_watch() {
   CHECK(std::abs(f.dp() - 0.03f) < 0.002f);  // погрешность — из памяти
 }
 
+static void mixing() {
+  Config c = plain();
+  Controller k;
+  int on = 0;
+  for (int i = 0; i < 3600; i++) on += k.step(c, {}, true, 3, 1).pump_on;
+  CHECK(on >= 3 * 175 && on <= 3 * 185);           // по 3 минуты раз в 20
+  CHECK(!hold(k, c, 9, 1).mixing);
+  CHECK(hold(k, c, 3, 1).pump_on);                 // снова холодно — сразу, без ожидания
+  c.mix_every = 0;
+  CHECK(hold(k, c, 3, 1000).pump_on);              // без перерывов
+  c.mix_every = 1200;
+  c.extra = 1;
+  Controller e;
+  CHECK(hold(e, c, 3, 100).extra_on[0] && !hold(e, c, 3, 300).extra_on[0]);
+  Around pipe;                                     // без ТЭНа холодная труба при тёплом котле — не повод
+  pipe.coldest = 1;
+  CHECK(!e.step(c, {}, true, 30, 1, pipe).mixing);
+}
+
+static void ten() {
+  Config c = plain();
+  c.ten = true;
+  sanitize(c);
+  CHECK(c.frost == 3);                             // пока ТЭН справляется — без тревоги
+  Controller k;
+  CHECK(!hold(k, c, 5.5f, 1).heat);
+  Output o = hold(k, c, 5, 1);
+  CHECK(o.heat && o.pump_on && o.mixing && !o.frost);
+  CHECK(hold(k, c, 5.9f, 1).heat && !hold(k, c, 6, 1).heat && !hold(k, c, 5.5f, 1).heat);
+  CHECK(!hold(k, c, 3, 1, {}, false).heat);        // датчик молчит — не греть вслепую
+  Around dry;
+  dry.dry = true;
+  CHECK(!k.step(c, {}, true, 3, 1, dry).heat);     // утечка
+  Manual m;
+  m.ten = 1;
+  CHECK(!k.step(c, m, true, 12, 1, dry).heat && hold(k, c, 14, 1, m).heat);
+  CHECK(!hold(k, c, 15, 1, m).heat && !hold(k, c, 14, 1, m).heat && hold(k, c, 11.9f, 1, m).heat);  // 15 — предел и вручную
+  m.ten = 0;
+  CHECK(!hold(k, c, 3, 1, m).heat);
+  c.ten = false;
+  m.ten = 1;
+  CHECK(!hold(k, c, 3, 1, m).heat);
+  c.ten = true;
+  k = {};
+  Around pipe;                                     // котёл теплее, а батарея остыла — греть и прокачивать
+  pipe.coldest = 4;
+  o = k.step(c, {}, true, 10, 1, pipe);
+  CHECK(o.pump_on && o.heat && !o.frost);
+  CHECK(!k.step(c, {}, true, 15, 1, pipe).heat);
+  pipe.coldest = 2.9f;
+  CHECK(k.step(c, {}, true, 10, 1, pipe).frost);
+
+  Controller f;                                    // ТЭН сгорел или выбило автомат
+  CHECK(!hold(f, c, 4, 3500).ten_fault && hold(f, c, 4, 200).ten_fault);
+  CHECK(!hold(f, c, 5.1f, 1).ten_fault);
+  Controller slow;                                 // греет медленно, но греет
+  bool alarm = false;
+  for (float t = -5; t < 5; t += 1.5f / 3600) alarm |= slow.step(c, {}, true, t, 1).ten_fault;
+  CHECK(!alarm);
+
+  c.extra = MAX_EXTRA;                             // выход последнего насоса занят
+  sanitize(c);
+  CHECK(c.extra == MAX_EXTRA - 1);
+  c.ten_max = 90;
+  c.ten_on = 90;
+  c.ten_off = 5;
+  sanitize(c);
+  CHECK(c.ten_max == 40 && c.ten_on == 39 && c.ten_off == 39.5f);
+}
+
+// Сутки мороза: 50 л в котле с ТЭНом 2 кВт и 100 л в батареях, на улице −20 °C.
+static void ten_model() {
+  Config c;
+  c.ten = true;
+  sanitize(c);
+  Controller k;
+  float boiler_t = 8, pipe_t = 8, lowest = 99, highest = 0;
+  int heating = 0, pumping = 0, starts = 0;
+  bool was = false;
+  for (int i = 0; i < 86400; i++) {
+    Around a;
+    a.inlet = a.coldest = pipe_t;
+    const Output o = k.step(c, {}, true, std::round(boiler_t * 16) / 16, 1, a);
+    heating += o.heat;
+    starts += o.heat && !was;
+    was = o.heat;
+    pumping += o.pump_on;
+    const float flow = (o.pump_on ? 1200.0f : 10.0f) * (boiler_t - pipe_t);  // Вт: 17 л/мин или сама собой
+    boiler_t += ((o.heat ? 2000 : 0) - flow - 8 * (boiler_t + 20)) / (50 * 4190);
+    pipe_t += (flow - 25 * (pipe_t + 20)) / (100 * 4190);
+    lowest = std::min(lowest, std::min(boiler_t, pipe_t));
+    highest = std::max(highest, boiler_t);
+    CHECK(!o.ten_fault);
+  }
+  printf("ТЭН: за сутки от %.1f до %.1f °C, греет %.0f %% (%d включений), насос %.0f %%\n", lowest, highest, heating / 864.0, starts, pumping / 864.0);
+  CHECK(lowest > 3 && highest < 16 && pumping < 86400 / 4 && starts < 24 * 6);
+}
+
 static void bad_config() {
   Config c;
   c.speeds = 40;
@@ -449,6 +554,9 @@ int main() {
   extra_flow();
   loop_guard();
   filter_watch();
+  mixing();
+  ten();
+  ten_model();
   bad_config();
   printf(failed ? "FAILED: %d\n" : "OK\n", failed);
   return failed != 0;

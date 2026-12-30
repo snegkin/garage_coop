@@ -21,8 +21,13 @@ def changes(before: dict, state: dict) -> list[tuple]:
     result = []
     if state["fan"] != before.get("fan", 0):
         result.append(("fan", state["fan"]))
-    pumps = zip([before.get("pump_on", False), *before.get("pumps", ())], [state["pump_on"], *state["pumps"]])
-    result += [("pump_on" if on else "pump_off", n) for n, (was, on) in enumerate(pumps, 1) if on != was]
+    if not (state["mixing"] or before.get("mixing")):    # прокачка на холоде — каждые 20 минут, журнал забьёт
+        pumps = zip([before.get("pump_on", False), *before.get("pumps", ())], [state["pump_on"], *state["pumps"]])
+        result += [("pump_on" if on else "pump_off", n) for n, (was, on) in enumerate(pumps, 1) if on != was]
+    if bool(state["ten"]) != bool(before.get("ten")):
+        result.append(("ten_on" if state["ten"] else "ten_off", ""))
+    if state["mixing"] != before.get("mixing", False):
+        result.append(("mixing_on" if state["mixing"] else "mixing_off", ""))
     for key in ("draw", "is_manual"):
         if state[key] != before.get(key, False):
             result.append((key + ("_on" if state[key] else "_off"), ""))
@@ -61,10 +66,13 @@ def label(code: str, arg: str, config: dict, alarms: dict) -> tuple[str, str]:
     if code in ("alarm_on", "alarm_off"):
         text = _(alarms.get(arg, arg))
         return (text, "alarm") if code == "alarm_on" else (_("Прошло: {alarm}", alarm=text), "info")
+    if code in ("ten_on", "ten_off"):
+        return f"{_('ТЭН')}: {_('вкл') if code == 'ten_on' else _('выкл')}", code.removeprefix("ten_")
     texts = {
         "burn_start": ("Начало топки", "main"), "ready": ("Выход на режим", "main"), "burn_end": ("Котёл остывает", "main"),
         "draw_on": ("Разбор горячей воды", "info"), "draw_off": ("Разбор горячей воды закончен", "info"),
         "is_manual_on": ("Ручной режим", "info"), "is_manual_off": ("Ручной режим закончен", "info"),
+        "mixing_on": ("Холодно: насосы работают с перерывами", "info"), "mixing_off": ("Прокачка на холоде закончена", "info"),
         "offline": ("Связь пропала", "info"), "online": ("Связь появилась", "info"),
     }
     if code == "version":

@@ -1,7 +1,7 @@
 {# Состояние котла: config, state, temps — garage_modules.card_context #}
 {% set fan_names = [_("выкл")] + [config.stage1_name, config.stage2_name, config.stage3_name, config.stage4_name, config.stage5_name] %}
 {# Давление и проток к температуре не относятся #}
-{% set hot_alarm = state.alarms|reject("in", ["stalled", "pressure_low", "pressure_high", "pressure_sensor", "filter"])|list %}
+{% set hot_alarm = state.alarms|reject("in", ["stalled", "pressure_low", "pressure_high", "pressure_sensor", "filter", "ten"])|list %}
 <div class="d-flex flex-wrap align-items-end gap-4">
   <div>
     <div class="text-muted small">{{ _("Теплоноситель") }}</div>
@@ -25,7 +25,16 @@
     <div class="text-muted small">{{ _("Насос") }}</div>
     <div class="fs-5"><i class="bi bi-droplet{{ '-fill' if state.pump_on }}" aria-hidden="true"></i>
       {{ _("вкл") if state.pump_on else _("выкл") }}</div>
+    {% if state.get("mixing") and config.mix_every %}<div class="small text-muted">{{ _("прокачка: {run} мин раз в {every}", run=config.mix_run, every=config.mix_every) }}</div>{% endif %}
   </div>
+  {% if config.ten %}
+  {% set on = state.get("ten") %}
+  <div>
+    <div class="text-muted small">{{ _("ТЭН") }}</div>
+    <div class="fs-5 {{ 'text-danger' if 'ten' in state.alarms }}">{% if on is none %}—{% else %}<i class="bi bi-lightning-charge{{ '-fill' if on }}" aria-hidden="true"></i>
+      {{ _("вкл") if on else _("выкл") }}{% endif %}</div>
+  </div>
+  {% endif %}
   {% set extra = state.get("pumps", []) %}
   {% for n in range(2, config.pumps + 2) %}
   <div>

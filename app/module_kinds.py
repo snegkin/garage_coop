@@ -137,6 +137,7 @@ BOILER_MAX_EXTRA_PUMPS = 3
 BOILER_MAX_PRESSURE = 3
 _WITH_FAN = "heating:heater,both"
 _WITH_PRESSURE = "pressure_sensors>=1"
+_WITH_TEN = "ten:1"
 _SPEED_NAMES = ("Мин", "Норм", "Макс", "Скорость 4", "Скорость 5")
 _SPEED_ON = (60.0, 75.0, 100.0, 105.0, 110.0)
 _BOILER_ALARMS = {
@@ -150,6 +151,7 @@ _BOILER_ALARMS = {
     "pressure_high": "Высокое давление — проверьте расширительный бачок и предохранительный клапан",
     "pressure_sensor": "Датчик давления не отвечает",
     "filter": "Фильтр забивается — пора чистить сетку",
+    "ten": "ТЭН включён, а вода не теплеет — проверьте автомат, термостат и сам ТЭН",
 }
 _PRESSURE_PLACES = {
     "filter_in": "До фильтра",
@@ -239,6 +241,17 @@ def _check_boiler(v: dict) -> str | None:
         return _("Быстрый рост должен быть больше обычного.")
     if v["frost"] + v["safety_hyst"] >= v["pump_target"] - v["pump_hyst"]:
         return _("Порог насоса слишком близко к защите от замерзания.")
+    if 0 < v["mix_every"] <= v["mix_run"]:
+        return _("Прокачка должна быть короче, чем время между её включениями.")
+    if v["ten"]:
+        if v["pumps"] >= BOILER_MAX_EXTRA_PUMPS:
+            return _("ТЭН занимает выход насоса 4: дополнительных насосов с ним — не больше двух.")
+        if v["ten_off"] <= v["ten_on"]:
+            return _("ТЭН должен выключаться при температуре выше той, при которой включается.")
+        if v["ten_max"] < v["ten_off"]:
+            return _("Предел у котла не может быть меньше, чем «Греть до».")
+        if v["ten_max"] >= v["pump_target"] - v["pump_hyst"]:
+            return _("Предел ТЭНа должен быть ниже порога насоса.")
     return None
 
 
@@ -258,6 +271,8 @@ def _clean_boiler_state(raw: dict) -> dict:
         "flowing": raw.get("flowing") if isinstance(raw.get("flowing"), bool) else None,
         "draw": raw.get("draw") is True,
         "fan_wait": raw.get("fan_wait") is True,
+        "ten": raw.get("ten") if isinstance(raw.get("ten"), bool) else None,    # None — ТЭНа нет
+        "mixing": raw.get("mixing") is True,          # холодно: насосы работают с перерывами
         "is_manual": isinstance(raw.get("manual"), dict),
         "alarms": [code for code in _BOILER_ALARMS if isinstance(alarms, list) and code in alarms],
         "sensors": _sensors(raw.get("sensors")),
@@ -276,6 +291,8 @@ def _clean_boiler_manual(form, config: dict) -> dict:
         raw = form.get(key, "")
         return int(raw) if raw.isascii() and raw.isdigit() and int(raw) <= high else -1
     extra = {f"pump{n}": pick(f"pump{n}", 1) for n in range(2, config["pumps"] + 2)}
+    if config["ten"]:
+        extra["ten"] = pick("ten", 1)
     return {"fan": pick("fan", config["speeds"] if config["heating"] != "radiators" else -1), "pump": pick("pump", 1), **extra}
 
 
@@ -331,6 +348,20 @@ BOILER = Kind(
                   add="Добавить насос",
                   hint="Дополнительные, кроме основного, у котла. Нужна прошивка 1.2.0 или новее."),
             *_pump_fields(),
+        )),
+        ("Подогрев ТЭНом", (
+            Field("ten", "Есть ТЭН", False, "bool",
+                  hint="Если залита вода: не даёт ей замёрзнуть, пока котёл не топят. Подключается через контактор к выходу "
+                       "насоса 4, поэтому дополнительных насосов — не больше двух. Нужна прошивка 1.7.0 или новее."),
+            Field("ten_on", "Греть, если холоднее", 5.0, min=-35, max=39, unit="°C", show_if=_WITH_TEN,
+                  hint="По самому холодному из датчиков воды: у котла, калорифера и батарей. Тревога «может замёрзнуть» "
+                       "придёт, если станет ещё на 2 градуса холоднее."),
+            Field("ten_off", "Греть до", 6.0, min=-34, max=40, unit="°C", show_if=_WITH_TEN,
+                  hint="Чтобы вода не замёрзла, хватает 5–6 °C. Больше — больше расход электричества."),
+            Field("ten_max", "У котла не теплее", 15.0, min=-30, max=40, unit="°C", show_if=_WITH_TEN,
+                  hint="Предел для ТЭНа, и в ручном режиме тоже: у котла вода теплее, чем в батареях."),
+            Field("ten_hold", "Не теплеет: сообщить через", 60, "int", min=10, max=240, unit="мин", show_if=_WITH_TEN,
+                  hint="ТЭН включён, а за это время не стало теплее на градус."),
         )),
         ("Датчик на входе калорифера или батарей", (
             Field("heater_min", "Не дуть, пока вход холоднее", 40.0, min=0, max=70, unit="°C", show_if=_WITH_FAN,
@@ -389,8 +420,13 @@ BOILER = Kind(
             Field("overheat", "Перегрев", 100.0, min=70, max=115, unit="°C",
                   hint="Все насосы и калорифер — на полную, даже в ручном режиме."),
             Field("frost", "Замерзание", 5.0, min=-40, max=15, unit="°C",
-                  hint="Ниже этой температуры насосы работают постоянно. Для воды — 5, для тосола — градусов на 5–10 "
+                  hint="Ниже этой температуры — тревога и прокачка. Для воды — 5, для тосола — градусов на 5–10 "
                        "выше его замерзания. Ниже нуля — с прошивки 1.4.1."),
+            Field("mix_every", "Прокачка на холоде: раз в", 20, "int", min=0, max=240, unit="мин",
+                  hint="Насосы не работают постоянно, а перемешивают остывшую воду. 0 — без перерывов: так нужно "
+                       "проточному ТЭНу. До прошивки 1.7.0 насосы работают без перерывов."),
+            Field("mix_run", "Прокачка на холоде: по", 3, "int", min=1, max=60, unit="мин",
+                  hint="Чтобы вода успела обойти всю систему."),
             Field("safety_hyst", "Гистерезис защиты", 3.0, min=0.5, max=15, unit="°C",
                   hint="На сколько градусов должно отпустить, чтобы снять перегрев или защиту от замерзания."),
             Field("sensor_timeout", "Датчик отказал, если молчит", 10, "int", min=5, max=120, unit="сек"),

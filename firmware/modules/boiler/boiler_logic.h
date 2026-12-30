@@ -49,6 +49,17 @@ struct Config {
   float flow_gap = 20;     // °C: вход холоднее котла больше чем на столько — протока нет
   float flow_hold = 600;   // с, прежде чем тревожить
 
+  // Замерзание: насосы гоняют воду не постоянно, а по mix_run раз в mix_every
+  float mix_every = 1200;  // с; 0 — без перерывов
+  float mix_run = 180;     // с
+
+  // Электрический подогрев (ТЭН) — на выходе последнего дополнительного насоса
+  bool ten = false;
+  float ten_on = 5;        // °C: холоднее — греть
+  float ten_off = 6;       // °C: до скольки
+  float ten_max = 15;      // °C: у котла не выше, и вручную тоже
+  float ten_hold = 3600;   // с: столько греет, а теплее не стало — тревога
+
   // Датчики давления и протока (по желанию)
   float pressure_low = 0.3f;    // бар: ниже — тревога; 0 — не следить
   float pressure_high = 1.3f;   // бар: выше — тревога; 0 — не следить
@@ -62,6 +73,14 @@ struct Manual {
   int fan = -1;   // -1 — авто, иначе скорость
   int pump = -1;  // -1 — авто, 0/1
   int extra[MAX_EXTRA] = {-1, -1, -1};
+  int ten = -1;   // -1 — авто, 0/1
+};
+
+// Что известно о системе, кроме температуры котла.
+struct Around {
+  float inlet = NAN;    // вход калорифера, а без калорифера — подача батарей; NAN — датчика нет или он молчит
+  float coldest = NAN;  // самый холодный датчик на трубах
+  bool dry = false;     // утечка или нет протока: ТЭН мог остаться без воды
 };
 
 struct Output {
@@ -72,6 +91,9 @@ struct Output {
   bool overheat = false, runaway = false, sensor_fault = false, frost = false;
   bool no_flow = false;   // котёл горячий, а тепло от него не доходит
   bool fan_wait = false;  // вентилятор ждёт горячей воды на входе калорифера
+  bool heat = false;      // ТЭН включён
+  bool ten_fault = false; // ТЭН включён, а теплее не становится
+  bool mixing = false;    // холодно: насосы гоняют воду с перерывами
   bool draw = false;    // идёт разбор горячей воды, температура удерживается
 };
 
@@ -97,9 +119,17 @@ inline void sanitize(Config& c) {
   c.pump_hyst = clampf(c.pump_hyst, 0.5f, 20);
   if (c.extra < 0) c.extra = 0;
   if (c.extra > MAX_EXTRA) c.extra = MAX_EXTRA;
+  if (c.ten && c.extra == MAX_EXTRA) c.extra--;
   for (float& on : c.extra_on) on = clampf(on, 20, 90);
+  c.mix_every = clampf(c.mix_every, 0, 14400);
+  c.mix_run = clampf(c.mix_run, 60, 3600);
+  c.ten_max = clampf(c.ten_max, -30, 40);
+  c.ten_on = clampf(c.ten_on, -35, c.ten_max - 1);
+  c.ten_off = clampf(c.ten_off, c.ten_on + 0.5f, c.ten_max);
+  c.ten_hold = clampf(c.ten_hold, 600, 14400);
   c.overheat = clampf(c.overheat, 70, 115);
   c.frost = clampf(c.frost, -40, 15);  // минус — для тосола
+  if (c.ten && c.frost > c.ten_on - 2) c.frost = c.ten_on - 2;  // пока ТЭН справляется — без тревоги
   c.safety_hyst = clampf(c.safety_hyst, 0.5f, 15);
   c.runaway_rate = clampf(c.runaway_rate, 0.05f, 10);
   c.runaway_hold = clampf(c.runaway_hold, 0, 3600);
@@ -202,9 +232,9 @@ class FilterWatch {
 
 class Controller {
  public:
-  // inlet — вход калорифера, а без калорифера — подача батарей; NAN — датчика
-  // нет или он молчит.
-  Output step(const Config& c, const Manual& m, bool valid, float t, float dt, float inlet = NAN) {
+  Output step(const Config& c, const Manual& m, bool valid, float t, float dt, const Around& around = {}) {
+    const float inlet = around.inlet;
+    float low = t;  // самое холодное место системы
     Output o;
     o.sensor_fault = !valid;
     if (valid) {
@@ -213,7 +243,11 @@ class Controller {
         o.draw = draw_.active();
       }
       overheat_.update(t, c.overheat, c.safety_hyst);
-      frost_ = t <= c.frost || (frost_ && t < c.frost + c.safety_hyst);
+      // С подогревом следим и за трубами: котёл у ТЭНа тёплый, а батарея могла остыть.
+      low = c.ten && !std::isnan(around.coldest) && around.coldest < t ? around.coldest : t;
+      frost_ = low <= c.frost || (frost_ && low < c.frost + c.safety_hyst);
+      const float mix_at = c.ten && c.ten_on > c.frost ? c.ten_on : c.frost;
+      chill_ = low <= mix_at || (chill_ && low < mix_at + c.safety_hyst);
       // Первую скорость включает только настоящая температура: опережение на
       // холодном котле остужало бы его на растопке.
       const float ahead = pid_.update(t, c.pid, dt);
@@ -238,7 +272,7 @@ class Controller {
       // Температура неизвестна, котёл может быть горячим: воду гоним, скорость
       // не снижаем. Перегрев остаётся в силе — датчик мог сгореть именно от него.
       pid_.reset();
-      frost_ = runaway_ = cold_ = false;
+      frost_ = runaway_ = cold_ = chill_ = false;
       stages_.raise(c.fail_stage);
       o.fan = !c.has_heater ? 0 : stages_.stage() > c.speeds ? c.speeds : stages_.stage();
       o.pump_on = true;
@@ -252,7 +286,15 @@ class Controller {
     if (o.fan > 0) o.pump_on = true;  // без циркуляции калорифер остывает
     if (m.pump >= 0) o.pump_on = m.pump;
     if (o.overheat) o.fan = c.has_heater ? c.speeds : 0;
-    if (o.overheat || o.frost) o.pump_on = true;
+    heat(c, m, valid && !o.overheat && !around.dry, t, low, dt);
+    o.heat = heating_;
+    o.ten_fault = ten_fault_;
+    // ТЭН греет воду вокруг себя: без прокачки датчик на трубе узнал бы об этом поздно.
+    o.mixing = chill_ || heating_;
+    mix_s_ = o.mixing ? mix_s_ + dt : 0;
+    if (mix_s_ >= c.mix_every) mix_s_ = 0;
+    const bool pump_now = o.overheat || (o.mixing && (c.mix_every <= c.mix_run || mix_s_ < c.mix_run));
+    if (pump_now) o.pump_on = true;
 
     // Насосы контура, где стоит датчик входа: стоит хоть один — о протоке судить нельзя.
     bool pumped = o.pump_on;
@@ -260,7 +302,7 @@ class Controller {
       bool& on = o.extra_on[i];
       if (o.fan > 0 && c.extra_at[i] == Circuit::heater) on = true;
       if (m.extra[i] >= 0) on = m.extra[i];
-      if (o.overheat || o.frost) on = true;
+      if (pump_now) on = true;
       if (i >= c.extra) on = false;
       else if (c.extra_at[i] == (c.has_heater ? Circuit::heater : Circuit::radiators)) pumped &= on;
     }
@@ -277,11 +319,29 @@ class Controller {
   }
 
  private:
-  control::Hysteresis overheat_, pump_, extra_[MAX_EXTRA];
+  // Без показаний, при перегреве, утечке и без протока ТЭН не включается никогда, и вручную тоже.
+  // Греет, пока не согреется самое холодное место (low), но у котла (t) — не выше ten_max.
+  void heat(const Config& c, const Manual& m, bool allowed, float t, float low, float dt) {
+    if (allowed) ten_top_.update(t, c.ten_max, 3);
+    const bool wanted = m.ten >= 0 ? m.ten == 1 : low <= c.ten_on || (heating_ && low < c.ten_off);
+    const bool on = c.ten && allowed && wanted && !ten_top_.state();
+    if (!on || !heating_ || t >= ten_from_ + 1) {  // стало теплее на градус — отсчёт заново
+      ten_from_ = t;
+      ten_s_ = 0;
+      ten_fault_ = false;
+    } else {
+      ten_s_ += dt;
+      ten_fault_ = ten_s_ >= c.ten_hold && t <= c.ten_on;
+    }
+    heating_ = on;
+  }
+
+  control::Hysteresis overheat_, ten_top_, pump_, extra_[MAX_EXTRA];
   control::Stages stages_;
   control::StagePid pid_;
   control::DrawGuard draw_;
-  float full_s_ = 0, gap_s_ = 0;
+  float full_s_ = 0, gap_s_ = 0, mix_s_ = 0, ten_s_ = 0, ten_from_ = 0;
+  bool chill_ = false, heating_ = false, ten_fault_ = false;
   bool frost_ = false, runaway_ = false, cold_ = false, no_flow_ = false;
 };
 

@@ -26,6 +26,7 @@ class Build:
     pressure: int = 0           # датчиков, 0..3
     flow: str = "none"          # none | contact | pulse
     board: str = DEFAULT        # app/module_boards.py
+    ten: bool = False           # подогрев ТЭНом: занимает выход насоса 4
 
     @property
     def hw(self) -> Board:
@@ -47,16 +48,17 @@ class Build:
     @property
     def args(self) -> dict:
         """Вариант — в адрес страницы."""
-        return {"heating": self.heating, "pumps": self.pumps, "pressure": self.pressure, "flow": self.flow, "board": self.board}
+        return {"heating": self.heating, "pumps": self.pumps, "pressure": self.pressure, "flow": self.flow, "board": self.board,
+                "ten": int(self.ten)}
 
     @property
     def second_relay(self) -> bool:
-        return self.fan and self.pumps > 0
+        return self.fan and (self.pumps > 0 or self.ten)
 
     @property
     def tags(self) -> frozenset:
         """Какие части платы нужны."""
-        return frozenset({"base"} | ({"fan"} if self.fan else set()) | {f"p{n}" for n in range(2, self.pumps + 2)}
+        return frozenset({"base"} | ({"fan"} if self.fan else set()) | {f"p{n}" for n in range(2, self.pumps + 2)} | ({"p4"} if self.ten else set())
                          | ({"mod2"} if self.second_relay else set()) | {f"pr{n}" for n in range(1, self.pressure + 1)}
                          | ({"flow"} if self.flow != "none" else set()))
 
@@ -65,8 +67,8 @@ class Build:
         """(модуль реле, вход, реле, вывод платы, что включает)."""
         rows = [(1, f"IN{i + 1}", f"K{i + 1}", str(self.pins["fan"][i]), what)
                 for i, what in enumerate(("мин", "норм", "макс"))] if self.fan else []
-        extra = [((2, f"IN{i + 1}", f"K{i + 5}") if self.fan else (1, f"IN{i + 1}", f"K{i + 1}")) + (str(self.pins["extra"][i]), f"насос {i + 2}")
-                 for i in range(self.pumps)]
+        extra = [((2, f"IN{i + 1}", f"K{i + 5}") if self.fan else (1, f"IN{i + 1}", f"K{i + 1}")) + (str(self.pins["extra"][i]), what)
+                 for i, what in [*((i, f"насос {i + 2}") for i in range(self.pumps)), *([(2, "ТЭН")] if self.ten else [])]]
         main = (1, "IN4", "K4", str(self.pins["pump"]), "основной насос")
         return sorted([*rows, main, *extra])
 
@@ -325,6 +327,52 @@ def mains(build: Build) -> str:
     return s.svg(1020, h)
 
 
+def ten(build: Build) -> str:
+    """ТЭН: реле включает катушку контактора, нагрузка — через свой дифавтомат и термостат."""
+    s = Sheet()
+    s.zone(1020, 560, HIGH)
+    n, inp, name = next((n, inp, relay) for n, inp, relay, _pin, what in build.relays if what == "ТЭН")
+    # управление
+    s.text(20, 34, "Управление: от автомата QF1 модуля", b=True)
+    for y, c, label in ((90, L, "L"), (190, N, "N")):
+        s.text(20, y + 5, label, b=True, c=c)
+    s.wire(L, (46, 90), (215, 90))
+    s.box(56, 113, 48, 34, "#e8eefc"), s.text(80, 135, name, "middle", 15, True)
+    s.text(112, 127, f"вход {inp}" + (f", мод. {n}" if build.second_relay else ""), z=12), s.text(112, 143, "выключено — разомкнут", z=12)
+    s.path("M80 113V98H252", 1, "none")
+    s.wire(INK, (220, 90), (288, 103)), s.pin(220, 90), s.pin(290, 75), s.pin(290, 105)
+    s.text(300, 70, "NO", z=12), s.text(300, 121, "NC — не подключать", z=12), s.text(210, 81, "COM", "end", 12)
+    s.wire(L, (295, 75), (560, 75), (560, 105)), s.pin(450, 75), s.text(450, 62, f"X{name[1:]}", "middle", 14, True)
+    s.box(515, 105, 90, 50, "#e8eefc"), s.text(560, 135, "KM1", "middle", 16, True)
+    s.text(615, 118, "A1", z=12), s.text(615, 152, "A2", z=12), s.text(615, 135, "катушка 230 В", z=13)
+    s.wire(N, (46, 190), (745, 190)), s.wire(N, (560, 155), (560, 190)), s.dot(N, 560, 190)
+    s.dot(L, 560, 90), s.wire(L, (560, 90), (745, 90), (745, 118))
+    s.part(739, 118, 12, 26), s.wire(INK, (745, 144), (745, 156)), s.path("M733 156h24M733 163h24")
+    s.wire(N, (745, 163), (745, 190)), s.text(765, 136, "снаббер", z=13), s.text(765, 153, "у катушки", z=13)
+    # силовая часть
+    s.path("M20 225H1000", 1)
+    s.text(20, 258, "Питание ТЭНа: отдельная линия из щита, медь 2,5 мм²", b=True)
+    for y, c, label in ((320, L, "L"), (400, N, "N"), (490, PE, "PE")):
+        s.text(20, y + 5, label, b=True, c=c)
+    s.wire(L, (46, 320), (110, 320)), s.wire(N, (46, 400), (110, 400))
+    s.box(110, 290, 130, 140), s.text(175, 330, "QF2", "middle", 16, True), s.text(175, 352, "дифавтомат", "middle", 13)
+    s.text(175, 371, "C16, 30 мА", "middle", 13), s.text(175, 390, "тип A", "middle", 13)
+    s.wire(L, (240, 320), (360, 320)), s.wire(N, (240, 400), (360, 400))
+    s.box(330, 280, 150, 150, dash=True), s.text(405, 452, "KM1, контактор 25 А", "middle", 14, True)
+    for y, c in ((320, L), (400, N)):
+        s.wire(INK, (365, y), (440, y - 26)), s.pin(365, y), s.pin(445, y)
+        s.wire(c, (450, y), (560 if c == L else 790, y))
+    s.path("M405 306V386", 1)
+    s.box(560, 285, 150, 70), s.text(635, 308, "SK1", "middle", 16, True), s.text(635, 327, "термостат 20 °C,", "middle", 12)
+    s.text(635, 344, "размыкает при нагреве", "middle", 12)
+    s.wire(L, (710, 320), (790, 320))
+    s.box(790, 290, 190, 140), s.text(885, 335, "ТЭН", "middle", 18, True), s.text(885, 358, "до 3 кВт, 230 В", "middle", 14)
+    s.text(800, 325, "L", z=13), s.text(800, 405, "N", z=13)
+    s.wire(PE, (46, 490), (885, 490), (885, 430)), s.text(895, 455, "PE", z=13)
+    s.dot(PE, 635, 490), s.wire(PE, (635, 490), (635, 520)), s.text(650, 526, "корпус котла и трубы", z=13)
+    return s.svg(1020, 560)
+
+
 SNUBBER = ('<svg viewBox="0 0 560 120" xmlns="http://www.w3.org/2000/svg" font-family="Arial"><path d="M20 60H130M230 60H290" stroke="#8a4b1f" '
            'stroke-width="4"/><path d="M400 60H540" stroke="#1769c2" stroke-width="4"/><rect x="130" y="42" width="100" height="36" rx="8" '
            'fill="#e8d3a0" stroke="#111" stroke-width="2"/><rect x="290" y="25" width="110" height="70" rx="5" fill="#f2d24b" stroke="#111" '
@@ -389,9 +437,10 @@ def pads() -> dict:
 
 def parse(args) -> Build:
     """Вариант из адреса страницы; непонятное — по умолчанию."""
-    pumps = args.get("pumps", "")
+    pumps, ten = args.get("pumps", ""), args.get("ten") == "1"
     return Build(heating=args.get("heating") if args.get("heating") in HEATING else "heater",
-                 pumps=int(pumps) if pumps in ("1", "2", "3") else 0, pressure=int(args["pressure"]) if args.get("pressure") in ("1", "2", "3") else 0,
+                 pumps=min(int(pumps) if pumps in ("1", "2", "3") else 0, 2 if ten else 3), ten=ten,
+                 pressure=int(args["pressure"]) if args.get("pressure") in ("1", "2", "3") else 0,
                  flow=args.get("flow") if args.get("flow") in ("contact", "pulse") else "none",
                  board=parse_board("boiler", args.get("board")).code)
 
@@ -547,7 +596,7 @@ def board(build: Build, back: bool) -> str:
     for k in range(3):
         rect(8.1 + 6 * k, 0.5, 13.9 + 6 * k, 3.4, "#bfe0c4")
     for r1, tag in ((0.15, "pr1"), (6.1, "pr2"), (12.1, "pr3"), (18.1, "p2")):
-        rect(1.4, r1, 4.35, r1 + 5.8, "#bfe0c4", tag in tags)
+        rect(1.4, r1, 4.35, r1 + 5.8, "#bfe0c4", tag in tags or tag == "p2" and build.ten)
     rect(5.05, 21.6, 8.95, 24.3, "#bfe0c4", "mod2" in tags), rect(26.7, 2.1, 29.6, 7.9, "#bfe0c4", "flow" in tags)
     rect(26.7, 8.1, 29.6, 13.95, "#bfe0c4", "fan" in tags), rect(26.7, 14.05, 29.6, 19.95, "#bfe0c4"), rect(26.7, 20.05, 29.6, 24, "#f3c6c0")
     rect(LEFT - .5, FIRST - 3, RIGHT + .5, FIRST + 10.5, "#d9cdf0"), rect(14, FIRST + 7.7, 17, FIRST + 11.2, "#ccc")
@@ -630,13 +679,13 @@ def board(build: Build, back: bool) -> str:
         label(x(0.3 if c == 3 else COLS + .7) + (-8 if outside_left else 8), y(r) + 5, text, "end" if outside_left else "start", z, on=on)
     for k in range(3):
         side(3, 6 * k, f"Давление {k + 1}", f"pr{k + 1}" in tags)
-    side(3, 18, "Насосы 2–4", "p2" in tags), side(28, 2, "Проток", "flow" in tags)
+    side(3, 18, "Насосы 2–3, ТЭН" if build.ten else "Насосы 2–4", "p2" in tags or build.ten), side(28, 2, "Проток", "flow" in tags)
     label(x(7), y(25) + 14, "Модуль реле 2", z=14, on="mod2" in tags)
     side(28, 8, "Модуль реле" + (" 1" if build.second_relay else "")), side(28, 20, "От блока 5 В")
     return s.svg(1530, 1065, -150, -30)
 
 
-DRAWINGS = {"low": low, "mains": mains, "loop": loop, "board-top": lambda b: board(b, False), "board-back": lambda b: board(b, True),
+DRAWINGS = {"low": low, "mains": mains, "loop": loop, "ten": ten, "board-top": lambda b: board(b, False), "board-back": lambda b: board(b, True),
             "snubber": lambda _b: SNUBBER}
 
 

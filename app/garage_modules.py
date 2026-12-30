@@ -460,7 +460,7 @@ def build_guide(code):
     if kind.drawings:
         build = kind.drawings.parse(request.args)
         variant = {"build": build, "heating_names": kind.drawings.HEATING, "hole": kind.drawings.hole,
-                   "schemes": ["low", "mains", *(["loop"] if build.pressure or build.flow != "none" else [])]}
+                   "schemes": ["low", "mains", *(["loop"] if build.pressure or build.flow != "none" else []), *(["ten"] if build.ten else [])]}
     return render_template("garage_modules/build.html", kind=kind, board=board, pins=board.pins[code],
                            boards=module_boards.for_kind(code), firmware=latest_firmware(code, board.code), **variant)
 
@@ -472,7 +472,7 @@ def build_drawing(code, name):
     if drawings is None or name not in drawings.DRAWINGS:
         abort(404)
     build = drawings.parse(request.args)
-    if name.startswith("board-") and not build.has_layout:
+    if name.startswith("board-") and not build.has_layout or name == "ten" and not build.ten:
         abort(404)
     return Response(drawings.draw(name, build), mimetype="image/svg+xml")
 

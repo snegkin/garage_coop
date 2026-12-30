@@ -53,7 +53,7 @@
   {# сразу вариант хозяина, если модуль уже настроен #}
   {% set card = (panel.cards|selectattr("kind.code", "equalto", k.code)|list + [none])[0] %}
   {% set mine = card.config if card %}
-  {% set variant = {"heating": mine.heating, "pumps": mine.pumps, "pressure": mine.pressure_sensors, "flow": mine.flow_sensor} if mine and k.drawings else {} %}
+  {% set variant = {"heating": mine.heating, "pumps": mine.pumps, "pressure": mine.pressure_sensors, "flow": mine.flow_sensor, "ten": mine.ten|int} if mine and k.drawings else {} %}
   <div class="col-auto"><a class="btn btn-outline-secondary" href="{{ url_for('garage_modules.build_guide', code=k.code, board=card.module.board if card else none, **variant) }}"><i class="bi bi-tools" aria-hidden="true"></i> {{ _("Схема и сборка") }}{% if panel.kinds|length > 1 %}: {{ _(k.label) }}{% endif %}</a></div>
   {% endfor %}
 </form>

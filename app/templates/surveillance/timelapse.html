@@ -7,13 +7,12 @@
 <div class="text-muted small mb-3">{{ camera.recorder.name }}</div>
 
 {% if not days %}
-<p class="text-muted">{{ _("Роликов пока нет: они собираются ночью.") }}</p>
+<p class="text-muted">{{ _("Роликов пока нет: они собираются раз в час.") }}</p>
 {% else %}
-{% macro src(name) %}{{ url_for('surveillance.timelapse_video', camera_id=camera.id, filename=name) }}{% endmacro %}
 <div class="js-timelapse row g-3">
   <div class="col-lg">
     <video class="w-100 rounded" style="background:#000; max-height:80vh" controls muted playsinline preload="metadata"
-           data-fps="{{ fps }}" src="{{ src(days[-1][0]) }}"></video>
+           data-fps="{{ fps }}" src="{{ days[-1][0] }}"></video>
     <div class="d-flex justify-content-center gap-2 mt-1">
       <button type="button" class="btn btn-outline-secondary btn-sm" data-step="-1" title="{{ _('Предыдущий кадр') }} (,)" aria-label="{{ _('Предыдущий кадр') }}"><i class="bi bi-skip-start-fill" aria-hidden="true"></i></button>
       <button type="button" class="btn btn-outline-secondary btn-sm" data-step="1" title="{{ _('Следующий кадр') }} (.)" aria-label="{{ _('Следующий кадр') }}"><i class="bi bi-skip-end-fill" aria-hidden="true"></i></button>
@@ -21,8 +20,8 @@
   </div>
   {# Календарь рисует timelapse.js: зелёные дни — есть ролик, синий — играет. #}
   <div class="col-lg-auto">
-    <div class="js-timelapse-calendar mx-auto" style="width:17rem; max-width:100%">
-      {% for name, day in days %}<span hidden data-day="{{ day.isoformat() }}" data-src="{{ src(name) }}"></span>
+    <div class="js-timelapse-calendar mx-auto" data-today="{{ today.isoformat() }}" style="width:17rem; max-width:100%">
+      {% for src, day in days %}<span hidden data-day="{{ day.isoformat() }}" data-src="{{ src }}"></span>
       {% endfor %}
     </div>
   </div>

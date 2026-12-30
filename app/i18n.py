@@ -3548,7 +3548,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Предыдущий кадр": "Previous frame",
         "Следующий кадр": "Next frame",
         "Ролики: {name}": "Time-lapse: {name}",
-        "Роликов пока нет: они собираются ночью.": "No time-lapse videos yet: they are built overnight.",
+        "Роликов пока нет: они собираются раз в час.": "No time-lapse videos yet: they are built hourly.",
         "Ролики за сутки и неделю": "Time-lapse for a day or a week",
         "Сутки": "Day",
         "Неделя": "Week",

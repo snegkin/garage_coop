@@ -48,9 +48,10 @@ def days_ago(n):
 def built(monkeypatch):
     calls = {}
 
-    def fake(paths, out_path):
+    def fake(paths, out_path, last):
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         open(out_path, "wb").close()
+        os.utime(out_path, (last.timestamp(), last.timestamp()))
         calls[os.path.basename(out_path)] = paths
 
     monkeypatch.setattr(tl, "build", fake)
@@ -62,14 +63,27 @@ def fill_yesterday():
         put(tl.history_dir(1, 5), at(days_ago(1), hour))
 
 
-def test_takes_only_yesterday_local(ctx, built):
+def test_yesterday_local(ctx, built):
     fill_yesterday()
     put(tl.history_dir(1, 5), at(TODAY, 0, 0))
     put(tl.history_dir(1, 5), at(days_ago(2), 23, 55))
     put(tl.history_dir(1, 6), at(days_ago(1), 12))  # другая камера
-    assert tl.update(1, 5, TODAY) is True
+    assert tl.update(1, 5, TODAY) == 1
     assert len(built["20261220.mp4"]) == 24
-    assert tl.update(1, 5, TODAY) is False  # повторный запуск не пересобирает
+    assert tl.update(1, 5, TODAY) == 0  # повторный запуск не пересобирает
+
+
+def test_today_grows_and_is_finished_after_midnight(ctx, built):
+    folder = tl.history_dir(1, 5)
+    for minute in range(0, 55, 5):
+        put(folder, at(TODAY, 0, minute))
+    assert tl.update(1, 5, TODAY) == 0  # меньше MIN_FRAMES
+    put(folder, at(TODAY, 0, 55))
+    assert tl.update(1, 5, TODAY) == 1 and len(built["20261221.mp4"]) == 12
+    late = put(folder, at(TODAY, 23, 55))
+    assert tl.update(1, 5, TODAY + dt.timedelta(days=1)) == 1
+    assert built["20261221.mp4"] == [late]  # только новый кадр
+    assert tl.update(1, 5, TODAY + dt.timedelta(days=1)) == 0
 
 
 def test_old_videos_removed_even_if_disk_is_full(ctx, built, monkeypatch):
@@ -107,11 +121,24 @@ def test_build_with_changed_size(app, tmp_path):
     _jpeg(small, "640x361")
     _jpeg(big, "1728x972")
     out = str(tmp_path / "v" / "out.mp4")
-    tl.build([small] * 6 + [big] * 6, out)
+    tl.build([small] * 6 + [big] * 6, out, at(TODAY, 1))
     probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
                             "stream=width,height,r_frame_rate,nb_read_frames", "-of", "csv=p=0", out],
                            capture_output=True, text=True, check=True)
     assert probe.stdout.strip() == "1280,720,4/1,12"
+    assert os.listdir(tmp_path / "v") == ["out.mp4"]
+    assert os.path.getmtime(out) == at(TODAY, 1).timestamp()
+
+    # Дописывание: кадры ровно через 1/4 с — на этом держится покадровый шаг.
+    tl.build([small] * 12, out, at(TODAY, 2))
+    tl.build([big], out, at(TODAY, 3))
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "frame=pts_time", "-of", "csv=p=0", out],
+                           capture_output=True, text=True, check=True)
+    times = [float(line.strip(",")) for line in probe.stdout.split()]
+    assert times == [i / 4 for i in range(25)]
+    duration = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", out],
+                              capture_output=True, text=True, check=True).stdout
+    assert float(duration) == 25 / 4
     assert os.listdir(tmp_path / "v") == ["out.mp4"]
 
 
@@ -147,8 +174,8 @@ def test_pages_only_for_logged_in(app, db, client):
     login(client, "member", "pw12345")
     assert page in client.get("/surveillance/").get_data(as_text=True)
     html = client.get(page).get_data(as_text=True)
-    assert html.index(f'data-src="{page}/20261219.mp4"') < html.index(f'data-src="{page}/20261220.mp4"')
-    assert f'data-fps="4" src="{page}/20261220.mp4"' in html
+    assert html.index(f'data-src="{page}/20261219.mp4?v=') < html.index(f'data-src="{page}/20261220.mp4?v=')
+    assert f'data-fps="4" src="{page}/20261220.mp4?v=' in html
     assert 'data-day="2026-12-20"' in html
     resp = client.get(f"{page}/20261220.mp4", headers={"Range": "bytes=2-4"})  # iPhone без Range видео не играет
     assert resp.status_code == 206 and resp.data == b"234"

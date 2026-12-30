@@ -31,9 +31,7 @@
   // Ролики хранятся неделю: в начале месяца они ещё в прошлом — тогда сверху
   // добавляются недели, начиная с первого ролика.
   function renderCalendar() {
-    var month = new Date(days[days.length - 1].day + "T00:00");
-    month.setDate(month.getDate() + 1);  // последний ролик — за вчера: 1-го числа месяц уже новый
-    month.setDate(1);
+    var month = new Date(calendar.dataset.today.slice(0, 7) + "-01T00:00");
     var end = new Date(month.getFullYear(), month.getMonth() + 1, 0);
     end.setDate(end.getDate() + (7 - end.getDay()) % 7);  // до воскресенья
     var date = new Date(Math.min(month, new Date(days[0].day + "T00:00")));

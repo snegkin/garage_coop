@@ -342,8 +342,11 @@ def timelapse(camera_id):
     camera = database.db_session.get(DvrCamera, camera_id)
     if camera is None:
         abort(404)
-    return render_template("surveillance/timelapse.html", camera=camera, fps=dvr_timelapse.FPS,
-                           days=dvr_timelapse.videos(camera.recorder_id, camera.id))
+    days = [(url_for("surveillance.timelapse_video", camera_id=camera.id, filename=name,
+                     v=dvr_timelapse.version(camera.recorder_id, camera.id, name)), day)
+            for name, day in dvr_timelapse.videos(camera.recorder_id, camera.id)]
+    return render_template("surveillance/timelapse.html", camera=camera, fps=dvr_timelapse.FPS, days=days,
+                           today=dt.date.today())
 
 
 @bp.route("/cameras/<int:camera_id>/timelapse/<filename>")

@@ -195,9 +195,9 @@ cron_jobs:
   - {name: recognize_field_photos,     minute: "*",   retired: true}
   - {name: poll_ewelink,               minute: "*",   enabled: false}
   - {name: dvr_snapshot,               minute: "*/5", enabled: false}
-  # Суточные ролики из снимков камер (нужна dvr_snapshot): сразу
-  # после полуночи, пока цела суточная история кадров.
-  - {name: dvr_timelapse,              minute: "2",   hour: "0", enabled: false}
+  # Суточные ролики из снимков камер (нужна dvr_snapshot): раз в час
+  # дописывают новые кадры.
+  - {name: dvr_timelapse,              minute: "2",   enabled: false}
   # Очередь запросов видео из архива регистратора: без работы — одна проверка
   # sqlite3, приложение не поднимается (scripts/dvr_video.sh).
   - {name: dvr_video,                  minute: "*",   enabled: false}

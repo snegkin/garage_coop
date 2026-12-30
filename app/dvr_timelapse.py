@@ -3,8 +3,10 @@
 288 штук) подряд, FPS кадров в секунду — чтобы быстро увидеть, что
 изменилось на территории.
 
-Собирает ночью scripts/dvr_timelapse.py из истории камеры
-(surveillance.history_dir), хранятся KEEP_DAYS дней. Неделя
+Собирает раз в час scripts/dvr_timelapse.py из истории камеры
+(surveillance.history_dir): ролик за сегодня растёт — новые кадры
+дописываются в конец, без перекодирования прежних. Время изменения файла —
+время последнего вошедшего кадра. Хранятся KEEP_DAYS дней. Неделя
 отдельным файлом не делается — заняла бы ещё столько же места: плеер
 (static/timelapse.js) проигрывает суточные ролики подряд.
 
@@ -81,11 +83,20 @@ def _frame_size(path: str) -> tuple[int, int]:
     return int(width * scale) // 2 * 2, round(height * scale) // 2 * 2
 
 
-def build(paths: list[str], out_path: str) -> None:
-    """Собирает ролик из кадров. Размер — по последнему кадру; остальные
-    вписываются в него с полями: камеру могли переключить на другой поток, а
-    H.264 не меняет размер посреди файла."""
-    width, height = _frame_size(paths[-1])
+def _ffmpeg(args: list[str], out_path: str) -> None:
+    result = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args, "-movflags", "+faststart", out_path],
+                            capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+    if result.returncode != 0 or not os.path.exists(out_path):
+        raise RuntimeError(f"ffmpeg завершился с кодом {result.returncode}: {result.stderr.strip()[-300:]}")
+
+
+def build(paths: list[str], out_path: str, last: dt.datetime) -> None:
+    """Собирает ролик из кадров, а если он уже есть — дописывает их в конец.
+    last — время последнего кадра. Размер — готового ролика или последнего
+    кадра; остальные вписываются в него с полями: камеру могли переключить на
+    другой поток, а H.264 не меняет размер посреди файла."""
+    append = os.path.exists(out_path)
+    width, height = _frame_size(out_path if append else paths[-1])
     out_dir = os.path.dirname(out_path)
     os.makedirs(out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out_dir, prefix=".build-") as work:
@@ -93,18 +104,22 @@ def build(paths: list[str], out_path: str) -> None:
         for i, path in enumerate(paths):
             os.link(path, os.path.join(work, f"{i:05d}.jpg"))
         tmp_path = os.path.join(work, "out.mp4")
-        result = subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-threads", "1", "-framerate", str(FPS),
+        _ffmpeg(
+            ["-threads", "1", "-framerate", str(FPS),
              "-i", os.path.join(work, "%05d.jpg"),
              "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                     f"pad={width}:{height}:-1:-1,setsar=1,format=yuv420p",
              # -g: опорный кадр каждые 24 кадра (по умолчанию 250) — иначе шаг
              # на кадр назад на странице заметно тормозит.
-             "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "30", "-g", "24",
-             "-movflags", "+faststart", tmp_path],
-            capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_SECONDS)
-        if result.returncode != 0 or not os.path.exists(tmp_path):
-            raise RuntimeError(f"ffmpeg завершился с кодом {result.returncode}: {result.stderr.strip()[-300:]}")
+             "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "30", "-g", "24"], tmp_path)
+        if append:
+            os.link(out_path, os.path.join(work, "old.mp4"))
+            list_path = os.path.join(work, "list.txt")
+            with open(list_path, "w") as f:
+                f.write("file old.mp4\nfile out.mp4\n")
+            tmp_path = os.path.join(work, "joined.mp4")
+            _ffmpeg(["-f", "concat", "-i", list_path, "-c", "copy"], tmp_path)
+        os.utime(tmp_path, (last.timestamp(), last.timestamp()))
         os.replace(tmp_path, out_path)
 
 
@@ -118,10 +133,10 @@ def videos(recorder_id: int, camera_id: int) -> list[tuple[str, dt.date]]:
     return sorted(result)
 
 
-def update(recorder_id: int, camera_id: int, today: dt.date | None = None) -> bool:
-    """Собирает ролик камеры за вчера, если его ещё нет, и удаляет старые.
-    True — ролик собран. Ошибка сборки — исключение, старые ролики уже
-    подчищены."""
+def update(recorder_id: int, camera_id: int, today: dt.date | None = None) -> int:
+    """Собирает или дополняет новыми кадрами ролики камеры за вчера и за
+    сегодня, удаляет старые. Возвращает, сколько роликов изменилось. Ошибка
+    сборки — исключение, старые ролики уже подчищены."""
     today = today or dt.date.today()
     folder = video_dir(recorder_id, camera_id)
     for name, day in videos(recorder_id, camera_id):
@@ -132,16 +147,30 @@ def update(recorder_id: int, camera_id: int, today: dt.date | None = None) -> bo
         if name.startswith(".build-"):
             shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
 
-    yesterday = today - dt.timedelta(days=1)
-    out_path = os.path.join(folder, f"{yesterday:%Y%m%d}.mp4")
-    frames = [path for ts, path in _frames(history_dir(recorder_id, camera_id)) if ts.date() == yesterday]
-    if len(frames) < MIN_FRAMES or os.path.exists(out_path):
-        return False
-    free = shutil.disk_usage(current_app.config["DVR_SNAPSHOT_FOLDER"]).free
-    if free < MIN_FREE_BYTES:
-        raise RuntimeError(f"на диске свободно только {free // 1024 ** 2} МБ")
-    build(frames, out_path)
-    return True
+    history = _frames(history_dir(recorder_id, camera_id))
+    built = 0
+    for day in (today - dt.timedelta(days=1), today):  # вчера — кадры после последнего вечернего запуска
+        out_path = os.path.join(folder, f"{day:%Y%m%d}.mp4")
+        frames = [(ts, path) for ts, path in history if ts.date() == day]
+        if os.path.exists(out_path):
+            done = os.path.getmtime(out_path)
+            frames = [(ts, path) for ts, path in frames if ts.timestamp() > done]
+        elif len(frames) < MIN_FRAMES:
+            continue
+        if not frames:
+            continue
+        free = shutil.disk_usage(current_app.config["DVR_SNAPSHOT_FOLDER"]).free
+        if free < MIN_FREE_BYTES:
+            raise RuntimeError(f"на диске свободно только {free // 1024 ** 2} МБ")
+        build([path for _ts, path in frames], out_path, frames[-1][0])
+        built += 1
+    return built
+
+
+def version(recorder_id: int, camera_id: int, name: str) -> int:
+    """Для адреса ролика: сегодняшний меняется каждый час, а браузер хранит
+    ролик в кэше — с новой версией адрес другой."""
+    return int(os.path.getmtime(os.path.join(video_dir(recorder_id, camera_id), name)))
 
 
 def cleanup(recorder_id: int, camera_ids: set[int]) -> None:

@@ -1,7 +1,7 @@
 """
-Суточные ролики из снимков каждой камеры (app/dvr_timelapse.py). По cron раз в сутки, сразу после полуночи, через
-scripts/dvr_timelapse.sh: история снимков камер живёт 27 часов, позже
-03:00 начало вчерашнего дня уже удалено.
+Суточные ролики из снимков каждой камеры (app/dvr_timelapse.py). По cron раз в час через
+scripts/dvr_timelapse.sh: к ролику за сегодня дописываются новые кадры, первый
+запуск после полуночи дописывает вчерашний.
 
 Запуск вручную: python3 scripts/dvr_timelapse.py
 """
@@ -38,7 +38,7 @@ def main() -> int:
                     failed = True
                     print(f"[{_stamp()}] {recorder.name} / {camera.label}: не удалось собрать ролик: {exc}",
                           file=sys.stderr)
-            print(f"[{_stamp()}] {recorder.name}: собрано роликов: {built}.")
+            print(f"[{_stamp()}] {recorder.name}: собрано или дополнено роликов: {built}.")
         return 1 if failed else 0
 
 

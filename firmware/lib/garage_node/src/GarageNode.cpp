@@ -135,6 +135,24 @@ bool GarageNode::takeManual(JsonDocument& out) {
   return !deserializeJson(out, manual_);
 }
 
+bool GarageNode::takeCommand(JsonDocument& out) {
+  Guard guard(lock_);
+  if (commands_.empty()) return false;
+  const String text = commands_.front();
+  commands_.erase(commands_.begin());
+  return !deserializeJson(out, text);
+}
+
+void GarageNode::finishCommand(uint32_t id, const char* error, const String& result) {
+  Guard guard(lock_);
+  JsonObject item = results_.add<JsonObject>();
+  item["id"] = id;
+  item["error"] = String(error);
+  if (result.length()) item["result"] = result;
+  command_done_ = id;
+  hurry_ = true;
+}
+
 void GarageNode::led(uint32_t period_ms) {  // 0 — горит постоянно
   board::led(period_ms == 0 || millis() % period_ms < period_ms / 2);
 }
@@ -176,7 +194,8 @@ void GarageNode::task() {
     }
     if (WiFi.status() != WL_CONNECTED) {
       led(1000);
-    } else if (static_cast<int32_t>(millis() - next) >= 0) {
+    } else if (hurry_ || static_cast<int32_t>(millis() - next) >= 0) {
+      hurry_ = false;
       if (token_.isEmpty() && !pair()) {
         next = millis() + 15000;
       } else if (token_.length()) {
@@ -442,6 +461,12 @@ bool GarageNode::pair() {
     prefs_.remove("rev");
     config_rev_ = 0;
     wifi_id_ = 0;
+    {  // у новой привязки свой счёт команд
+      Guard guard(lock_);
+      command_seen_ = command_done_ = 0;
+      commands_.clear();
+      results_.clear();
+    }
     networkReached();
     saveNetworks();
     return true;
@@ -467,14 +492,22 @@ uint32_t GarageNode::sync() {
     item["ssid"] = network.ssid;
     item["error"] = network.error;
   }
-  String body, wifi_text;
+  String body, wifi_text, results;
   serializeJson(wifi, wifi_text);
+  uint32_t reported = 0;
   {
     Guard guard(lock_);
     body = "{\"version\":\"" + version_ + "\",\"board\":\"" BOARD_CODE "\",\"uid\":\"" + uid_ + "\",\"config_rev\":" + String(config_rev_) +
            ",\"rssi\":" + String(WiFi.RSSI()) + ",\"ip\":\"" + WiFi.localIP().toString() +
            "\",\"uptime\":" + String(millis() / 1000) + ",\"update_error\":\"" + update_error_ +
-           "\",\"wifi\":" + wifi_text + ",\"state\":" + state_ + "}";
+           "\",\"wifi\":" + wifi_text + ",\"state\":" + state_;
+    if (command_done_) {
+      reported = command_done_;
+      if (results_.size()) serializeJson(results_, results);
+      else results = "[]";
+      body += ",\"commands\":{\"done\":" + String(command_done_) + ",\"results\":" + results + "}";
+    }
+    body += "}";
   }
   String reply;
   const int status = post("/device-api/sync", body, reply);
@@ -491,6 +524,7 @@ uint32_t GarageNode::sync() {
   }
   led(0);
   activity_ = millis();
+  last_ok_ = millis() | 1;
   update_error_ = "";  // сайт её уже получил
   if (unverified_) {
     esp_ota_mark_app_valid_cancel_rollback();
@@ -514,6 +548,18 @@ uint32_t GarageNode::sync() {
     manual_ = text;
     manual_fresh_ = true;
   }
+  {
+    Guard guard(lock_);
+    if (reported == command_done_) results_.clear();  // иначе за время обмена выполнена ещё одна — повторить все
+    for (JsonObjectConst command : answer["commands"].as<JsonArrayConst>()) {
+      const uint32_t id = command["id"] | 0;
+      if (id <= command_seen_) continue;  // уже получена, сайт ещё ждёт ответа
+      command_seen_ = id;
+      String text;
+      serializeJson(command, text);
+      commands_.push_back(text);
+    }
+  }
   if (answer["update"].is<JsonObject>()) {
     updating_ = true;
     update(answer["update"]);
@@ -528,7 +574,7 @@ uint32_t GarageNode::sync() {
   if (answer["config"].is<JsonObject>()) return 1000;  // подтвердить, что настройки получены
   settled_ = true;
   const uint32_t poll = answer["poll"] | 0;
-  return poll ? constrain(poll, 2u, 600u) * 1000 : DEFAULT_POLL_MS;
+  return poll ? constrain(poll, 1u, 600u) * 1000 : DEFAULT_POLL_MS;
 }
 
 void GarageNode::update(JsonObjectConst info) {

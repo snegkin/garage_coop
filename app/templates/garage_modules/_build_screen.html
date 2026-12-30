@@ -1,0 +1,25 @@
+{# Экран OLED 128×64 — по желанию, одинаково у всех модулей (firmware/lib/screen) #}
+<h4>Экран, по желанию</h4>
+{% if kind.code == "boiler" and board.code in ("c5", "c6") %}
+<p>На {{ board.label }} для экрана не осталось выводов: все заняты реле и датчиками.</p>
+{% else %}
+{% set sda, scl, dc = board.screen %}
+<p>Подойдёт OLED 128×64 от Arduino: 1,3″ на I2C (четыре контакта) или 0,96″ на SPI (семь контактов), одноцветный или жёлто-синий. Показывает главное: {{ {"boiler": "температуру, насос, обдув, давление и тревоги", "weather": "температуру, влажность и давление", "remote": "последнюю нажатую кнопку и связь с телевизором"}[kind.code] }}.</p>
+<div class="table-responsive"><table class="table table-sm w-auto" data-no-export>
+  <thead><tr><th>{{ board.label }}</th><th>Экран I2C</th><th>Экран SPI</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">3V3</th><td>VCC (VDD)</td><td>VCC (VDD)</td></tr>
+    <tr><th scope="row">GND</th><td>GND</td><td>GND и CS</td></tr>
+    <tr><th scope="row">{{ scl }}</th><td>SCL (SCK)</td><td>D0 (SCK, CLK)</td></tr>
+    <tr><th scope="row">{{ sda }}</th><td>SDA</td><td>D1 (MOSI, SDA)</td></tr>
+    <tr><th scope="row">{{ dc }}</th><td>—</td><td>DC</td></tr>
+    <tr><th scope="row">{{ {"esp32": "EN", "s2mini": "EN", "c3": "3V3 через 10 кОм"}.get(board.code, "RST") }}</th><td>—</td><td>RES{{ ", и с него 1 мкФ на GND" if board.code == "c3" }}</td></tr>
+  </tbody>
+</table></div>
+<ul>
+  <li><strong>Порядок контактов у экранов разный</strong>, VCC и GND бывают переставлены: смотреть на подписи, а не на место.</li>
+  <li>Провода до 20 см. Экран на I2C — в одном корпусе с платой.</li>
+  <li>Включить: меню «⋮» → «Настройки» → «Экран». Размер в списке — подсказка: важна микросхема. Если изображение сдвинуто на пару точек или у края полоса, выбрать другую с тем же подключением.</li>
+  <li>Экран со временем выгорает. «Гасить через» продлит ему жизнь, кнопка «{{ board.boot }}» на плате его зажигает.</li>
+</ul>
+{% endif %}

@@ -4627,9 +4627,38 @@ class GarageModule(Base):
     wifi_rev: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     wifi_queue_encrypted: Mapped[str | None] = mapped_column(Text)  # Fernet, JSON
     wifi_state: Mapped[str | None] = mapped_column(Text)       # JSON {ssid, nets} со слов модуля
+    command_error: Mapped[str | None] = mapped_column(String(20))  # чем кончилась последняя команда, module_remote.ERRORS
 
     garage: Mapped["Garage"] = relationship()
     update_firmware: Mapped["ModuleFirmware | None"] = relationship()
+
+
+class ModuleButton(Base):
+    """Кнопка пульта (app/module_remote.py) с кодом, записанным модулем."""
+    __tablename__ = "module_button"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    module_id: Mapped[int] = mapped_column(ForeignKey("garage_module.id", ondelete="CASCADE"), index=True)
+    device: Mapped[str] = mapped_column(String(40))            # «Кондиционер» — кнопки одной техники вместе
+    name: Mapped[str] = mapped_column(String(40))
+    code: Mapped[str | None] = mapped_column(Text)             # None — ещё не записана
+
+
+class ModuleCommand(Base):
+    """Разовая команда модулю, ещё не выполненная. Номера не повторяются:
+    по ним модуль отличает новую команду от уже полученной."""
+    __tablename__ = "module_command"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    module_id: Mapped[int] = mapped_column(ForeignKey("garage_module.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    op: Mapped[str] = mapped_column(String(10))                # ir | key | learn | pair | forget
+    button_id: Mapped[int | None] = mapped_column(ForeignKey("module_button.id", ondelete="CASCADE"))
+    key: Mapped[str | None] = mapped_column(String(20))        # module_remote.KEYS
+
+    button: Mapped["ModuleButton | None"] = relationship()
+
+    __table_args__ = {"sqlite_autoincrement": True}
 
 
 class ModuleFirmware(Base):

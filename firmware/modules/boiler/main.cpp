@@ -2,12 +2,13 @@
 // Подключение и настройка — firmware/README.md.
 #include <GarageNode.h>
 #include <Preferences.h>
+#include <Screen.h>
 
 #include "boiler_logic.h"
 #include "bus.h"
 #include "pins.h"
 
-GARAGE_MODULE("boiler", "1.6.0")
+GARAGE_MODULE("boiler", "1.7.0")
 
 namespace {
 // PIN_SENSORS — шина DS18B20; PIN_PUMP, PIN_FAN, PIN_EXTRA — реле насоса, скоростей и насосов 2–4;
@@ -19,6 +20,8 @@ constexpr uint32_t STEP_MS = 1000;
 constexpr int MAX_SENSORS = 8;
 
 GarageNode node;
+Screen display;
+std::string fan_names[boiler::MAX_SPEEDS];
 OneWire bus(PIN_SENSORS);
 boiler::Config config;
 boiler::Manual manual;
@@ -314,9 +317,39 @@ void applyConfig(JsonDocument& doc) {
     const String name = doc["sensor" + String(i) + "_id"] | "";
     if (name.length()) places[place_count++] = {name, doc["sensor" + String(i) + "_place"] | ""};
   }
+  for (int i = 0; i < boiler::MAX_SPEEDS; i++) fan_names[i] = doc["stage" + String(i + 1) + "_name"] | "";
+#if !defined(BOARD_C5) && !defined(BOARD_C6)  // у них выводы экрана заняты реле
+  display.configure(doc["display"] | "none", doc["display_off"] | 0, doc["display_flip"] | false);
+#endif
   relay_active_low = doc["relay_active_low"] | true;
   pump_nc = doc["pump_nc"] | false;
   if (!outputs_ready) enableOutputs();
+}
+
+void draw(bool valid, float t) {
+  screen::Page page;
+  page.title = manual_active ? "Котёл, вручную" : "Котёл";
+  page.online = node.online();
+  if (node.portalOpen()) {
+    page.lines = {"Настройка: сеть", node.portalName().c_str(), "пароль garage-setup"};
+    display.show(page);
+    return;
+  }
+  const auto& loop = guard.alarms();
+  const std::pair<bool, const char*> alarms[] = {
+      {output.overheat, "ПЕРЕГРЕВ"}, {output.runaway, "КОТЁЛ РАЗГОНЯЕТСЯ"}, {output.no_flow, "ТЕПЛО НЕ УХОДИТ"},
+      {output.sensor_fault, "НЕТ ДАТЧИКА ТЕМП."}, {output.frost, "МОЖЕТ ЗАМЁРЗНУТЬ"}, {loop.stalled, "НАСОС БЕЗ ПРОТОКА"},
+      {loop.low, "НИЗКОЕ ДАВЛЕНИЕ"}, {loop.high, "ВЫСОКОЕ ДАВЛЕНИЕ"}, {loop.sensor, "НЕТ ДАТЧИКА ДАВЛ."},
+      {filter.dirty(), "ЧИСТИТЬ ФИЛЬТР"}};
+  for (const auto& alarm : alarms)
+    if (alarm.first) page.lines.push_back(alarm.second);
+  page.alarms = page.lines.size();
+  page.big = valid ? screen::number(t, 1, "°") : "--";
+  page.lines.push_back(output.pump_on ? "Насос включён" : "Насос выключен");
+  if (config.has_heater) page.lines.push_back("Обдув: " + (output.fan ? fan_names[output.fan - 1] : std::string("выкл")));
+  if (pressure_count && !isnan(pressures[0].bar)) page.lines.push_back("Давление " + screen::number(max(pressures[0].bar, 0.0f), 2, " бар"));
+  if (flow_kind == Flow::pulse) page.lines.push_back("Проток " + screen::number(liters, 1, " л/мин"));
+  display.show(page);
 }
 
 void publish(bool valid, float t) {
@@ -378,6 +411,7 @@ void setup() {
 void loop() {
   esp_task_wdt_reset();
   node.handleButton();
+  if (node.buttonPressed()) display.wake();
 
   JsonDocument doc;
   if (node.takeConfig(doc)) applyConfig(doc);
@@ -407,6 +441,7 @@ void loop() {
     output = controller.step(config, manual, valid, t, dt, inlet());
     readLoop(dt);
     publish(valid, t);
+    draw(valid, t);
   }
   applyOutputs();
   delay(20);

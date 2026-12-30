@@ -6,6 +6,7 @@
       <h5 class="card-title"><i class="bi bi-{{ kind.icon }}" aria-hidden="true"></i> <span data-module-name>{{ module.name }}</span></h5>
       {% call actions.menu() %}
         {{ actions.modal("#moduleSettings" ~ module.id, "gear", _("Настройки")) }}
+        {% if remote and module.token_hash is not none %}{{ actions.modal("#moduleButtons" ~ module.id, "grid-3x3-gap", _("Кнопки")) }}{% endif %}
         {% if module.token_hash is not none %}{{ actions.modal("#moduleNetworks" ~ module.id, "wifi", _("Сети Wi-Fi")) }}{% endif %}
         {{ actions.post(url_for('garage_modules.new_code', module_id=module.id), "link-45deg", _("Подключить заново"), ajax=True) }}
         {{ actions.post(url_for('garage_modules.delete', module_id=module.id), "trash", _("Удалить"), confirm=_("Удалить модуль и его настройки?"), danger=True) }}
@@ -54,7 +55,7 @@
             <details class="module-group" {{ 'open' if loop.first }}>
               <summary>{{ _(title) }}</summary>
               <div class="row g-3 p-3 pt-2">
-                {% for f in fields if not f.row %}{{ rows(f, kind, config, module, state) if f.type == "count" else field(f, config[f.key], module, state) }}{% endfor %}
+                {% for f in fields if not f.row and module.board not in f.not_on %}{{ rows(f, kind, config, module, state) if f.type == "count" else field(f, config[f.key], module, state) }}{% endfor %}
               </div>
             </details>
             {% endfor %}
@@ -68,6 +69,41 @@
       </div>
     </div>
   </div>
+  {% if remote and module.token_hash is not none %}
+  <div class="modal fade" id="moduleButtons{{ module.id }}" tabindex="-1" aria-labelledby="moduleButtonsTitle{{ module.id }}" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="moduleButtonsTitle{{ module.id }}">{{ _("Кнопки") }}: <span data-module-name>{{ module.name }}</span></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+        </div>
+        <div class="modal-body">
+          <form method="post" action="{{ url_for('garage_modules.save_button', module_id=module.id) }}" data-module-form data-button-form data-no-ajax autocomplete="off">
+            <input type="hidden" name="button" value="">
+            <div class="row g-2">
+              <div class="col-sm-6">
+                <label class="form-label small mb-1" for="device-{{ module.id }}">{{ _("Техника") }}</label>
+                <input type="text" class="form-control" name="device" id="device-{{ module.id }}" maxlength="40" required list="devices-{{ module.id }}" placeholder="{{ _('Кондиционер') }}">
+                <datalist id="devices-{{ module.id }}"><option value="{{ _('Кондиционер') }}"><option value="{{ _('Телевизор') }}"></datalist>
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label small mb-1" for="button-{{ module.id }}">{{ _("Кнопка") }}</label>
+                <input type="text" class="form-control" name="name" id="button-{{ module.id }}" maxlength="40" required placeholder="{{ _('Холод 24°') }}">
+              </div>
+            </div>
+            <div class="d-flex align-items-center gap-2 mt-3">
+              <button class="btn btn-primary"><span data-new>{{ _("Записать с пульта") }}</span><span data-edit hidden>{{ _("Сохранить") }}</span></button>
+              <button type="button" class="btn btn-secondary" data-cancel hidden>{{ _("Отмена") }}</button>
+              <span class="small" data-module-message role="status"></span>
+            </div>
+          </form>
+          <div class="mt-3" data-module-buttons>{% include "garage_modules/_remote_buttons.html" %}</div>
+          <p class="small text-muted mt-3 mb-0">{{ _("Кнопка кондиционера передаёт все его настройки сразу. Выставьте на родном пульте нужный режим, а записывайте последнее нажатие: например, «Холод 24°» и отдельно «Выключить».") }}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
   {% if module.token_hash is not none %}
   <div class="modal fade" id="moduleNetworks{{ module.id }}" tabindex="-1" aria-labelledby="moduleNetworksTitle{{ module.id }}" aria-hidden="true">
     <div class="modal-dialog modal-dialog-scrollable">

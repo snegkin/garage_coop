@@ -5,7 +5,7 @@ API модулей автоматики (firmware/lib/garage_node). Без се�
 POST /device-api/pair  {code, uid, kind, version, board} -> {token}
      403 — код неверный или просрочен, 409 — код для модуля другого вида
 POST /device-api/sync  {version, board, uid, config_rev, rssi, state, update_error, …}
-     -> {config_rev, manual, poll[, config][, update][, wifi]}
+     -> {config_rev, manual, poll[, config][, update][, wifi][, commands]}
 GET  /device-api/firmware/<id> — образ, только назначенный этому модулю
 """
 import datetime as dt
@@ -14,8 +14,8 @@ import secrets
 
 from flask import Blueprint, Response, abort, jsonify, request
 
-from . import database, module_boards, module_history, module_wifi, notifications
-from .garage_modules import FAST_POLL, IDLE_POLL, VIEWER_TTL, config_of, digest, latest_firmware, manual_of, online_ttl, version_key
+from . import database, module_boards, module_history, module_remote, module_wifi, notifications
+from .garage_modules import VIEWER_TTL, config_of, digest, latest_firmware, manual_of, online_ttl, version_key
 from .models import GarageModule, User
 from .module_kinds import KINDS
 from .rate_limit import limiter
@@ -154,7 +154,7 @@ def sync():
         _auto_update(module, state)
         offer = _update_offer(module, None)
     watched = module.viewed_at is not None and now - module.viewed_at < VIEWER_TTL
-    answer = {"config_rev": module.config_rev, "poll": FAST_POLL if watched else IDLE_POLL,
+    answer = {"config_rev": module.config_rev, "poll": KINDS[module.kind].poll[0 if watched else 1],
               "manual": {**manual, "left": left} if manual else {"left": 0}}
     if module.device_rev != module.config_rev:
         answer["config"] = config_of(module)
@@ -163,6 +163,9 @@ def sync():
     network = module_wifi.report(module, data.get("wifi"))
     if network:
         answer["wifi"] = network
+    commands = module_remote.report(module, data.get("commands"))
+    if commands:
+        answer["commands"] = commands
     database.db_session.commit()
     if state is not None and KINDS[module.kind].history:
         module_history.record(module.id, KINDS[module.kind].history, before, state, config_of(module), now, link)

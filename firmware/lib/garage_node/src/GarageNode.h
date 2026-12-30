@@ -40,10 +40,17 @@ class GarageNode {
     return !portal_ && !portal_request_ && !updating_ && !unverified_ && token_.length() && !picker_.trial() &&
            (settled_ || millis() - activity_ > patience_);
   }
+  bool online() const { return last_ok_ && millis() - last_ok_ < 90000; }  // сайт отвечает
+  bool portalOpen() const { return portal_; }                              // открыта настройка с телефона
+  String portalName() const { return "Garage-" + shortId(); }
   bool settled() const { return settled_; }   // обмен с сайтом завершён, передавать больше нечего
   uint32_t configRev() const { return config_rev_; }
   const String& uid() const { return uid_; }  // MAC платы, 12 цифр
   bool takeManual(JsonDocument& out);  // true — пришла новая команда ручного режима
+  // Разовые команды (app/module_remote.py) — по порядку, каждая один раз.
+  // О выполнении сообщить: сайт ждёт. result — то, что команда добыла.
+  bool takeCommand(JsonDocument& out);
+  void finishCommand(uint32_t id, const char* error, const String& result = "");
 
  private:
   static void taskEntry(void* self);
@@ -81,6 +88,11 @@ class GarageNode {
   String kind_, version_, uid_;
   String host_, host_typed_, token_, code_, portal_error_, update_error_, failed_sha_;
   String state_ = "{}", config_, manual_;
+  std::vector<String> commands_;       // получены, ещё не выполнены
+  JsonDocument results_;               // выполненные, о которых сайт ещё не знает
+  uint32_t command_seen_ = 0, command_done_ = 0;
+  volatile uint32_t last_ok_ = 0;
+  volatile bool hurry_ = false;        // есть что сообщить — не ждать срока обмена
   uint32_t config_rev_ = 0;
   bool config_fresh_ = false, manual_fresh_ = false;
   volatile bool portal_request_ = false, portal_ = false, updating_ = false, settled_ = false;

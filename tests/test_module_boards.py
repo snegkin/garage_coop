@@ -9,6 +9,7 @@ import pytest
 from app import garage_modules
 from app.models import GarageModule, ModuleFirmware
 from app.module_boards import BOARDS, for_kind
+from app.module_kinds import KINDS
 
 from tests.conftest import login
 from tests.test_garage_modules import _image, _module, _sync, garage, token  # noqa: F401 — фикстуры
@@ -16,7 +17,7 @@ from tests.test_garage_modules import _image, _module, _sync, garage, token  # n
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Выводы, которые нельзя занимать: загрузка, память, USB, порт прошивки.
 RESERVED = {
-    "s2mini": {0, 15, 19, 20, 26, 45, 46}, "esp32": {0, 1, 2, 3, 5, *range(6, 12), 12, 15, 16, 17},
+    "s2mini": {0, 15, 19, 20, 26, 45, 46}, "esp32": {0, 1, 2, 3, 5, *range(6, 12), 12, 15},
     "s3": {0, 3, 19, 20, *range(26, 38), 43, 44, 45, 46, 48}, "c3": {2, 8, 9, *range(11, 20), 20, 21},
     "c6": {4, 5, 8, 9, 12, 13, 15, 16, 17, *range(24, 31)}, "c5": {11, 12, 13, 14, 15, *range(16, 23), 26, 27, 28},
 }
@@ -43,12 +44,25 @@ def test_pins(board):
         assert _firmware_pins(kind, board.code) == pins, kind
         used = [n for name, value in pins.items() if name != "wake" for n in (value if isinstance(value, tuple) else (value,))]
         assert len(used) == len(set(used)) and not set(used) & RESERVED[board.code], kind
-        analog = pins["pressure"] if kind == "boiler" else (pins["battery"],)
+        analog = {"boiler": pins.get("pressure"), "weather": (pins.get("battery"),)}.get(kind, ())
+        if board.code not in {code for f in KINDS[kind].fields if f.key == "display" for code in f.not_on}:
+            assert not {*used, pins.get("wake")} & set(board.screen), kind
         assert set(analog) <= set(ADC1[board.code]), kind
         if kind == "weather":
             assert pins["wake"] in WAKE[board.code] and pins["wake"] not in used
     if board.code == "esp32":                                   # 34–39 — только вход и без подтяжки
         assert not {n for n in _flat({k: v for k, v in board.pins["boiler"].items() if k != "pressure"}) if n >= 34}
+
+
+def test_screen_pins():
+    source = (ROOT / "firmware/lib/garage_node/src/board.h").read_text(encoding="utf-8")
+    found = re.findall(r"SCREEN_SDA = (\d+), SCREEN_SCL = (\d+), SCREEN_DC = (\d+);", source)
+    assert [tuple(map(int, pins)) for pins in found] == [BOARDS[c].screen for c in re.findall(r'BOARD_CODE "(\w+)"', source)]
+    for board in BOARDS.values():
+        assert not set(board.screen) & RESERVED[board.code], board.code
+    # у котла на C5 и C6 эти выводы — реле: прошивка не должна их трогать, что бы ни пришло с сайта
+    guard = re.search(r"#if ([^\n]+)\n[^#]*display\.configure", (ROOT / "firmware/modules/boiler/main.cpp").read_text(encoding="utf-8"))
+    assert set(re.findall(r"!defined\(BOARD_(\w+)\)", guard.group(1))) == {"C5", "C6"}
 
 
 def test_every_board_is_built():
@@ -100,7 +114,7 @@ def test_upload_for_several_boards(client, db, garage):  # noqa: F811
     assert {fw.board for fw in db.query(ModuleFirmware)} == {b.code for b in for_kind("boiler")}
 
 
-@pytest.mark.parametrize("kind", ["boiler", "weather"])
+@pytest.mark.parametrize("kind", ["boiler", "weather", "remote"])
 def test_guide_for_every_board(client, db, garage, kind):  # noqa: F811
     login(client, "stranger", "pass12345")
     for board in for_kind(kind):
@@ -111,6 +125,11 @@ def test_guide_for_every_board(client, db, garage, kind):  # noqa: F811
         assert ("Плата: сторона пайки" in page) == (kind == "boiler" and board.code == "s2mini")
         image = client.get(f"/garage-modules/build/{kind}/firmware.bin?board={board.code}").data
         assert image[0x10000:] == board.code.encode()
+        assert ("для экрана не осталось" in page) == (kind == "boiler" and board.code in ("c5", "c6"))
+        if kind == "remote":
+            assert f">{board.pins[kind]['ir_led']}</text>" in page and f">{board.pins[kind]['ir_receiver']}</text>" in page
+            assert ("6. Bluetooth" in page) == (board.code != "s2mini")
+            continue
         if kind == "weather":
             assert f">{board.pins[kind]['sda']}</text>" in page and f">{board.pins[kind]['scl']}</text>" in page
             continue

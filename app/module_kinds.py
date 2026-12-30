@@ -30,6 +30,7 @@ class Field:
     add: str = ""                # count: подпись кнопки «+»
     shift: bool = False          # count: убрать можно любую строку; иначе — последнюю, номера заняты выводами платы
     device: bool = True          # False — нужна только сайту, прошивка её не читает
+    not_on: tuple = ()           # коды плат, которым настройка не по силам
     col: str = "col-12 col-sm-6 col-lg-4"  # ширина в форме
 
 
@@ -50,6 +51,7 @@ class Kind:
     pressure_places: dict = field(default_factory=dict)
     history: object = None                          # что писать в графики и журнал (app/boiler_history.py)
     has_guide: bool = False                         # есть _build_<вид>.html — «Схема и сборка»
+    poll: tuple = (3, 20)                           # раз в сколько секунд модуль спрашивает сайт: вкладка открыта, закрыта
     drawings: object = None                         # чертежи по вариантам для неё (app/boiler_drawings.py)
 
     def rows(self, count: Field) -> list[list[Field]]:
@@ -64,10 +66,13 @@ class Kind:
     def defaults(self) -> dict:
         return {f.key: f.default for f in self.fields}
 
-    def parse_form(self, form, current: dict) -> tuple[dict, str | None]:
+    def parse_form(self, form, current: dict, board: str = "") -> tuple[dict, str | None]:
         """Настройки из формы: (значения, ошибка)."""
         values = dict(current)
         for f in self.fields:
+            if board in f.not_on:       # в форме его нет
+                values[f.key] = f.default
+                continue
             raw = (form.get(f.key) or "").strip()
             if f.type == "bool":
                 values[f.key] = raw == "1"
@@ -90,6 +95,22 @@ class Kind:
                                       low=f"{f.min:g}", high=f"{f.max:g}")
                 values[f.key] = int(number) if f.type in ("int", "count") else number
         return values, self.check(values)
+
+
+_SCREENS = (("none", "Нет"), ("sh1106_i2c", "1,3″, I2C (SH1106)"), ("ssd1306_i2c", "0,96″, I2C (SSD1306)"),
+            ("sh1106_spi", "1,3″, SPI (SH1106)"), ("ssd1306_spi", "0,96″, SPI (SSD1306)"))
+_WITH_SCREEN = "display:" + ",".join(code for code, _label in _SCREENS[1:])
+
+
+def _screen(hint: str = "", not_on: tuple = ()) -> tuple:
+    """Группа «Экран» — одинакова у всех видов (firmware/lib/screen)."""
+    return ("Экран", (
+        Field("display", "Экран на модуле", "none", "choice", choices=_SCREENS, not_on=not_on,
+              hint=hint or "Подключение — «Схема и сборка». Изображение сдвинуто или с полосой у края — выберите другой с тем же подключением."),
+        Field("display_off", "Гасить через", 0, "int", min=0, max=1440, unit="мин", show_if=_WITH_SCREEN, not_on=not_on,
+              hint="0 — не гасить. Зажигается кнопкой на плате и при тревоге."),
+        Field("display_flip", "Перевернуть изображение", False, "bool", show_if=_WITH_SCREEN, not_on=not_on),
+    ))
 
 
 def _number(value, low, high):
@@ -388,6 +409,7 @@ BOILER = Kind(
             Field("volume", "Воды в котле и системе", 0, "int", min=0, max=10000, unit="л", device=False,
                   hint="Покажем, сколько лишнего тепла не снимает отопление. 0 — не показывать."),
         )),
+        _screen(not_on=("c5", "c6")),
         ("Обновление прошивки", (
             Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
                   hint="Только при простое: котёл холоднее 40 °C и не греется, калорифер выключен, нет ручного режима "
@@ -501,6 +523,7 @@ WEATHER = Kind(
                   hint="interval=600 — отправлять раз в столько секунд, от 300 до 3600, до перезагрузки или смены настроек; "
                        "reboot=1 — перезагрузить модуль. Связь с narodmon.ru не шифруется."),
         )),
+        _screen("Пока модуль спит от батареи, экран не работает. Подключение — «Схема и сборка»."),
         ("Обновление прошивки", (
             Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
                   hint="Показания прервутся меньше чем на минуту. С севшей батареей не обновляется. Не вышло — повтор только кнопкой или со следующей версией."),
@@ -508,4 +531,41 @@ WEATHER = Kind(
     ),
 )
 
-KINDS: dict[str, Kind] = {kind.code: kind for kind in (BOILER, WEATHER)}
+# ---------------------------------------------------------------------------
+# Пульт (firmware/modules/remote), кнопки — app/module_remote.py
+# ---------------------------------------------------------------------------
+
+def _clean_remote_state(raw: dict) -> dict:
+    ble = raw.get("ble")
+    return {
+        "alarms": [],
+        "learning": int(_number(raw.get("learning"), 0, 2**31) or 0),   # номер команды, пока приёмник слушает
+        "ble": {"on": ble.get("on") is True, "paired": ble.get("paired") is True, "connected": ble.get("connected") is True,
+                "pairing": int(_number(ble.get("pairing"), 0, 600) or 0)} if isinstance(ble, dict) else None,
+    }
+
+
+REMOTE = Kind(
+    code="remote", label="Пульт", icon="phone-vibrate", check=lambda values: None, clean_state=_clean_remote_state,
+    is_idle=lambda state: not state["learning"] and not (state["ble"] or {}).get("pairing"),
+    alarm_text=lambda state: "", has_guide=True, poll=(1, 10),
+    groups=(
+        ("ИК-пульт", (
+            Field("carrier", "Частота сигнала", "38", "choice", choices=(("36", "36 кГц"), ("38", "38 кГц"), ("40", "40 кГц"), ("56", "56 кГц")),
+                  hint="Почти у всей техники 38. Менять, если записанные кнопки не срабатывают: Philips — 36, Sony — 40."),
+        )),
+        ("Bluetooth", (
+            Field("bluetooth", "Пульт по Bluetooth", False, "bool", col="col-12", not_on=("s2mini",),
+                  hint="Для телевизоров и приставок с Android TV и другой техники, к которой подключается Bluetooth-клавиатура. "
+                       "После включения модуль перезагрузится."),
+            Field("ble_name", "Название в списке Bluetooth", "Garage remote", "text", show_if="bluetooth:1", not_on=("s2mini",)),
+        )),
+        _screen(),
+        ("Обновление прошивки", (
+            Field("auto_update", "Обновлять автоматически", False, "bool", device=False,
+                  hint="Пульт не будет работать меньше минуты. Не вышло — повтор только кнопкой или со следующей версией."),
+        )),
+    ),
+)
+
+KINDS: dict[str, Kind] = {kind.code: kind for kind in (BOILER, WEATHER, REMOTE)}

@@ -30,12 +30,14 @@
   .module-row { border-left: 3px solid var(--bs-border-color); padding: 0 0 .25rem .75rem; margin-bottom: .75rem; }
   .module-row > .btn { margin-top: 1.6rem; }
   .module-row[hidden] { display: none !important; }
+  .remote-pad { display: grid; grid-template-columns: repeat(3, 3.25rem); gap: .35rem; }
+  .remote-pad .btn { height: 3rem; padding: 0; }
   .module-log { max-height: 16rem; overflow-y: auto; }
   @media (prefers-reduced-motion: reduce) { .boiler-scheme .flow, .boiler-scheme .fan { animation: none !important; } }
 </style>
 <div id="garageModules">
 {% for card in panel.cards %}
-{% with module=card.module, kind=card.kind, config=card.config, state=card.state, can_save_filter=card.can_save_filter, networks=card.networks, wifi_errors=card.wifi_errors, temps=card.temps, online=card.online, timedelta=card.timedelta, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host %}
+{% with module=card.module, kind=card.kind, config=card.config, state=card.state, can_save_filter=card.can_save_filter, networks=card.networks, wifi_errors=card.wifi_errors, temps=card.temps, online=card.online, timedelta=card.timedelta, manual=card.manual, manual_left=card.manual_left, manual_hours=card.manual_hours, pending=card.pending, firmware=card.firmware, pair_code=card.pair_code, site_host=card.site_host, remote=card.remote %}
 {% include "garage_modules/_card.html" %}
 {% endwith %}
 {% endfor %}
@@ -151,9 +153,15 @@
 
   function showStatus(card, data) {
     var box = card.querySelector("[data-module-status]"), networks = card.querySelector("[data-module-networks]");
+    var buttons = card.querySelector("[data-module-buttons]");
+    if (buttons && data.buttons_html && buttons.innerHTML !== data.buttons_html) buttons.innerHTML = data.buttons_html;
     if (networks && data.networks_html && networks.innerHTML !== data.networks_html) networks.innerHTML = data.networks_html;
-    box.style.setProperty("--phase", -(Date.now() % 6000) + "ms");  // подмена разметки не сбивает вращение
-    box.innerHTML = data.html;
+    if (box.shownHtml !== data.html) {  // без нужды не подменять: нажатие на кнопку пульта сорвётся
+      var focused = box.contains(document.activeElement) && document.activeElement.id;
+      box.style.setProperty("--phase", -(Date.now() % 6000) + "ms");  // подмена разметки не сбивает вращение
+      box.innerHTML = box.shownHtml = data.html;
+      if (focused && document.getElementById(focused)) document.getElementById(focused).focus({preventScroll: true});
+    }
     initUtcDatetimes(card);
   }
 
@@ -219,6 +227,7 @@
             message.className = tone + " text-success";
             message.textContent = data.message;
             if ("reset" in form.dataset) form.reset();
+            form.dispatchEvent(new Event("saved"));
             setTimeout(function () { message.textContent = ""; }, 4000);
           }
           showStatus(card, data);
@@ -232,12 +241,29 @@
         }).then(function () { button.disabled = false; });
       });
     });
+    var editor = card.querySelector("[data-button-form]");
+    function edit(button) {  // без аргумента — снова «новая кнопка»
+      editor.elements.button.value = button ? button.dataset.buttonEdit : "";
+      editor.elements.device.value = button ? button.dataset.device : editor.elements.device.value;
+      editor.elements.name.value = button ? button.dataset.name : "";
+      editor.querySelector("[data-new]").hidden = !!button;
+      editor.querySelector("[data-edit]").hidden = editor.querySelector("[data-cancel]").hidden = !button;
+      if (button) editor.elements.name.focus();
+    }
+    if (editor) {
+      editor.addEventListener("saved", function () { edit(); });
+      editor.querySelector("[data-cancel]").addEventListener("click", function () { edit(); });
+      card.addEventListener("click", function (e) {
+        var button = e.target.closest("[data-button-edit]");
+        if (button) edit(button);
+      });
+    }
     card.addEventListener("click", function (e) {
       var button = e.target.closest("[data-module-update]");
-      if (!button) return;
+      if (!button || (button.dataset.confirm && !confirm(button.dataset.confirm))) return;
       button.disabled = true;
       var body = new FormData();
-      if (button.dataset.ssid) body.append("ssid", button.dataset.ssid);
+      ["ssid", "button", "key"].forEach(function (name) { if (button.dataset[name]) body.append(name, button.dataset[name]); });
       post(button.dataset.moduleUpdate, body).then(function (data) {
           showStatus(card, data);
           // Окно настроек уже на странице — иначе сохранит прежнее.
@@ -245,14 +271,18 @@
             card.querySelectorAll('[name="' + key + '"]').forEach(function (input) { input.value = data.values[key]; });
           });
         })
-        .catch(function () { button.disabled = false; });
+        .catch(function (err) {
+          if (!(err instanceof SyntaxError || err instanceof TypeError) && err.message) siteToast(err.message, "danger");
+        })
+        .then(function () { button.disabled = false; });
     });
   });
 
-  var busy = false;
+  var busy = false, tick = 0;
   var timer = setInterval(function () {
     if (!document.body.contains(root)) { clearInterval(timer); return; }  // страницу подменили
-    if (document.hidden || busy) return;
+    // раз в четыре секунды, а пока модуль выполняет команду — каждую
+    if (document.hidden || busy || (++tick % 4 && !root.querySelector("[data-module-busy]"))) return;
     busy = true;
     Promise.all(Array.from(root.querySelectorAll("[data-module]")).map(function (card) {
       return fetch(card.dataset.statusUrl, {credentials: "same-origin", cache: "no-store"})
@@ -264,6 +294,6 @@
         })
         .catch(function () {});
     })).then(function () { busy = false; });
-  }, 4000);
+  }, 1000);
 })();
 </script>

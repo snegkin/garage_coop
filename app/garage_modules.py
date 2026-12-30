@@ -6,9 +6,10 @@
 администратор сайта (помочь с настройкой). Правлению чужая автоматика не
 показывается — это личное оборудование.
 
-Модуль сам опрашивает сайт (app/device_api.py) раз в IDLE_POLL секунд, а
-пока вкладка открыта — раз в FAST_POLL. Управляет он сам, по сохранённым у
-себя настройкам: сайт и сеть могут быть недоступны сколько угодно.
+Модуль сам опрашивает сайт (app/device_api.py), чаще — пока вкладка открыта
+(Kind.poll). Управляет он сам, по сохранённым у себя настройкам: сайт и сеть
+могут быть недоступны сколько угодно. Исключение — пульт (app/module_remote.py):
+он только передаёт нажатия.
 
 Привязка: «Добавить модуль» → одноразовый код на PAIR_TTL → его вводят на
 странице настройки модуля → модуль меняет код на токен. Настройки вида —
@@ -26,18 +27,16 @@ import secrets
 
 from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
-from . import audit, database, features, module_boards, module_history, module_wifi
+from . import audit, database, features, module_boards, module_history, module_remote, module_wifi
 from .auth import admin_required, login_required
 from .chat_markup import display_url
 from .i18n import get_locale, translate as _
-from .models import Garage, GarageModule, ModuleFirmware
+from .models import Garage, GarageModule, ModuleButton, ModuleFirmware
 from .module_kinds import KINDS
 from .permissions import is_admin
 
 bp = Blueprint("garage_modules", __name__, url_prefix="/garage-modules")
 
-FAST_POLL = 3
-IDLE_POLL = 20
 VIEWER_TTL = dt.timedelta(seconds=30)
 ONLINE_TTL = dt.timedelta(seconds=90)
 PAIR_TTL = dt.timedelta(hours=1)
@@ -117,6 +116,7 @@ def card_context(module: GarageModule) -> dict:
         "can_save_filter": can_save_filter(config, state),
         "timedelta": dt.timedelta, "networks": module_wifi.networks(module), "wifi_errors": module_wifi.ERRORS,
         "manual": manual, "manual_left": manual_left, "manual_hours": MANUAL_HOURS,
+        "remote": module_remote.context(module, state) if module.kind == "remote" else None,
         "pending": module.token_hash is not None and module.device_rev != module.config_rev,
         "firmware": firmware if firmware and version_key(firmware.version) > version_key(module.version) else None,
     }
@@ -215,6 +215,10 @@ def _networks_html(module: GarageModule) -> str:
     return render_template("garage_modules/_networks.html", **context) if context["networks"] else ""
 
 
+def _buttons_html(module: GarageModule) -> str:
+    return render_template("garage_modules/_remote_buttons.html", **card_context(module)) if module.kind == "remote" else ""
+
+
 @bp.route("/<int:module_id>/status")
 @login_required
 def status(module_id):
@@ -223,7 +227,8 @@ def status(module_id):
     if module.viewed_at is None or now - module.viewed_at > VIEWER_TTL / 3:
         module.viewed_at = now
         database.db_session.commit()
-    return jsonify(html=_status_html(module), networks_html=_networks_html(module), paired=module.pair_code_hash is None)
+    return jsonify(html=_status_html(module), networks_html=_networks_html(module), buttons_html=_buttons_html(module),
+                   paired=module.pair_code_hash is None)
 
 
 @bp.route("/<int:module_id>/history")
@@ -258,7 +263,7 @@ def history(module_id):
 def save_settings(module_id):
     module = _module(module_id)
     current = config_of(module)
-    values, error = KINDS[module.kind].parse_form(request.form, current)
+    values, error = KINDS[module.kind].parse_form(request.form, current, module.board)
     if error:
         return jsonify(error=error), 400
     name = (request.form.get("module_name") or "").strip()[:60]
@@ -297,6 +302,90 @@ def remove_network(module_id):
     module_wifi.remove(module, request.form.get("ssid") or "")
     database.db_session.commit()
     return jsonify(message="", html=_status_html(module), networks_html=_networks_html(module))
+
+
+def _remote(module_id: int) -> GarageModule:
+    module = _module(module_id)
+    if module.kind != "remote":
+        abort(404)
+    return module
+
+
+def _button(module: GarageModule) -> ModuleButton:
+    button = database.db_session.get(ModuleButton, request.form.get("button", 0, type=int))
+    if button is None or button.module_id != module.id:
+        abort(404)
+    return button
+
+
+def _remote_answer(module: GarageModule, message: str = ""):
+    database.db_session.commit()
+    return jsonify(message=message, html=_status_html(module), buttons_html=_buttons_html(module))
+
+
+def _command(module: GarageModule, op: str, **what):
+    """Команда — только модулю на связи: иначе она всё равно устареет."""
+    if module.seen_at is None or dt.datetime.utcnow() - module.seen_at > ONLINE_TTL:
+        return jsonify(error=_("Модуль не на связи.")), 409
+    if not module_remote.push(module, op, **what):
+        return jsonify(error=_("Модуль ещё выполняет прежние нажатия.")), 409
+    return _remote_answer(module)
+
+
+@bp.route("/<int:module_id>/press", methods=["POST"])
+@login_required
+def press(module_id):
+    """Кнопка: button — записанная с ИК-пульта, key — Bluetooth."""
+    module = _remote(module_id)
+    key = request.form.get("key")
+    if key:
+        if key not in module_remote.KEYS:
+            abort(404)
+        return _command(module, "key", key=key)
+    button = _button(module)
+    if not button.code:
+        abort(404)
+    return _command(module, "ir", button=button)
+
+
+@bp.route("/<int:module_id>/bluetooth/<any(pair, forget):op>", methods=["POST"])
+@login_required
+def bluetooth(module_id, op):
+    return _command(_remote(module_id), op)
+
+
+@bp.route("/<int:module_id>/buttons", methods=["POST"])
+@login_required
+def save_button(module_id):
+    """Новая кнопка — сразу записать её с пульта; прежняя (button) — только переименовать."""
+    module = _remote(module_id)
+    device, name = (" ".join((request.form.get(key) or "").split())[:40] for key in ("device", "name"))
+    if not device or not name:
+        return jsonify(error=_("Укажите технику и название кнопки.")), 400
+    if request.form.get("button"):
+        button = _button(module)
+        button.device, button.name = device, name
+        return _remote_answer(module, _("Сохранено"))
+    if len(module_remote.buttons(module)) >= module_remote.MAX_BUTTONS:
+        return jsonify(error=_("Кнопок уже {n} — удалите лишние.", n=module_remote.MAX_BUTTONS)), 400
+    button = ModuleButton(module_id=module.id, device=device, name=name)
+    database.db_session.add(button)
+    database.db_session.flush()
+    answer = _command(module, "learn", button=button)
+    if isinstance(answer, tuple):
+        database.db_session.rollback()
+    return answer
+
+
+@bp.route("/<int:module_id>/buttons/<any(learn, delete):action>", methods=["POST"])
+@login_required
+def change_button(module_id, action):
+    module = _remote(module_id)
+    button = _button(module)
+    if action == "learn":
+        return _command(module, "learn", button=button)
+    database.db_session.delete(button)
+    return _remote_answer(module)
 
 
 @bp.route("/<int:module_id>/manual", methods=["POST"])

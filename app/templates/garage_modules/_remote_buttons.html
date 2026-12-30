@@ -1,0 +1,31 @@
+{# Список кнопок в окне «Кнопки»; обновляется вместе с состоянием. #}
+{% if remote.learn %}
+<div class="alert alert-primary py-2" role="status" data-module-busy>
+  {% if remote.listening %}<strong>{{ _("Нажмите кнопку на родном пульте") }}</strong> — {{ _("коротко, направив его на приёмник модуля с 5–20 см.") }}
+  {% else %}{{ _("Возьмите родной пульт: модуль сейчас начнёт слушать.") }}{% endif %}
+</div>
+{% elif remote.error %}
+<div class="text-danger mb-2" role="status">{{ _(remote.error) }}</div>
+{% endif %}
+{% for device, buttons in remote.devices.items() %}
+<h6 class="mt-3">{{ device }}</h6>
+<ul class="list-group">
+  {% for b in buttons %}
+  <li class="list-group-item d-flex align-items-center gap-2">
+    <div class="me-auto text-break">{{ b.name }}
+      {% if remote.learn == b.id %}<div class="text-muted small">{{ _("записывается") }}</div>
+      {% elif not b.code %}<div class="text-danger small">{{ _("не записана") }}</div>{% endif %}
+    </div>
+    {% for action, icon, text in (("learn", "record-circle", _("Записать заново") if b.code else _("Записать с пульта")), ("delete", "trash", _("Удалить"))) %}
+    {% if action == "delete" %}
+    <button type="button" class="btn btn-outline-secondary btn-icon-square" data-button-edit="{{ b.id }}" data-device="{{ b.device }}" data-name="{{ b.name }}"
+            title="{{ _('Переименовать') }}" aria-label="{{ _('Переименовать') }}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+    {% endif %}
+    <button type="button" class="btn btn-outline-{{ 'danger' if action == 'delete' else 'secondary' }} btn-icon-square" data-button="{{ b.id }}"
+            data-module-update="{{ url_for('garage_modules.change_button', module_id=module.id, action=action) }}"
+            {% if action == "delete" and b.code %}data-confirm="{{ _('Удалить кнопку?') }}"{% endif %} title="{{ text }}" aria-label="{{ text }}"><i class="bi bi-{{ icon }}" aria-hidden="true"></i></button>
+    {% endfor %}
+  </li>
+  {% endfor %}
+</ul>
+{% endfor %}

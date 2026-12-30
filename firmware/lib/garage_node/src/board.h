@@ -1,4 +1,4 @@
-// Чем отличаются платы: код, светодиод, кнопка, сон. Плату выбирает сборка
+// Чем отличаются платы: код, светодиод, кнопка, выводы экрана, сон. Плату выбирает сборка
 // (platformio.ini), выводы модулей — modules/<вид>/pins.h. Те же коды и выводы
 // у сайта — app/module_boards.py.
 #pragma once
@@ -27,21 +27,27 @@ namespace board {
 
 #if defined(BOARD_S2MINI)
 constexpr int LED = 15, BUTTON = 0;
+constexpr int SCREEN_SDA = 8, SCREEN_SCL = 10, SCREEN_DC = 13;
 constexpr bool LED_RGB = false, LED_ON = HIGH;
 #elif defined(BOARD_ESP32)
 constexpr int LED = 2, BUTTON = 0;
+constexpr int SCREEN_SDA = 13, SCREEN_SCL = 14, SCREEN_DC = 16;
 constexpr bool LED_RGB = false, LED_ON = HIGH;
 #elif defined(BOARD_S3)
 constexpr int LED = 48, BUTTON = 0;  // на платах версии 1.1 светодиод на 38
+constexpr int SCREEN_SDA = 1, SCREEN_SCL = 2, SCREEN_DC = 21;
 constexpr bool LED_RGB = true, LED_ON = HIGH;
 #elif defined(BOARD_C3)
 constexpr int LED = 8, BUTTON = 9;
+constexpr int SCREEN_SDA = 0, SCREEN_SCL = 1, SCREEN_DC = 10;
 constexpr bool LED_RGB = false, LED_ON = LOW;
 #elif defined(BOARD_C6)
 constexpr int LED = 8, BUTTON = 9;
+constexpr int SCREEN_SDA = 18, SCREEN_SCL = 19, SCREEN_DC = 20;
 constexpr bool LED_RGB = true, LED_ON = HIGH;
 #elif defined(BOARD_C5)
 constexpr int LED = 27, BUTTON = 28;
+constexpr int SCREEN_SDA = 8, SCREEN_SCL = 9, SCREEN_DC = 10;
 constexpr bool LED_RGB = true, LED_ON = HIGH;
 #endif
 

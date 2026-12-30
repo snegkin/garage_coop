@@ -2,6 +2,7 @@
 // Показания — на сайт кооператива и, по желанию, прямо на narodmon.ru.
 // Подключение и настройка — firmware/README.md.
 #include <GarageNode.h>
+#include <Screen.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <esp_wifi.h>
@@ -12,7 +13,7 @@
 #include "pins.h"
 #include "sleep_plan.h"
 
-GARAGE_MODULE("weather", "1.0.0")
+GARAGE_MODULE("weather", "1.1.0")
 
 namespace {
 // PIN_SDA, PIN_SCL — датчик; PIN_BATTERY — через делитель, до 2,5 В; PIN_WAKE — кнопка, которая будит
@@ -21,6 +22,7 @@ constexpr int MAX_MISSES = 3;           // неудач подряд — дат�
 constexpr uint32_t FIRST_SEND_S = 60, RETRY_S = 60, FLAT_SLEEP_S = 3600;
 
 GarageNode node;
+Screen display;
 bme280::Calibration calibration;
 bme280::Reading reading;       // уже с поправками; NAN — показаний нет
 uint8_t address = 0;           // 0 — датчик не найден
@@ -200,6 +202,7 @@ void goToSleep() {
   kept.fails = node.settled() ? 0 : kept.fails + 1;
   kept.flat = battery.is_flat;
   board::led(false);
+  display.off();
   esp_wifi_stop();
   deepSleep(kept.flat ? FLAT_SLEEP_S : sleep_plan::seconds(battery.every_min, kept.fails));
 }
@@ -242,7 +245,30 @@ void applyConfig(JsonDocument& doc) {
   kept.ratio = 1 + max(top, 0.0f) / max(bottom, 1.0f);
   kept.zero = doc["battery_zero"] | 0.0f;
   kept.resume = battery.stop * 1.05f;
+  display.configure(battery.on ? "none" : doc["display"] | "none", doc["display_off"] | 0, doc["display_flip"] | false);
   readBattery();
+}
+
+void draw() {
+  screen::Page page;
+  page.title = "Погода";
+  page.online = node.online();
+  if (node.portalOpen()) {
+    page.lines = {"Настройка: сеть", node.portalName().c_str(), "пароль garage-setup"};
+  } else if (isnan(reading.t)) {
+    page.lines = {"Датчик не отвечает"};
+    page.alarms = 1;
+  } else {
+    page.big = screen::number(reading.t, 1, "°");
+    std::string more = isnan(reading.h) ? "" : screen::number(reading.h, 0, "%  ");
+    if (!isnan(reading.p)) more += screen::number(reading.p / narodmon::MMHG, 0, " мм рт.ст.");
+    page.lines = {more};
+    if (battery.is_low) {
+      page.lines.insert(page.lines.begin(), "Батарея садится");
+      page.alarms = 1;
+    }
+  }
+  display.show(page);
 }
 
 void publish() {
@@ -285,6 +311,7 @@ void setup() {
 void loop() {
   esp_task_wdt_reset();
   node.handleButton();
+  if (node.buttonPressed()) display.wake();
   if (reboot_at && static_cast<int32_t>(millis() - reboot_at) >= 0) ESP.restart();
 
   JsonDocument doc;
@@ -310,5 +337,10 @@ void loop() {
     publish();
   }
   if (battery.on && !reboot_at && !node.buttonPressed() && node.readyToSleep()) goToSleep();
+  static uint32_t drawn = 0;
+  if (millis() - drawn >= 1000) {
+    drawn = millis();
+    draw();
+  }
   delay(20);
 }

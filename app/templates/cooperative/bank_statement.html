@@ -78,7 +78,7 @@
        строке — тогда её подхватывают все ячейки, и светлая/тёмная тема
        остаются рабочими "из коробки" через var(--bs-success)/var(--bs-danger). #}
     {% for line in lines %}
-    {% set status_text = (_('разнесён') if line.matched_payment_id else (_('реестр платежей') if is_aggregate_registry_payment(line.payment_purpose) else _('не разнесён'))) if line.direction == 'credit' else '' %}
+    {% set status_text = (_('разнесён') if line.matched_payment_id else (_('реестр платежей') if is_aggregate_registry_payment(line.payment_purpose) else (_('возврат') if line.id in refunds else (_('прочитано') if line.not_expense else _('не разнесён'))))) if line.direction == 'credit' else '' %}
     <tr id="stmt-line-{{ line.id }}" data-filter-text="{{ (fmt_date(line.operation_date) ~ ' ' ~ fmt2(line.amount) ~ ' ' ~ (line.account_number or '') ~ ' ' ~ (allocation_targets[line.id][1] if line.id in allocation_targets else '') ~ ' ' ~ (line.counterparty_name or '') ~ ' ' ~ (line.counterparty_inn or '') ~ ' ' ~ (counterparties_by_inn[line.counterparty_inn].name if line.counterparty_inn in counterparties_by_inn else '') ~ ' ' ~ (line.payment_purpose or '') ~ ' ' ~ (line.document_number or '') ~ ' ' ~ status_text)|lower }}" style="--bs-table-color: var({{ '--bs-success' if line.direction == 'credit' else '--bs-danger' }});">
       <td data-sort-value="{{ line.operation_date.isoformat() }}">{{ fmt_date(line.operation_date) }}</td>
       <td data-sort-value="{{ line.amount }}">{{ fmt2(line.amount) }} ₽</td>
@@ -107,12 +107,28 @@
           <span class="badge bg-success">{{ _("разнесён") }}</span>
         {% elif is_aggregate_registry_payment(line.payment_purpose) %}
           <span class="badge bg-info text-dark" title="{{ _("Сумма сразу за нескольких плательщиков — разносится через реестр платежей, не здесь.") }}">{{ _("реестр платежей") }}</span>
+        {% elif line.id in refunds %}
+          <a class="badge bg-success text-decoration-none" href="{{ url_for('counterparties.detail', counterparty_id=refunds[line.id].counterparty_id) }}" title="{{ _('Возврат платежа от {date}').format(date=fmt_date(refunds[line.id].reverses.date)) if refunds[line.id].reverses else '' }}">{{ _("возврат") }}</a>
+        {% elif line.not_expense %}
+          <span class="badge text-bg-light border">{{ _("прочитано") }}</span>
         {% else %}
           <span class="badge bg-secondary">{{ _("не разнесён") }}</span>
         {% endif %}
       </td>
       {% if is_chairman() %}
       <td class="js-allocate-cell">
+        {% set period %}<input type="hidden" name="date_from" value="{{ request.args.get('date_from', '') }}"><input type="hidden" name="date_to" value="{{ request.args.get('date_to', '') }}">{% endset %}
+        {% if line.id in refunds %}
+        <form method="post" action="{{ url_for('bank_sync.unlink_refund', account_id=account.id, line_id=line.id) }}" onsubmit="return confirm('{{ _('Отменить привязку возврата? Платёж контрагенту снова станет действующим, удалённую вместе с возвратом трату нужно будет завести заново.') }}')">
+          {{ period }}
+          <button class="btn btn-sm btn-outline-danger">{{ _("Отменить") }}</button>
+        </form>
+        {% elif line.direction == "credit" and line.not_expense %}
+        <form method="post" action="{{ url_for('bank_sync.mark_credit_read', account_id=account.id, line_id=line.id) }}" data-ajax>
+          {{ period }}<input type="hidden" name="undo" value="1">
+          <button class="btn btn-sm btn-link p-0 text-secondary">{{ _("Вернуть в неразнесённые") }}</button>
+        </form>
+        {% else %}
         {% if line.direction == "credit" and (line.matched_payment_id or not is_aggregate_registry_payment(line.payment_purpose)) %}
         {# Форма отмены есть и у ещё не разнесённых строк (скрыта) — JS ниже
            показывает её сразу после AJAX-разнесения, без перезагрузки. #}
@@ -135,6 +151,27 @@
         </form>
         {% elif line.direction == "credit" and account.is_sberbank and is_aggregate_registry_payment(line.payment_purpose) %}
         <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('bank_sync.payment_registry', account_id=account.id) }}">{{ _("Реестр") }}</a>
+        {% endif %}
+        {% if line.direction == "credit" and not line.matched_payment_id and not is_aggregate_registry_payment(line.payment_purpose) %}
+        <div class="js-credit-other mt-1">
+          {% if refund_options.get(line.id) %}
+          <form method="post" action="{{ url_for('bank_sync.link_refund', account_id=account.id, line_id=line.id) }}" class="mb-1" onsubmit="return confirm('{{ _('Отметить как возврат? Платёж контрагенту будет сторнирован, а трата по нему — удалена, если стоит галочка.') }}')">
+            {{ period }}
+            <div class="d-flex gap-1">
+              <select class="form-select form-select-sm" style="width:8rem" name="payment_id" aria-label="{{ _('Какой платёж вернули') }}">
+                {% for p in refund_options[line.id] %}<option value="{{ p.id }}">{{ fmt_date(p.date) }} — {{ p.counterparty.name }}</option>{% endfor %}
+              </select>
+              <button class="btn btn-sm btn-outline-success" title="{{ _('Это возврат платежа контрагенту: платёж сторнируется датой зачисления') }}">{{ _("Возврат") }}</button>
+            </div>
+            <label class="small text-muted"><input type="checkbox" class="form-check-input" name="drop_expense" value="1" checked> {{ _("убрать и трату") }}</label>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ url_for('bank_sync.mark_credit_read', account_id=account.id, line_id=line.id) }}" data-ajax>
+            {{ period }}
+            <button class="btn btn-sm btn-link p-0 text-secondary" title="{{ _('Не платёж члена кооператива — разносить не нужно') }}">{{ _("Прочитано") }}</button>
+          </form>
+        </div>
+        {% endif %}
         {% endif %}
       </td>
       {% endif %}
@@ -187,6 +224,8 @@
               accountCell.textContent = data.account_number;
             }
             form.remove();
+            var other = row.querySelector(".js-credit-other");
+            if (other) other.remove();
             row.querySelector(".js-unallocate-form").classList.remove("d-none");
             // держим data-filter-text в актуальном состоянии, чтобы поиск по статусу не показывал устаревшее значение
             var filterText = row.getAttribute("data-filter-text") || "";

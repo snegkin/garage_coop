@@ -29,11 +29,13 @@ from .auth import roles_required, grant_required
 from .models import (
     RoleEnum, BankAccount, BankApiCredential, BankApiProvider, BankStatementLine,
     PaymentRegistryEntry, BankRegistryFormat, ChargeRegistryFile, Cooperative, Counterparty,
+    CounterpartyPayment, Expense, MasterMeterReading,
     MemberAccount, PersonalAccount, Payment, Person, Garage, GarageOwnership, GarageContact, CORE_FEE_TYPE_CODES,
 )
 from .accounting import (
     balance as _balance, amount_with_bank_fee, amount_without_bank_fee, reallocate_garage_charges,
-    reallocate_member_charges,
+    reallocate_member_charges, reallocate_counterparty_expenses, reverse_counterparty_payment,
+    delete_counterparty_payment_reversal,
 )
 from .bank_api import get_client, crypto, build_registry_format
 from .bank_api.base import BankApiError, ChargeRegistryItem
@@ -422,11 +424,15 @@ def statement(account_id):
     # («ЛС»/«Л/С»/«ЛСИ») при синхронизации — для строк, которые распознаются
     # только по имени (см. _resolve_account_by_name), поле всегда было
     # пустой подсказкой «Лицевой счёт», даже когда угадать уже можно.
+    refunds = _credit_refunds(lines)
+    open_credits = [
+        line for line in lines
+        if line.direction == "credit" and not line.matched_payment_id and not line.not_expense
+        and line.id not in refunds and not is_aggregate_registry_payment(line.payment_purpose)
+    ]
     suggested_numbers = {}
-    for line in lines:
-        if line.direction != "credit" or line.matched_payment_id or line.account_number:
-            continue
-        if is_aggregate_registry_payment(line.payment_purpose):
+    for line in open_credits:
+        if line.account_number:
             continue
         _kind, _target, account_number = _resolve_target(
             extract_account_number(line.payment_purpose), line.counterparty_name, line.payment_purpose,
@@ -452,12 +458,49 @@ def statement(account_id):
         "cooperative/bank_statement.html", account=account, lines=lines, date_from=date_from, date_to=date_to,
         is_aggregate_registry_payment=is_aggregate_registry_payment, suggested_numbers=suggested_numbers,
         counterparties_by_inn=counterparties_by_inn, allocation_targets=allocation_targets,
-        pending_credits=sum(
-            1 for line in lines
-            if line.direction == "credit" and not line.matched_payment_id
-            and not is_aggregate_registry_payment(line.payment_purpose)
-        ),
+        pending_credits=len(open_credits), refunds=refunds, refund_options=refund_candidates(open_credits),
     )
+
+
+def refund_exists():
+    """SQL-условие: зачисление привязано как возврат платежа контрагенту."""
+    return (database.db_session.query(CounterpartyPayment.id)
+            .filter(CounterpartyPayment.bank_statement_line_id == BankStatementLine.id).exists())
+
+
+def _credit_refunds(lines) -> dict[int, CounterpartyPayment]:
+    """{id зачисления: сторно, которым оно привязано к контрагенту}."""
+    ids = [line.id for line in lines if line.direction == "credit"]
+    if not ids:
+        return {}
+    return {p.bank_statement_line_id: p for p in database.db_session.query(CounterpartyPayment)
+            .filter(CounterpartyPayment.bank_statement_line_id.in_(ids))}
+
+
+def refund_candidates(lines) -> dict[int, list[CounterpartyPayment]]:
+    """{id зачисления: платежи контрагентам, возвратом которых оно может
+    быть} — та же сумма, не позже зачисления, ещё не сторнированы. Если у
+    контрагента платежа тот же ИНН, что и у плательщика, — только такие;
+    иначе все (банк возвращает платёж с неверными реквизитами от своего
+    имени). Новые — первыми: возвращают обычно последний, повторный."""
+    from . import gifts, offsets
+    if not lines:
+        return {}
+    payments = [
+        p for p in database.db_session.query(CounterpartyPayment)
+        .options(selectinload(CounterpartyPayment.counterparty), selectinload(CounterpartyPayment.reversed_by))
+        .filter(CounterpartyPayment.amount.in_({line.amount for line in lines}),
+                CounterpartyPayment.reverses_payment_id.is_(None))
+        .order_by(CounterpartyPayment.date.desc(), CounterpartyPayment.id.desc())
+        if not p.reversed_by and not gifts.is_gift_settlement(p) and not offsets.is_offset_settlement(p)
+    ]
+    result = {}
+    for line in lines:
+        found = [p for p in payments if p.amount == line.amount and p.date <= line.operation_date]
+        same_inn = [p for p in found if line.counterparty_inn and p.counterparty.inn == line.counterparty_inn]
+        if same_inn or found:
+            result[line.id] = same_inn or found
+    return result
 
 
 def sync_account_statement(account: BankAccount, date_from: dt.date, date_to: dt.date,
@@ -740,6 +783,8 @@ def allocate_statement_line(account_id, line_id):
         return respond(False, _("Эта операция уже разнесена."))
     if line.direction != "credit":
         return respond(False, _("Разносить можно только зачисления, не списания."))
+    if line.not_expense or _credit_refunds([line]):
+        return respond(False, _("Операция отмечена как прочитанная или привязана к контрагенту — сначала отмените это."))
 
     override = (request.form.get("account_number") or "").strip()
     if override:
@@ -828,6 +873,117 @@ def unallocate_statement_line(account_id, line_id):
     return back
 
 
+def _statement_back(account: BankAccount):
+    """На выписку с тем же периодом, что был на странице."""
+    return redirect(url_for(
+        "bank_sync.statement", account_id=account.id,
+        date_from=request.form.get("date_from") or None, date_to=request.form.get("date_to") or None,
+    ))
+
+
+def _credit_line_or_404(account: BankAccount, line_id: int) -> BankStatementLine:
+    line = database.db_session.get(BankStatementLine, line_id)
+    if line is None or line.bank_account_id != account.id or line.direction != "credit":
+        abort(404)
+    return line
+
+
+@bp.route("/statement/<int:line_id>/read", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def mark_credit_read(account_id, line_id):
+    """«Прочитано»: зачисление не от члена кооператива (проценты банка,
+    возврат, который не к чему привязать) — не числится неразнесённым и
+    пропускается автоматическим разнесением. Повторно — снять отметку
+    (undo). Деньги и расчёты не меняются, поэтому без записи в аудит."""
+    account = _get_account(account_id)
+    line = _credit_line_or_404(account, line_id)
+    if line.matched_payment_id is not None or _credit_refunds([line]):
+        flash(_("Эта операция уже разнесена."), "warning")
+        return _statement_back(account)
+    line.not_expense = not request.form.get("undo")
+    database.db_session.commit()
+    return _statement_back(account)
+
+
+@bp.route("/statement/<int:line_id>/refund", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def link_refund(account_id, line_id):
+    """
+    Зачисление — возврат платежа контрагенту: платёж сторнируется датой
+    зачисления, сторно ссылается на эту строку выписки, а списание по
+    исходному платежу отмечается «не трата» (сторно освобождает его, и
+    иначе оно всплыло бы в «Списаниях без расхода»). drop_expense — удалить
+    и расходы, заведённые по этому платежу разнесением выписки; с
+    документами или показанием счётчика — остаются.
+    """
+    account = _get_account(account_id)
+    line = _credit_line_or_404(account, line_id)
+    if line.matched_payment_id is not None or line.not_expense or _credit_refunds([line]):
+        flash(_("Эта операция уже разнесена."), "warning")
+        return _statement_back(account)
+    payment_id = request.form.get("payment_id", type=int)
+    payment = next((p for p in refund_candidates([line]).get(line.id, []) if p.id == payment_id), None)
+    if payment is None:
+        flash(_("Платёж для возврата не найден — возможно, он уже сторнирован."), "danger")
+        return _statement_back(account)
+
+    counterparty = payment.counterparty
+    reversal = reverse_counterparty_payment(
+        payment=payment, date=line.operation_date, comment=line.payment_purpose or _("Возврат по выписке банка"),
+    )
+    reversal.bank_statement_line_id = line.id
+    if payment.bank_statement_line is not None:
+        payment.bank_statement_line.not_expense = True
+    audit.record(
+        "counterparty_payment.reverse", entity_type="counterparty_payment", entity_id=payment.id,
+        summary=f"Возврат по выписке: {counterparty.name} вернул платёж {audit.format_amount(payment.amount)} "
+                f"от {audit.format_date(payment.date)}, зачислено {audit.format_date(line.operation_date)}",
+    )
+    if request.form.get("drop_expense"):
+        for expense in refundable_expenses(payment):
+            audit.record(
+                "expense.delete", entity_type="counterparty", entity_id=counterparty.id,
+                summary=f"Удалён: Расход {audit.format_amount(expense.amount)} от "
+                        f"{audit.format_date(expense.date)} — {counterparty.name} (деньги возвращены)",
+            )
+            database.db_session.delete(expense)
+        database.db_session.flush()
+        reallocate_counterparty_expenses(counterparty)
+    database.db_session.commit()
+    flash(_("Возврат привязан к платежу контрагенту."), "success")
+    return _statement_back(account)
+
+
+def refundable_expenses(payment: CounterpartyPayment) -> list[Expense]:
+    """Расходы, заведённые по платежу из выписки, которые можно удалить
+    вместе с возвратом: без документов и показаний общего счётчика."""
+    metered = database.db_session.query(MasterMeterReading.expense_id).filter(MasterMeterReading.expense_id.isnot(None))
+    return [e for e in database.db_session.query(Expense)
+            .filter(Expense.booked_payment_id == payment.id, Expense.id.notin_(metered)) if not e.documents]
+
+
+@bp.route("/statement/<int:line_id>/unlink-refund", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def unlink_refund(account_id, line_id):
+    """Отменить привязку возврата: сторно удаляется, платёж снова действует.
+    Удалённый при привязке расход не восстанавливается."""
+    account = _get_account(account_id)
+    line = _credit_line_or_404(account, line_id)
+    reversal = _credit_refunds([line]).get(line.id)
+    if reversal is None:
+        flash(_("Эта операция не разнесена."), "warning")
+        return _statement_back(account)
+    audit.record(
+        "counterparty_payment.delete_reversal", entity_type="counterparty", entity_id=reversal.counterparty_id,
+        summary=f"Удалено сторно платежа #{reversal.reverses_payment_id} — {reversal.counterparty.name}, "
+                f"{audit.format_amount(-reversal.amount)}",
+    )
+    delete_counterparty_payment_reversal(reversal)
+    database.db_session.commit()
+    flash(_("Сторно удалено — исходный платёж снова действует."), "success")
+    return _statement_back(account)
+
+
 @bp.route("/statement/allocate-all", methods=["POST"])
 @roles_required(RoleEnum.CHAIRMAN)
 def allocate_all_statement_lines(account_id):
@@ -853,6 +1009,7 @@ def allocate_all_statement_lines(account_id):
             BankStatementLine.bank_account_id == account.id,
             BankStatementLine.direction == "credit",
             BankStatementLine.matched_payment_id.is_(None),
+            BankStatementLine.not_expense.is_(False), ~refund_exists(),
         )
         .all()
     )

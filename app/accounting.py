@@ -961,6 +961,10 @@ def delete_counterparty_payment_reversal(reversal: CounterpartyPayment) -> None:
     if reversal.bank_account is not None and reversal.adjusts_bank_balance:
         reversal.bank_account.balance = (reversal.bank_account.balance or Decimal("0")) + reversal.amount
         reversal.bank_account.balance_updated_at = dt.date.today()
+    # Возврат по выписке снял списание с учёта («не трата», см.
+    # bank_sync.link_refund) — без сторно оно снова обычное.
+    if reversal.bank_statement_line_id and reversal.reverses is not None and reversal.reverses.bank_statement_line:
+        reversal.reverses.bank_statement_line.not_expense = False
     counterparty = reversal.counterparty
     database.db_session.delete(reversal)
     database.db_session.flush()

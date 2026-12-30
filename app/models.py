@@ -379,6 +379,8 @@ class BankStatementLine(Base):
     # перевод между своими счетами, возврат переплаты члену и т.п. Такая
     # строка не предлагается в «Списаниях без расхода» на странице
     # «Финансы за год» (см. app/year_report.py) и не считается тратой.
+    # У зачисления — «прочитано»: это не платёж члена (проценты банка,
+    # возврат), разносить не нужно (bank_sync.mark_credit_read).
     not_expense: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
 
     bank_account: Mapped["BankAccount"] = relationship()

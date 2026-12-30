@@ -23,7 +23,7 @@ from .models import (
     FeeType, MemberAccount, Person, RoleEnum,
     Cooperative, BankAccount, BankStatementLine, Counterparty, CounterpartyPayment, BudgetItem,
 )
-from .bank_sync import is_aggregate_registry_payment
+from .bank_sync import is_aggregate_registry_payment, refund_exists
 from .accounting import (
     bank_accounts_with_history,
     get_settings, electricity_account_number, member_account_number, person_member_account_number,
@@ -684,6 +684,8 @@ def _unmatched_statement_credits() -> list[BankStatementLine]:
     карты). Не в счёт:
     - агрегированные проводки по реестру платежей — они и не должны
       разноситься целиком на один счёт (см. bank_sync.is_aggregate_registry_payment);
+    - отмеченные «прочитано» и привязанные как возврат от контрагента
+      (bank_sync.mark_credit_read, link_refund);
     - поступления от организаций (ИНН из 10 цифр — у юрлица; у физлица и ИП
       12) и от контрагентов из справочника — возвраты, проценты банка и
       т.п., это не взносы членов."""
@@ -692,7 +694,8 @@ def _unmatched_statement_credits() -> list[BankStatementLine]:
     }
     lines = (
         database.db_session.query(BankStatementLine)
-        .filter(BankStatementLine.direction == "credit", BankStatementLine.matched_payment_id.is_(None))
+        .filter(BankStatementLine.direction == "credit", BankStatementLine.matched_payment_id.is_(None),
+                BankStatementLine.not_expense.is_(False), ~refund_exists())
         .order_by(BankStatementLine.operation_date.desc())
         .all()
     )

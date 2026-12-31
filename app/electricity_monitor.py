@@ -417,6 +417,9 @@ def view():
     month_kwh_values = [r.month_kwh for r in online_readings if r.month_kwh is not None]
     total_day_kwh = sum(day_kwh_values) if day_kwh_values else None
     total_month_kwh = sum(month_kwh_values) if month_kwh_values else None
+    # Прошлый месяц — для сверки со счётом поставщика, он приходит около 12-го числа.
+    last_month_day = dt.date.today().replace(day=1) - dt.timedelta(days=1)
+    previous_month = month_consumption(last_month_day.year, last_month_day.month)
 
     # Дом (family) ещё не выбран, но токен уже есть — предложить выбор
     # прямо на странице, не отдельным шагом мастера. Живой запрос только в
@@ -463,6 +466,7 @@ def view():
         total_power=total_power,
         total_day_kwh=total_day_kwh,
         total_month_kwh=total_month_kwh,
+        previous_month=previous_month,
         history_fetch_hours_default=HISTORY_FETCH_HOURS,
         history_view_hours_default=HISTORY_VIEW_HOURS,
         history_min=history_min,

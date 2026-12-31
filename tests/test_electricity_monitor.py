@@ -995,6 +995,23 @@ def test_month_consumption_marks_incomplete_month(app, db):
     assert result["kwh"] == Decimal("60.75") and result["until"].date() == dt.date(2026, 11, 21)
 
 
+def test_view_shows_previous_month_consumption(app, db, client):
+    from app.electricity_monitor import _month_start_utc
+    today = dt.date.today()
+    this_month = _month_start_utc(today.year, today.month)
+    for i, kwh in enumerate(("10.50", "20.25", "30.00")):
+        device = make_phase_device(db, label=f"Фаза {'ABC'[i]}", ewelink_device_id=f"dev{i}", sort_order=i)
+        db.add(PowerPhaseReading(device_id=device.id, ts=this_month - dt.timedelta(minutes=1),
+                                 month_kwh=Decimal(kwh), is_online=True))
+        db.add(PowerPhaseReading(device_id=device.id, ts=dt.datetime.utcnow(),
+                                 month_kwh=Decimal("1"), is_online=True))
+    make_user(db, "member_prev", "pw12345678", role=RoleEnum.BOARD)
+    db.commit()
+    login(client, "member_prev", "pw12345678")
+    card = client.get("/electricity/").get_data(as_text=True).split("Расход за прошлый месяц")[1][:400]
+    assert "60,75" in card and "Данные неполные" not in card
+
+
 def test_power_page_shows_monitor_consumption(app, db, client):
     from app.models import ElectricityTariff, ElectricityTariffKind, MasterMeterReading
     tariff = ElectricityTariff(kind=ElectricityTariffKind.SUPPLIER, rate=Decimal("5"), effective_date=dt.date(2025, 1, 1))

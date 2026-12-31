@@ -170,6 +170,8 @@
         <div class="text-muted">{{ _("Расход за прошлый месяц") }}</div>
         {% if previous_month %}
         <div class="fs-2">{{ fmt2(previous_month.kwh) }} {{ _("кВт·ч") }}</div>
+        {# Тариф поставщика — только правлению, как и раздел «Электроэнергия» (power.view). #}
+        {% if previous_month_cost is not none and is_board() %}<div class="fs-5" title="{{ _('По тарифу поставщика, без потерь в линии') }}">{{ fmt2(previous_month_cost) }} ₽</div>{% endif %}
         {% if previous_month.until %}<div class="text-muted small">{{ _("Данные неполные: связь с датчиками была только до {date}").format(date=fmt_date(previous_month.until.date())) }}</div>{% endif %}
         {% else %}
         <p class="text-muted mb-0">{{ _("Недостаточно данных.") }}</p>

@@ -1005,11 +1005,24 @@ def test_view_shows_previous_month_consumption(app, db, client):
                                  month_kwh=Decimal(kwh), is_online=True))
         db.add(PowerPhaseReading(device_id=device.id, ts=dt.datetime.utcnow(),
                                  month_kwh=Decimal("1"), is_online=True))
-    make_user(db, "member_prev", "pw12345678", role=RoleEnum.BOARD)
+    from app.models import ElectricityTariff, ElectricityTariffKind
+    last_month = (today.replace(day=1) - dt.timedelta(days=1)).replace(day=1)
+    # Новый тариф с этого месяца на прошлый не влияет.
+    db.add_all([ElectricityTariff(kind=ElectricityTariffKind.SUPPLIER, rate=Decimal(rate), effective_date=date)
+                for rate, date in (("4", last_month), ("9", today.replace(day=1)))])
+    make_user(db, "board_prev", "pw12345678", role=RoleEnum.BOARD)
+    make_user(db, "member_prev", "pw12345678", role=RoleEnum.MEMBER)
     db.commit()
+
+    def card():
+        page = client.get("/electricity/").get_data(as_text=True)
+        return page.split("Расход за прошлый месяц")[1].split("История</h5>")[0]
+
     login(client, "member_prev", "pw12345678")
-    card = client.get("/electricity/").get_data(as_text=True).split("Расход за прошлый месяц")[1][:400]
-    assert "60,75" in card and "Данные неполные" not in card
+    assert "60,75" in card() and "Данные неполные" not in card() and "₽" not in card()
+    client.get("/logout")
+    login(client, "board_prev", "pw12345678")
+    assert "60,75" in card() and "243,00 ₽" in card()  # 60,75 × 4
 
 
 def test_power_page_shows_monitor_consumption(app, db, client):

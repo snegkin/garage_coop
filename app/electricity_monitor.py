@@ -33,10 +33,10 @@ from sqlalchemy import func, or_
 
 from . import database
 from . import progress as progress_ui
-from .accounting import map_lamps_by_phase
+from .accounting import current_tariff, map_lamps_by_phase
 from .i18n import translate as _
 from .auth import login_required, roles_required, grant_required
-from .models import RoleEnum, EWeLinkAccount, PowerPhaseDevice, PowerPhaseReading
+from .models import ElectricityTariffKind, RoleEnum, EWeLinkAccount, PowerPhaseDevice, PowerPhaseReading
 from .bank_api import crypto
 from .ewelink import EWeLinkClient, EWeLinkTokens, EWeLinkApiError, EWeLinkAuthError
 
@@ -420,6 +420,13 @@ def view():
     # Прошлый месяц — для сверки со счётом поставщика, он приходит около 12-го числа.
     last_month_day = dt.date.today().replace(day=1) - dt.timedelta(days=1)
     previous_month = month_consumption(last_month_day.year, last_month_day.month)
+    # Тариф — на 1-е число месяца, как у показаний общего счётчика (app/power.py).
+    # Потери в линии поставщик добавляет в счёте сам, здесь их нет.
+    previous_tariff = current_tariff(ElectricityTariffKind.SUPPLIER, last_month_day.replace(day=1))
+    previous_month_cost = (
+        (previous_month["kwh"] * previous_tariff.rate).quantize(Decimal("0.01"))
+        if previous_month and previous_tariff else None
+    )
 
     # Дом (family) ещё не выбран, но токен уже есть — предложить выбор
     # прямо на странице, не отдельным шагом мастера. Живой запрос только в
@@ -467,6 +474,7 @@ def view():
         total_day_kwh=total_day_kwh,
         total_month_kwh=total_month_kwh,
         previous_month=previous_month,
+        previous_month_cost=previous_month_cost,
         history_fetch_hours_default=HISTORY_FETCH_HOURS,
         history_view_hours_default=HISTORY_VIEW_HOURS,
         history_min=history_min,

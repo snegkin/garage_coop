@@ -123,7 +123,7 @@
   {% endfor %}
 
   <div class="col-sm-6 col-xl-3">
-    <div class="card bg-body-secondary text-center">
+    <div class="card h-100 bg-body-secondary text-center">
       <div class="card-body">
         <div class="text-muted">{{ _("Суммарная мощность") }}</div>
         {% if total_power is not none %}
@@ -137,7 +137,7 @@
     </div>
   </div>
   <div class="col-sm-6 col-xl-3">
-    <div class="card bg-body-secondary text-center">
+    <div class="card h-100 bg-body-secondary text-center">
       <div class="card-body">
         <div class="text-muted">{{ _("Расход за сегодня") }}</div>
         {% if total_day_kwh is not none %}
@@ -151,7 +151,7 @@
     </div>
   </div>
   <div class="col-sm-6 col-xl-3">
-    <div class="card bg-body-secondary text-center">
+    <div class="card h-100 bg-body-secondary text-center">
       <div class="card-body">
         <div class="text-muted">{{ _("Расход за месяц") }}</div>
         {% if total_month_kwh is not none %}
@@ -165,13 +165,14 @@
     </div>
   </div>
   <div class="col-sm-6 col-xl-3">
-    <div class="card bg-body-secondary text-center">
+    <div class="card h-100 bg-body-secondary text-center">
       <div class="card-body">
         <div class="text-muted">{{ _("Расход за прошлый месяц") }}</div>
         {% if previous_month %}
-        <div class="fs-2">{{ fmt2(previous_month.kwh) }} {{ _("кВт·ч") }}</div>
-        {# Тариф поставщика — только правлению, как и раздел «Электроэнергия» (power.view). #}
-        {% if previous_month_cost is not none and is_board() %}<div class="fs-5" title="{{ _('По тарифу поставщика, без потерь в линии') }}">{{ fmt2(previous_month_cost) }} ₽</div>{% endif %}
+        <div class="fs-2">{{ fmt2(previous_month.kwh) }} {{ _("кВт·ч") }}
+          {# Тариф поставщика — только правлению, как и раздел «Электроэнергия» (power.view). #}
+          {% if previous_month_cost is not none and is_board() %}<span class="fs-5 text-muted text-nowrap" title="{{ _('По тарифу поставщика, без потерь в линии') }}">· {{ fmt2(previous_month_cost) }} ₽</span>{% endif %}
+        </div>
         {% if previous_month.until %}<div class="text-muted small">{{ _("Данные неполные: связь с датчиками была только до {date}").format(date=fmt_date(previous_month.until.date())) }}</div>{% endif %}
         {% else %}
         <p class="text-muted mb-0">{{ _("Недостаточно данных.") }}</p>

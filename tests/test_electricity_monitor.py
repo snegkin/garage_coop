@@ -1016,7 +1016,8 @@ def test_view_shows_previous_month_consumption(app, db, client):
 
     def card():
         page = client.get("/electricity/").get_data(as_text=True)
-        return page.split("Расход за прошлый месяц")[1].split("История</h5>")[0]
+        # Плитка целиком: стоимость — в подсказке на самой карточке, до заголовка.
+        return page.split("Расход за месяц</div>")[1].split("История</h5>")[0]
 
     login(client, "member_prev", "pw12345678")
     assert "60,75" in card() and "Данные неполные" not in card() and "₽" not in card()

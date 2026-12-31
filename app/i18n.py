@@ -4866,7 +4866,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Расход за сегодня": "Consumption today",
         "Расход за месяц": "Consumption this month",
         "Расход за прошлый месяц": "Consumption last month",
-        "По тарифу поставщика, без потерь в линии": "At the supplier tariff, excluding line losses",
+        "по тарифу поставщика, без потерь в линии": "at the supplier tariff, excluding line losses",
         "Тип графика": "Chart type",
         "Линии": "Lines",
         "Столбцы": "Bars",

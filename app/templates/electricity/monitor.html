@@ -165,14 +165,13 @@
     </div>
   </div>
   <div class="col-sm-6 col-xl-3">
-    <div class="card h-100 bg-body-secondary text-center">
+    {# Стоимость — подсказкой при наведении или касании. Тариф поставщика — только правлению, как и раздел «Электроэнергия» (power.view). #}
+    <div class="card h-100 bg-body-secondary text-center"
+         {%- if previous_month_cost is not none and is_board() %} id="previousMonthCard" tabindex="0" style="cursor:help" data-bs-title="{{ fmt2(previous_month_cost) }} ₽ — {{ _('по тарифу поставщика, без потерь в линии') }}"{% endif %}>
       <div class="card-body">
         <div class="text-muted">{{ _("Расход за прошлый месяц") }}</div>
         {% if previous_month %}
-        <div class="fs-2">{{ fmt2(previous_month.kwh) }} {{ _("кВт·ч") }}
-          {# Тариф поставщика — только правлению, как и раздел «Электроэнергия» (power.view). #}
-          {% if previous_month_cost is not none and is_board() %}<span class="fs-5 text-muted text-nowrap" title="{{ _('По тарифу поставщика, без потерь в линии') }}">· {{ fmt2(previous_month_cost) }} ₽</span>{% endif %}
-        </div>
+        <div class="fs-2">{{ fmt2(previous_month.kwh) }} {{ _("кВт·ч") }}</div>
         {% if previous_month.until %}<div class="text-muted small">{{ _("Данные неполные: связь с датчиками была только до {date}").format(date=fmt_date(previous_month.until.date())) }}</div>{% endif %}
         {% else %}
         <p class="text-muted mb-0">{{ _("Недостаточно данных.") }}</p>
@@ -336,6 +335,13 @@
 <script src="{{ vendor_url('chartjs-plugin-zoom', 'chartjs-plugin-zoom.min.js') }}"></script>
 <script src="{{ url_for('static', filename='chart_inertia.js') }}"></script>
 <script>
+(function () {
+  const card = document.getElementById("previousMonthCard");
+  if (!card) return;
+  const init = () => new bootstrap.Tooltip(card, { trigger: "hover focus" });  // focus — касание на планшете
+  // bootstrap.bundle подключён в base.html ниже содержимого страницы.
+  if (window.bootstrap) init(); else document.addEventListener("DOMContentLoaded", init);
+})();
 (function () {
   const canvas = document.getElementById("powerHistoryChart");
   if (!canvas) return;  // устройства ещё не привязаны к фазам — секции истории на странице нет

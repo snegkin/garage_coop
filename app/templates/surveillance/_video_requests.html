@@ -91,7 +91,7 @@
             {% endfor %}{% endfor %}
           </select>
           <label class="form-label">{{ _("Дата") }}</label>
-          <div class="archive-cal border rounded p-2 mb-1" data-today="{{ video.now.strftime('%Y-%m-%d') }}" data-archive-days="{{ video.archive_days }}">
+          <div class="archive-cal border rounded p-2 mb-1" data-today="{{ video.now.strftime('%Y-%m-%d') }}" data-now="{{ video.now.strftime('%H:%M') }}" data-archive-days="{{ video.archive_days }}">
             <div class="d-flex align-items-center justify-content-between mb-1">
               <button type="button" class="btn btn-sm btn-link text-decoration-none js-cal-prev" aria-label="{{ _('Предыдущий месяц') }}"><i class="bi bi-chevron-left"></i></button>
               <span class="fw-semibold js-cal-title"></span>
@@ -100,6 +100,14 @@
             <div class="archive-cal-grid js-cal-grid"></div>
           </div>
           <div class="small text-muted mb-3 js-cal-note">{{ _("Выберите камеру — в календаре отметятся дни, за которые есть запись.") }}</div>
+          <div class="archive-scale mb-3 js-scale" hidden>
+            <div class="js-scale-rows"></div>
+            <div class="d-flex flex-wrap gap-3 small text-muted">
+              <span><i class="scale-key scale-rec"></i>{{ _("есть запись") }}</span>
+              <span><i class="scale-key scale-none"></i>{{ _("записи нет") }}</span>
+              <span class="js-scale-key-pick"><i class="scale-key scale-pick"></i>{{ _("выбрано") }}</span>
+            </div>
+          </div>
           <input type="hidden" name="day">
           <input type="hidden" name="day_to">
           <div class="row g-2 mb-3">
@@ -132,6 +140,18 @@
   </div>
 </div>
 {% include "surveillance/_calendar_style.html" %}
+<style>
+  .archive-scale .scale-bar { position: relative; height: 1.25rem; border: 1px solid var(--bs-border-color); border-radius: .25rem; overflow: hidden; }
+  .archive-scale .scale-bar > div { position: absolute; top: 0; bottom: 0; }
+  .archive-scale .scale-hours { position: relative; height: 1.1rem; font-size: .7rem; color: var(--bs-secondary-color); }
+  .archive-scale .scale-hours span { position: absolute; transform: translateX(-50%); }
+  .archive-scale .scale-hours span:first-child { transform: none; }
+  .archive-scale .scale-hours span:last-child { transform: translateX(-100%); }
+  .archive-scale .scale-none { background: var(--bs-secondary-bg); }
+  .archive-scale .scale-rec { background: var(--bs-success); }
+  .archive-scale .scale-pick { box-shadow: inset 0 0 0 2px var(--bs-primary); }
+  .archive-scale .scale-key { display: inline-block; width: .9rem; height: .7rem; margin-right: .3rem; border-radius: .15rem; }
+</style>
 <script>
 (function () {
   // Календарь архива: зелёные дни — есть запись этой камеры (GET
@@ -236,6 +256,34 @@
     var d = day.split("-");
     return T.recorded.replace("{day}", d[2] + "." + d[1]) + " " + (days[day] || []).map(function (s) { return s[0] + "–" + s[1]; }).join(", ");
   }
+  // Шкала суток: серое — записи нет, зелёное — есть, рамка — выбранное время. По строке на каждый день
+  // выбора; часы, которые сегодня ещё не наступили, не закрашены. a, end — минуты от начала первого дня.
+  var scale = form.querySelector(".js-scale"), scaleRows = scale.querySelector(".js-scale-rows"), MAX_ROWS = 7;
+  function drawScale(from, rows, a, end) {
+    scaleRows.innerHTML = "";
+    var day, picked = a !== null && end !== null && end > a;
+    function el(parent, cls, text) { var x = document.createElement("div"); x.className = cls; if (text) x.textContent = text; parent.appendChild(x); return x; }
+    function part(bar, cls, b, e, title) {
+      if (e <= b) return;
+      var x = el(bar, cls); x.style.left = b / 14.4 + "%"; x.style.width = (e - b) / 14.4 + "%"; if (title) x.title = title;
+    }
+    for (var k = 0; from && k < Math.min(rows, MAX_ROWS); k++) {
+      day = addDays(from, k);
+      if (day > today || !known(day)) continue;
+      var d = day.split("-"), bar;
+      if (rows > 1) el(scaleRows, "small text-muted", d[2] + "." + d[1]);
+      bar = el(scaleRows, "scale-bar");
+      part(bar, "scale-none", 0, day === today ? minutes(cal.dataset.now) : 1440, {{ _("записи нет")|tojson }});
+      (days[day] || []).forEach(function (s) { part(bar, "scale-rec", minutes(s[0]), minutes(s[1]), s[0] + "–" + s[1]); });
+      if (picked) part(bar, "scale-pick", Math.max(0, a - k * 1440), Math.min(1440, end - k * 1440));
+    }
+    scale.hidden = !scaleRows.children.length;
+    scale.querySelector(".js-scale-key-pick").hidden = !picked;
+    if (scale.hidden) return;
+    var hours = el(scaleRows, "scale-hours");
+    [0, 6, 12, 18, 24].forEach(function (h) { var x = document.createElement("span"); x.textContent = h; x.style.left = h / .24 + "%"; hours.appendChild(x); });
+  }
+
   function describe() {
     if (!select.value) return T.pick;
     if (loading) return "";  // подпись — у спиннера
@@ -254,9 +302,10 @@
     var a = minutes(form.time_from.value), b = minutes(form.time_to.value), ok = !!(select.value && from);
     out.className = "small js-video-price text-muted"; out.textContent = "";
     site.disabled = false; disk.disabled = !diskAllowed;
-    if (!ok || a === null || b === null) { submit.disabled = true; return; }
+    if (!ok || a === null || b === null) { drawScale(select.value && from, from ? dayDiff(from, to) + 1 : 0, null, null); submit.disabled = true; return; }
     var span = dayDiff(from, to), end = span * 1440 + b;
     if (span === 0 && b <= a) end += 1440;  // один день, «по» раньше «с» — до следующих суток
+    drawScale(from, Math.max(span + 1, Math.ceil(end / 1440)), a, end);
     var dur = end - a, error = null, warn = "";
     if (dur <= 0) error = T.order;
     else if (dur / 60 > +form.dataset.maxHours) error = T.tooLong;

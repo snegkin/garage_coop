@@ -629,6 +629,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "Смотрю архив регистратора…": "Checking the recorder archive…",
         "За этот месяц записей этой камеры нет.": "This camera has no recordings for this month.",
         "Запись за {day}:": "Recorded on {day}:",
+        "есть запись": "recorded",
+        "выбрано": "selected",
         "В это время записи нет — выберите время внутри отрезков записи.": "Nothing was recorded at this time; choose a time within the recorded periods.",
         "Запись есть не за всё время — оплачивается только записанное.": "Only part of the time was recorded; you pay only for what was recorded.",
         "Не больше {n} ч видео за один раз.": "No more than {n} h of video at a time.",

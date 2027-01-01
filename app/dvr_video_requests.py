@@ -41,7 +41,7 @@ from . import audit, database, notifications
 from .models import Charge, DvrCamera, DvrVideoRequest, FeeType, MemberAccount, Person, User
 
 PRICE_PER_HOUR = Decimal("100")
-VIDEO_TTL = dt.timedelta(hours=6)
+VIDEO_TTL = dt.timedelta(days=2)
 MAX_CAMERA_HOURS = 12         # на один запрос
 SITE_MAX_HOURS = 6            # длиннее — только папкой на Диске: на сервере мало места (час ≈ 0,5 ГБ)
 ARCHIVE_DAYS = 120            # глубже архива у регистратора всё равно нет (у Восхода ~2 мес.)

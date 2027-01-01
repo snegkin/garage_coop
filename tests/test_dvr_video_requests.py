@@ -5,6 +5,7 @@
 import datetime as dt
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,6 +33,14 @@ def setup(app, db, tmp_path, monkeypatch):
     # архив регистратора: по умолчанию запись есть всегда (сети в тестах нет)
     monkeypatch.setattr(dvr, "_query_files", lambda camera, begin, end: [(begin, end)])
     return {"cams": [cam1, cam2], "member": member, "person": person, "chair": chair}
+
+
+def freeze_now(monkeypatch):
+    """Часы — только в модуле dvr: подмена самого datetime.datetime остаётся в
+    кэше типов SQLAlchemy, и следующие тесты процесса читали время из базы
+    как полночь."""
+    clock = type("D", (dt.datetime,), {"now": classmethod(lambda cls: NOW)})
+    monkeypatch.setattr(dvr, "dt", SimpleNamespace(**{**vars(dt), "datetime": clock}))
 
 
 def fake_fetch(data):
@@ -294,7 +303,7 @@ def test_download_only_owner_and_board(setup, app, db, client, monkeypatch):
 
 
 def test_request_overnight_range(setup, app, db, client, monkeypatch):
-    monkeypatch.setattr(dvr.dt, "datetime", type("D", (dt.datetime,), {"now": classmethod(lambda cls: NOW)}))
+    freeze_now(monkeypatch)
     login(client, "ivanov", "pw")
     client.post("/surveillance/videos", data={"camera_id": str(setup["cams"][0].id), "day": "2026-12-12",
                                               "time_from": "23:30", "time_to": "00:30", "delivery": "site"})
@@ -406,7 +415,7 @@ def test_long_disk_request_uploads_hourly_files_to_folder(setup, db, monkeypatch
 
 
 def test_request_range_of_days(setup, app, db, client, monkeypatch):
-    monkeypatch.setattr(dvr.dt, "datetime", type("D", (dt.datetime,), {"now": classmethod(lambda cls: NOW)}))
+    freeze_now(monkeypatch)
     from app import disk_exchange
     monkeypatch.setattr(disk_exchange, "token", lambda: "t")
     login(client, "ivanov", "pw")

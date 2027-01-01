@@ -277,6 +277,58 @@ def test_fee_per_garage_counts_only_charged_garages(app, db, client):
         assert "≈ 2000,00 ₽" in html and "счетов:" not in html
 
 
+def test_carryover_lowers_membership_fee(app, db, client):
+    """Остаток прошлого года вычитается до расчёта членского взноса; итог
+    сметы прежний, больше сметы вписать нельзя, урезанная смета не уводит
+    взнос в минус."""
+    from app.annual_reports import freeze_snapshot, report_data, thaw_snapshot
+    from app.models import AnnualReport, BudgetYear, FeeType, Garage, GarageOwnership, MemberAccount
+    _chairman(db, client)
+    person = make_person(db)
+    fee = FeeType(code="membership", name="Членский взнос", type_code="1")
+    garage = Garage(number="1", area_sqm=Decimal("24"), coefficient=Decimal("2"))
+    db.add_all([fee, garage])
+    db.flush()
+    db.add(GarageOwnership(garage_id=garage.id, person_id=person.id, share=Decimal("1")))
+    db.add(MemberAccount(person_id=person.id, garage_id=garage.id, fee_type_id=fee.id, account_number="11"))
+    db.add(BudgetSection(year=2027, name="Содержание", is_target=False))
+    db.add(BudgetSection(year=2027, name="Земельный налог", is_target=False))
+    item = BudgetItem(year=2027, section="Содержание", name="Покос", amount=Decimal("5000"), position=1)
+    db.add_all([item, BudgetItem(year=2027, section="Земельный налог", name="Налог", amount=Decimal("700"), position=2)])
+    db.commit()
+
+    def save(value):
+        return client.post("/year-report/plan/carryover", data={"year": 2027, "carryover": value}, follow_redirects=True)
+
+    def stored():
+        db.expire_all()
+        row = db.get(BudgetYear, 2027)
+        return row.carryover if row else None
+
+    save("1 000,50")
+    assert stored() == Decimal("1000.50")
+    for url in ("/year-report/plan?year=2027", "/year-report/plan/print?year=2027"):
+        html = client.get(url).get_data(as_text=True)
+        assert "Покрывается остатком прошлого года" in html and "≈ 1999,75 ₽" in html
+        assert "4699,50" in html and "5700,00" in html
+    with app.test_request_context():
+        data = report_data(AnnualReport(year=2026, status="draft"))
+        frozen = thaw_snapshot(freeze_snapshot(data))
+        assert frozen["next_budget"]["carryover"] == Decimal("1000.50")
+    for bad in ("5000,01", "-1", "NaN", "много"):
+        save(bad)
+        assert stored() == Decimal("1000.50"), bad
+    item = db.get(BudgetItem, item.id)
+    item.amount = Decimal("400")
+    db.commit()
+    with app.test_request_context():
+        data = report_data(AnnualReport(year=2026, status="draft"))
+        assert data["next_budget"]["carryover"] == Decimal("400") and data["fees"]["membership"]["per_garage"] in (None, 0)
+    save("")
+    assert stored() == 0
+    assert "Собирается взносами" not in client.get("/year-report/plan/print?year=2027").get_data(as_text=True)
+
+
 def _reset_shown(client, year):
     return client.get(f"/year-report/plan?year={year}").get_data(as_text=True).count('/reset"')
 

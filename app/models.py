@@ -1127,6 +1127,16 @@ class ExpenseCategory(Base):
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
 
 
+class BudgetYear(Base):
+    """Смета года целиком. carryover — какую её часть покрывает остаток
+    прошлого года: эта сумма взносами не собирается
+    (app/budget_plan.py: carryover_applied)."""
+    __tablename__ = "budget_year"
+
+    year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    carryover: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
+
+
 class BudgetSection(Base):
     """Раздел сметы года и его назначение: членский (текущая деятельность —
     содержание, оплата труда, отчётность) или целевой (конкретное

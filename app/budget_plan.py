@@ -29,8 +29,8 @@ from sqlalchemy.orm import selectinload
 from . import audit, database
 from .accounting import cooperative_balance, garage_fee_excluded, land_tax_total
 from .auth import roles_required
-from .i18n import translate as _
-from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, Cooperative, Expense, FeeType, Garage, MemberAccount, Person, RoleEnum
+from .i18n import fmt2, translate as _
+from .models import AnnualReport, BankAccount, BudgetItem, BudgetSection, BudgetYear, Cooperative, Expense, FeeType, Garage, MemberAccount, Person, RoleEnum
 from .year_report import (
     _plan_fact, _redirect_back, bp, cap, guess_section_target, is_land_tax_section, is_target_fee, owed_people,
     parse_money,
@@ -83,6 +83,17 @@ def garage_units(target: bool) -> Decimal:
 
 def per_garage(amount: Decimal, units: Decimal) -> Decimal | None:
     return (amount / units).quantize(Decimal("0.01")) if amount and units else None
+
+
+def carryover_applied(year: int, membership: Decimal, target: Decimal, target_units: Decimal) -> Decimal:
+    """Сколько сметы покрывает остаток прошлого года. Вычитается из
+    членского взноса (целевого взноса нет — из общей суммы, она вся
+    собирается членским) и больше него быть не может: смету после этого
+    могли урезать. Земельный налог не уменьшает — он по кадастру."""
+    row = database.db_session.get(BudgetYear, year)
+    if row is None:
+        return Decimal("0")
+    return min(row.carryover, membership if target_units else membership + target)
 
 
 def _previous_budgets(year: int) -> list[dict]:
@@ -208,6 +219,7 @@ def plan_view():
                       if not s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
     target = sum((s["amount"] for s in sections if s["is_target"] and not is_land_tax_section(s["name"])), Decimal("0"))
     membership_units, target_units = garage_units(False), garage_units(True)
+    carryover = carryover_applied(year, membership, target, target_units)
     reimbursements = _reimbursements(year)
     balance_dates = [d for (d,) in database.db_session.query(BankAccount.balance_updated_at)
                      .filter(BankAccount.is_archived.is_(False)) if d]
@@ -215,9 +227,11 @@ def plan_view():
         "year_report/plan.html",
         year=year, years=years, sections=sections,
         total=membership + target + land, membership=membership, target=target, land=land,
-        per_garage_membership=per_garage(membership, membership_units),
+        carryover=carryover,
+        # Остаток покрывает и целевые разделы, только когда целевого взноса нет.
+        per_garage_membership=per_garage(max(membership - carryover, Decimal("0")), membership_units),
         per_garage_target=per_garage(target, target_units),
-        per_garage_together=per_garage(membership + target, membership_units),
+        per_garage_together=per_garage(membership + target - carryover, membership_units),
         previous=_previous_budgets(year),
         reimbursements=reimbursements, computed=computed_amounts(year, reimbursements),
         bank_balance=cooperative_balance(), bank_balance_date=max(balance_dates) if balance_dates else None,
@@ -253,6 +267,34 @@ def plan_print():
     return render_template(
         "year_report/plan_print.html", report=report, parts=parts, d=data, today=dt.date.today(),
         chairman=database.db_session.query(Person).filter(Person.is_chairman.is_(True)).first(), **data)
+
+
+@bp.route("/plan/carryover", methods=["POST"])
+@roles_required(RoleEnum.CHAIRMAN)
+def plan_carryover():
+    """«Покрывается остатком прошлого года»: пусто или 0 — не покрывается."""
+    year = request.form.get("year", type=int)
+    if year is None:
+        abort(400)
+    raw = (request.form.get("carryover") or "").strip()
+    amount = parse_money(raw) if raw else Decimal("0")
+    sections = [s for s in year_sections(year) if not is_land_tax_section(s["name"])]
+    has_target_fee = bool(garage_units(True))
+    limit = sum((s["amount"] for s in sections if not (has_target_fee and s["is_target"])), Decimal("0"))
+    if amount is None or not amount.is_finite() or amount < 0:
+        flash(_("Укажите сумму, которую покрывает остаток."), "danger")
+        return _plan_redirect(year)
+    if amount > limit:
+        flash(_("Остатком можно покрыть не больше {amount} ₽ — столько собирается членским взносом.",
+                amount=fmt2(limit)), "danger")
+        return _plan_redirect(year)
+    row = database.db_session.get(BudgetYear, year)
+    if row is None:
+        row = BudgetYear(year=year)
+        database.db_session.add(row)
+    row.carryover = amount.quantize(Decimal("0.01"))
+    database.db_session.commit()
+    return _plan_redirect(year)
 
 
 # --- Позиции ----------------------------------------------------------------

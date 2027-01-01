@@ -97,7 +97,7 @@ def report_data(report: AnnualReport) -> dict:
     многое из приложения."""
     from .accounting import compute_land_tax
     from .cooperative_money import money_data
-    from .budget_plan import garage_units, per_garage, retro_approval_list, year_sections
+    from .budget_plan import carryover_applied, garage_units, per_garage, retro_approval_list, year_sections
     from .finance import _collection_progress, account_stats_now, collection_rate_at_due
     from .models import Cooperative
     from .year_report import (
@@ -124,13 +124,14 @@ def report_data(report: AnnualReport) -> dict:
     membership = sum((s["amount"] for s in sections if not s["is_target"] and not s["is_land_tax"]), Decimal("0"))
     target = sum((s["amount"] for s in sections if s["is_target"] and not s["is_land_tax"]), Decimal("0"))
     membership_units, target_units = garage_units(False), garage_units(True)
+    carryover = carryover_applied(next_year, membership, target, target_units)
 
     # Минимум с гаража — по ненулевым суммам: гаражи с нулевым
     # коэффициентом налог не платят, «от 0 ₽» только путало бы.
     land_amounts = {k: v for k, v in (compute_land_tax(next_year) or {}).items() if v > 0}
     fees = {
         "membership": {"budget": membership,
-                       "per_garage": per_garage(membership if target_units else membership + target, membership_units)},
+                       "per_garage": per_garage((membership if target_units else membership + target) - carryover, membership_units)},
         "target": {"budget": target, "per_garage": per_garage(target, target_units)},
         "land_tax": {"budget": land,
                      "computed": sum(land_amounts.values(), Decimal("0")).quantize(Decimal("0.01"))
@@ -146,7 +147,7 @@ def report_data(report: AnnualReport) -> dict:
         "progress": progress, "rate_at_due": collection_rate_at_due(progress),
         "debts": account_stats_now(),
         "next_budget": {"sections": sections, "total": membership + target + land,
-                        "membership": membership, "target": target, "land": land},
+                        "membership": membership, "target": target, "land": land, "carryover": carryover},
         "fees": fees,
         # Траты года вне сметы — на последующее одобрение собранием.
         "retro": retro_approval_list(year, plan_fact),
@@ -163,7 +164,7 @@ def report_data(report: AnnualReport) -> dict:
     return data
 
 
-_SNAPSHOT_NUMBERS = {"amount", "prev_plan", "prev_fact", "total", "membership", "target", "land",
+_SNAPSHOT_NUMBERS = {"amount", "prev_plan", "prev_fact", "total", "membership", "target", "land", "carryover",
                      "budget", "per_garage", "computed", "min", "max", "quantity", "price",
                      "opening", "carried", "received", "spent", "result", "closing", "diff", "bank", "cash",
                      "advances", "debts", "other"}
@@ -178,7 +179,7 @@ def freeze_snapshot(data: dict) -> str:
         "items": [{"name": i.name, "quantity": i.quantity, "price": i.price, "amount": i.amount}
                   for i in sec["items"]],
     } for sec in nb["sections"]]
-    payload = {"next_budget": {**{k: nb[k] for k in ("total", "membership", "target", "land")}, "sections": sections},
+    payload = {"next_budget": {**{k: nb[k] for k in ("total", "membership", "target", "land", "carryover")}, "sections": sections},
                "fees": data["fees"], "retro": data["retro"], "money": data["money"]}
     return json.dumps(payload, ensure_ascii=False, default=str)
 
@@ -226,6 +227,9 @@ def draft_texts(data: dict) -> dict[str, str]:
     development = []
     if nb["sections"]:
         development.append(_("На {year} год предлагается смета на {total} ₽.", year=next_year, total=fmt2(nb["total"])))
+        if nb.get("carryover"):
+            development.append(_("Из них {amount} ₽ покрывает остаток прошлого года, взносами они не собираются.",
+                                 amount=fmt2(nb["carryover"])))
         if fees["membership"]["per_garage"]:
             development.append(_("Членский взнос — около {amount} ₽ с гаража.",
                                  amount=fmt2(fees["membership"]["per_garage"])))

@@ -184,7 +184,11 @@
           <td class="text-end text-muted">{{ fmt2(d.plan_fact.plan) if d.plan_fact.plan else "—" }}</td>
           <td class="text-end text-muted">{{ fmt2(d.plan_fact.fact) if d.plan_fact.sections else "—" }}</td>
           <td class="text-end">{{ fmt2(nb.total) }}</td>
-        </tr></tfoot>
+        </tr>
+        {% if nb.carryover %}
+        <tr><td colspan="3">{{ _("Покрывается остатком прошлого года") }}</td><td class="text-end text-nowrap">−{{ fmt2(nb.carryover) }}</td></tr>
+        <tr class="fw-bold"><td colspan="3">{{ _("Собирается взносами") }}</td><td class="text-end">{{ fmt2(nb.total - nb.carryover) }}</td></tr>
+        {% endif %}</tfoot>
       </table>
     </div>
     {% if d.frozen %}

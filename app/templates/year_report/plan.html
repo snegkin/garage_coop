@@ -67,6 +67,7 @@
   <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
     <div class="small text-muted">{{ _("Членские разделы") }}</div>
     <div class="fs-5 fw-semibold">{{ fmt2(membership) }} ₽</div>
+    {% if carryover %}<div class="small text-muted">{{ _("остаток прошлого года покрывает {amount} ₽", amount=fmt2(carryover)) }}</div>{% endif %}
     {% if per_garage_membership is not none %}<div class="small text-muted">{{ _("≈ {amount} ₽ с гаража обычного размера", amount=fmt2(per_garage_membership)) }}</div>{% endif %}
   </div></div></div>
   <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
@@ -185,6 +186,16 @@
         </select>
         <button class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{{ _("Добавить раздел") }}</button>
       </form>
+
+      {% if sections %}
+      <form method="post" action="{{ url_for('year_report.plan_carryover') }}" data-ajax class="d-flex gap-2 align-items-center mt-3 pt-3 border-top" id="carryover">
+        <input type="hidden" name="year" value="{{ year }}">
+        <label class="fw-semibold flex-grow-1" for="bpCarryover">{{ _("Покрывается остатком прошлого года") }}
+          <span class="d-block small text-muted fw-normal">{{ _("Эти деньги уже есть, взносами они не собираются: сумма вычитается до расчёта членского взноса.") }}</span></label>
+        <input class="form-control form-control-sm text-end js-autosave" style="width:9rem;flex-shrink:0" id="bpCarryover" name="carryover" inputmode="decimal" value="{{ fmt2(carryover) if carryover else '' }}" placeholder="0,00">
+      </form>
+      <div class="d-flex justify-content-between gap-2 mt-2"><span>{{ _("Собирается взносами") }}</span><span class="fw-semibold text-nowrap">{{ fmt2(total - carryover) }} ₽</span></div>
+      {% endif %}
     </div></div>
   </div>
 

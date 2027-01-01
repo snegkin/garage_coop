@@ -14,7 +14,7 @@
     <tr>
       <td>{{ _("Членский взнос") }}</td>
       <td class="{{ 'num' if fees_print else 'text-end' }}">{{ fmt2(f.membership.budget) if f.membership.budget else "—" }}</td>
-      <td>{% if f.membership.per_garage %}{{ _("≈ {amount} ₽", amount=fmt2(f.membership.per_garage)) }}{% if not f.target.per_garage and f.target.budget %}, {{ _("вместе с целевыми разделами") }}{% endif %}{% else %}—{% endif %}</td>
+      <td>{% if f.membership.per_garage %}{{ _("≈ {amount} ₽", amount=fmt2(f.membership.per_garage)) }}{% if not f.target.per_garage and f.target.budget %}, {{ _("вместе с целевыми разделами") }}{% endif %}{% if d.next_budget.carryover %}, {{ _("за вычетом остатка прошлого года {amount} ₽", amount=fmt2(d.next_budget.carryover)) }}{% endif %}{% else %}—{% endif %}</td>
       <td>{{ approved_cell("membership") }}</td>
     </tr>
     {% if f.target.budget or approved.get("target") %}

@@ -150,9 +150,10 @@ def test_view_only_for_chairman(app, db, client):
 
 def test_view_renders_for_chairman(app, db, client):
     _chairman(db, client)
-    resp = client.get("/year-report/?year=2026")
+    year = dt.date.today().year
+    resp = client.get(f"/year-report/?year={year}")
     assert resp.status_code == 200
-    assert "Финансы за 2026 год" in resp.get_data(as_text=True)
+    assert f"Финансы за {year} год" in resp.get_data(as_text=True)
 
 
 def test_budget_import_replaces_year(app, db, client):

@@ -20,7 +20,11 @@
       {% endif %}
       {% endfor %}
     </tbody>
-    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(plan_fact.plan) if plan_fact.plan else "—" }}</td><td class="num">{{ fmt2(plan_fact.fact) if plan_fact.sections else "—" }}</td><td class="num">{{ fmt2(nb.total) }}</td></tr></tfoot>
+    <tfoot><tr><td>{{ _("Итого") }}</td><td class="num">{{ fmt2(plan_fact.plan) if plan_fact.plan else "—" }}</td><td class="num">{{ fmt2(plan_fact.fact) if plan_fact.sections else "—" }}</td><td class="num">{{ fmt2(nb.total) }}</td></tr>
+      {% if nb.carryover %}
+      <tr><td>{{ _("Покрывается остатком прошлого года") }}</td><td></td><td></td><td class="num">−{{ fmt2(nb.carryover) }}</td></tr>
+      <tr><td>{{ _("Собирается взносами") }}</td><td></td><td></td><td class="num">{{ fmt2(nb.total - nb.carryover) }}</td></tr>
+      {% endif %}</tfoot>
   </table>
   <p class="print-note">
     {{ _("Членские разделы — {membership} ₽, целевые — {target} ₽.", membership=fmt2(nb.membership), target=fmt2(nb.target)) }}

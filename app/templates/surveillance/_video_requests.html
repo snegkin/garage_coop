@@ -166,7 +166,7 @@
   var today = cal.dataset.today, depth = +cal.dataset.archiveDays;
   var oldest = new Date(today + "T00:00"); oldest.setDate(oldest.getDate() - depth);
   var shown = new Date(today.slice(0, 7) + "-01T00:00");
-  var days = {}, loaded = {}, failed = null, cache = {}, seq = 0;  // days — все загруженные месяцы этой камеры
+  var days = {}, loaded = {}, failed = null, cache = {}, seq = 0, loading = false;  // days — все загруженные месяцы этой камеры
 
   function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   function addDays(key, n) { var d = new Date(key + "T00:00"); d.setDate(d.getDate() + n); return ymd(d); }
@@ -179,7 +179,22 @@
   function render() {
     var title = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(shown);
     cal.querySelector(".js-cal-title").textContent = title.charAt(0).toUpperCase() + title.slice(1);
-    grid.innerHTML = "";
+    var prev = new Date(shown); prev.setDate(0);
+    cal.querySelector(".js-cal-prev").disabled = prev < oldest;
+    cal.querySelector(".js-cal-next").disabled = ymd(shown).slice(0, 7) >= today.slice(0, 7);
+    // регистратор отвечает до десятка секунд — вместо сетки спиннер, высота прежняя, чтобы окно не прыгало
+    var height = grid.offsetHeight;
+    grid.innerHTML = ""; grid.style.minHeight = ""; grid.setAttribute("aria-busy", loading);
+    if (loading) {
+      if (height) grid.style.minHeight = height + "px";
+      var wait = document.createElement("div"), spin = document.createElement("div"), text = document.createElement("div");
+      wait.className = "d-flex flex-column align-items-center justify-content-center py-4"; wait.style.gridColumn = "1 / -1";
+      wait.setAttribute("role", "status");
+      spin.className = "spinner-border text-primary mb-2"; spin.setAttribute("aria-hidden", "true");
+      text.className = "small text-muted"; text.textContent = T.loading;
+      wait.append(spin, text); grid.appendChild(wait);
+      return;
+    }
     var wd = new Intl.DateTimeFormat(lang, { weekday: "short" });
     for (var i = 0; i < 7; i++) {  // 05.01.2026 — понедельник
       var h = document.createElement("div"); h.className = "cal-head"; h.textContent = wd.format(new Date(2026, 0, 5 + i)); grid.appendChild(h);
@@ -197,22 +212,21 @@
       else if (from && key > from && key < to) b.classList.add("in-range");
       grid.appendChild(b);
     }
-    var prev = new Date(shown); prev.setDate(0);
-    cal.querySelector(".js-cal-prev").disabled = prev < oldest;
-    cal.querySelector(".js-cal-next").disabled = ymd(shown).slice(0, 7) >= today.slice(0, 7);
   }
 
   function load() {
     var opt = select.selectedOptions[0];
-    if (!opt || !opt.value) { render(); update(); return; }
-    var url = opt.dataset.archiveUrl + "?month=" + ymd(shown).slice(0, 7), mine = ++seq;
+    var mine = ++seq;  // ответ на прежний запрос уже не нужен
+    if (!opt || !opt.value) { loading = false; render(); update(); return; }
+    var url = opt.dataset.archiveUrl + "?month=" + ymd(shown).slice(0, 7);
     if (cache[url]) { apply(cache[url]); return; }
-    note.textContent = T.loading; render();
+    loading = true; render(); update();
     fetch(url, { headers: { "X-Requested-With": "fetch" } }).then(function (r) { return r.json(); })
       .then(function (res) { if (res.ok) cache[url] = res; if (mine === seq) apply(res); })
       .catch(function () { if (mine === seq) apply({ ok: false, error: "" }); });
   }
   function apply(res) {
+    loading = false;
     if (res.ok) { loaded[res.month] = true; for (var k in res.days) days[k] = res.days[k]; failed = null; }
     else { failed = res.error || "?"; }
     render(); update();
@@ -224,6 +238,7 @@
   }
   function describe() {
     if (!select.value) return T.pick;
+    if (loading) return "";  // подпись — у спиннера
     if (failed) return failed;
     var from = form.day.value, to = form.day_to.value || from;
     if (!from) {
